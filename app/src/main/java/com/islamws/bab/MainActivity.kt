@@ -730,11 +730,16 @@ class MainActivity : AppCompatActivity() {
     private inner class BrowserClient : WebViewClient() {
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            return handleUrl(request.url.toString())
+            val url = request.url.toString()
+            // A link into another site must leave with that site's own identity,
+            // not the one the page we are leaving was using.
+            if (request.isForMainFrame) applyUserAgent(view, url)
+            return handleUrl(url)
         }
 
         @Deprecated("Kept for older WebViews")
         override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
+            applyUserAgent(view, url)
             return handleUrl(url)
         }
 
