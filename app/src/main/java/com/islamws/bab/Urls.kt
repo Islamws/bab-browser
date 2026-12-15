@@ -1,0 +1,147 @@
+package com.islamws.bab
+
+import java.net.URI
+import java.net.URLDecoder
+import java.net.URLEncoder
+
+/**
+ * Turns what he types into a page address, and picks a sane file name for a
+ * link. Pure functions so the unit tests can check them without a device.
+ */
+object Urls {
+
+    private val SCHEME = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
+    private val HOSTISH = Regex("^[A-Za-z0-9][A-Za-z0-9.-]*\\.[A-Za-z]{2,}(:[0-9]+)?$")
+    private val IPV4 = Regex("^\\d{1,3}(\\.\\d{1,3}){3}(:[0-9]+)?$")
+
+    fun searchUrl(query: String, engine: Int): String {
+        val q = URLEncoder.encode(query, "UTF-8")
+        return when (engine) {
+            Prefs.ENGINE_DUCK -> "https://duckduckgo.com/?q=$q"
+            Prefs.ENGINE_BING -> "https://www.bing.com/search?q=$q"
+            else -> "https://www.google.com/search?q=$q"
+        }
+    }
+
+    fun looksLikeUrl(input: String): Boolean {
+        val t = input.trim()
+        if (t.isEmpty() || t.contains(' ')) return false
+        if (t.startsWith("about:") || t.startsWith("data:") || t.startsWith("file:")) return true
+        if (SCHEME.containsMatchIn(t)) return true
+        val hostPart = t.substringBefore('/')
+        if (!hostPart.contains('.')) return false
+        return HOSTISH.matches(hostPart) || IPV4.matches(hostPart)
+    }
+
+    /** What the address bar should load for what he typed. */
+    fun normalize(input: String, engine: Int): String {
+        val t = input.trim()
+        if (t.isEmpty()) return ""
+        if (looksLikeUrl(t)) {
+            return if (SCHEME.containsMatchIn(t)) t else "https://$t"
+        }
+        return searchUrl(t, engine)
+    }
+
+    /** The bare site name shown on the pill. */
+    fun host(url: String?): String {
+        if (url.isNullOrBlank()) return ""
+        if (url == "about:blank") return ""
+        return try {
+            val h = URI(url).host
+            if (h.isNullOrBlank()) "" else h.removePrefix("www.")
+        } catch (e: Exception) {
+            ""
+        }
+    }
+
+    /** Host plus path, for the address field and the history list. */
+    fun pretty(url: String?): String {
+        if (url.isNullOrBlank() || url == "about:blank") return ""
+        return try {
+            val u = URI(url)
+            val host = u.host?.removePrefix("www.") ?: return url
+            val path = u.rawPath ?: ""
+            val query = if (u.rawQuery.isNullOrEmpty()) "" else "?" + u.rawQuery
+            (host + path + query).removeSuffix("/")
+        } catch (e: Exception) {
+            url
+        }
+    }
+
+    fun extensionFor(mime: String?): String? = when {
+        mime == null -> null
+        mime.lowercase().contains("mpegurl") -> ".m3u8"
+        mime.lowercase() == "application/vnd.apple.mpegurl" -> ".m3u8"
+        mime == "application/dash+xml" -> ".mpd"
+        mime == "video/mp4" -> ".mp4"
+        mime == "video/webm" -> ".webm"
+        mime == "audio/mpeg" -> ".mp3"
+        mime == "audio/mp4" -> ".m4a"
+        mime == "application/pdf" -> ".pdf"
+        mime == "application/zip" -> ".zip"
+        mime == "image/jpeg" -> ".jpg"
+        mime == "image/png" -> ".png"
+        mime == "image/gif" -> ".gif"
+        mime == "image/webp" -> ".webp"
+        mime == "text/plain" -> ".txt"
+        mime == "application/json" -> ".json"
+        else -> null
+    }
+
+    /**
+     * The name to save a link under: the server's suggestion first, then the
+     * last part of the address, then a generic name with the right ending.
+     */
+    fun fileNameFrom(url: String, contentDisposition: String?, mime: String?): String {
+        val fromHeader = fileNameFromDisposition(contentDisposition)
+        if (fromHeader != null) return fromHeader
+
+        val cleaned = url.substringBefore('#').substringBefore('?')
+        var last = cleaned.substringAfterLast('/', "")
+        last = try {
+            URLDecoder.decode(last, "UTF-8")
+        } catch (e: Exception) {
+            last
+        }
+        last = last.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim()
+        val usable = last.isNotEmpty() && last != "." && last.length <= 120 &&
+            !last.matches(Regex("^[0-9]+$")) && last.length >= 3
+        if (usable) {
+            return if (last.contains('.')) last else last + (extensionFor(mime) ?: "")
+        }
+        val ext = extensionFor(mime) ?: ".bin"
+        val host = host(url).ifEmpty { "bab" }
+        return "$host-download$ext"
+    }
+
+    fun fileNameFromDisposition(header: String?): String? {
+        if (header.isNullOrBlank()) return null
+        val star = Regex("filename\\*\\s*=\\s*[^']*'[^']*'([^;]+)", RegexOption.IGNORE_CASE).find(header)
+        if (star != null) {
+            val raw = try {
+                URLDecoder.decode(star.groupValues[1].trim(), "UTF-8")
+            } catch (e: Exception) {
+                star.groupValues[1].trim()
+            }
+            return cleanName(raw)
+        }
+        val plain = Regex("filename\\s*=\\s*\"([^\"]+)\"", RegexOption.IGNORE_CASE).find(header)
+            ?: Regex("filename\\s*=\\s*([^;]+)", RegexOption.IGNORE_CASE).find(header)
+        if (plain != null) return cleanName(plain.groupValues[1].trim())
+        return null
+    }
+
+    private fun cleanName(raw: String): String? {
+        val name = raw.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim()
+        if (name.isEmpty() || name == "." || name == "..") return null
+        return if (name.length > 120) name.take(120) else name
+    }
+
+    fun isPlaylist(mime: String?, url: String): Boolean {
+        val type = mime?.lowercase()
+        if (type != null && (type.contains("mpegurl") || type.contains("dash+xml"))) return true
+        val path = url.substringBefore('?').lowercase()
+        return path.endsWith(".m3u8") || path.endsWith(".mpd")
+    }
+}

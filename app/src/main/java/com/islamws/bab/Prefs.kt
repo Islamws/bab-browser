@@ -1,0 +1,67 @@
+package com.islamws.bab
+
+import android.content.Context
+import android.content.SharedPreferences
+
+/**
+ * Everything Bab remembers between runs. Small and plain on purpose: no
+ * database migration surprises, nothing that changes where pages are kept.
+ */
+object Prefs {
+    private const val FILE = "bab"
+    private lateinit var sp: SharedPreferences
+
+    const val ENGINE_GOOGLE = 0
+    const val ENGINE_DUCK = 1
+    const val ENGINE_BING = 2
+
+    const val BG_COLOUR = 0
+    const val BG_PICTURE = 1
+
+    fun init(ctx: Context) {
+        if (!::sp.isInitialized) {
+            sp = ctx.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        }
+    }
+
+    var nightMode: Boolean
+        get() = sp.getBoolean("night", true)
+        set(value) = sp.edit().putBoolean("night", value).apply()
+
+    var engine: Int
+        get() = sp.getInt("engine", ENGINE_GOOGLE)
+        set(value) = sp.edit().putInt("engine", value).apply()
+
+    var desktopDefault: Boolean
+        get() = sp.getBoolean("desktop_default", false)
+        set(value) = sp.edit().putBoolean("desktop_default", value).apply()
+
+    var homeUrl: String
+        get() = sp.getString("home", "") ?: ""
+        set(value) = sp.edit().putString("home", value).apply()
+
+    var bgKind: Int
+        get() = sp.getInt("bg_kind", BG_COLOUR)
+        set(value) = sp.edit().putInt("bg_kind", value).apply()
+
+    var bgColor: Int
+        get() = sp.getInt("bg_color", 0xFF1A1030.toInt())
+        set(value) = sp.edit().putInt("bg_color", value).apply()
+
+    var bgImage: String?
+        get() = sp.getString("bg_image", null)
+        set(value) = sp.edit().putString("bg_image", value).apply()
+
+    var bgDim: Float
+        get() = sp.getFloat("bg_dim", 0.45f)
+        set(value) = sp.edit().putFloat("bg_dim", value).apply()
+
+    var readerSize: Int
+        get() = sp.getInt("reader_size", 18)
+        set(value) = sp.edit().putInt("reader_size", value).apply()
+
+    /** Open tabs are remembered as a newline separated list of URLs. */
+    var lastTabs: String
+        get() = sp.getString("last_tabs", "") ?: ""
+        set(value) = sp.edit().putString("last_tabs", value).apply()
+}

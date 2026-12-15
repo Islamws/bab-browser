@@ -1,0 +1,213 @@
+package com.islamws.bab
+
+import android.content.Context
+import android.graphics.Color
+import android.net.Uri
+import android.os.Bundle
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import java.io.File
+
+class SettingsActivity : AppCompatActivity() {
+
+    private lateinit var db: Db
+    private lateinit var container: LinearLayout
+
+    private val pickPicture =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) savePicture(uri)
+        }
+
+    private val palette = listOf(
+        "Black" to 0xFF000000.toInt(),
+        "Charcoal" to 0xFF121212.toInt(),
+        "Midnight" to 0xFF1A1030.toInt(),
+        "Navy" to 0xFF0D1B2A.toInt(),
+        "Forest" to 0xFF0B2E2A.toInt(),
+        "Olive" to 0xFF1B2A10.toInt(),
+        "Coffee" to 0xFF2E1A0B.toInt(),
+        "Wine" to 0xFF3A0D1E.toInt(),
+        "Slate" to 0xFF263238.toInt(),
+        "Indigo" to 0xFF311B92.toInt(),
+        "Ocean" to 0xFF0D47A1.toInt(),
+        "Emerald" to 0xFF004D40.toInt(),
+        "Magenta" to 0xFF880E4F.toInt(),
+        "Rust" to 0xFFBF360C.toInt()
+    )
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Prefs.init(this)
+        db = Db.get(this)
+        setContentView(R.layout.activity_settings)
+        container = findViewById(R.id.settingsList)
+        findViewById<ImageView>(R.id.back).setOnClickListener { finish() }
+        build()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        build()
+    }
+
+    private fun build() {
+        container.removeAllViews()
+        switchRow("Night mode", "Dark pages and a dark bar", Prefs.nightMode) { on ->
+            Prefs.nightMode = on
+            (application as BrowserApp).applyNight()
+        }
+        row("Search engine", engineName(Prefs.engine)) { chooseEngine() }
+        row(
+            "Home page",
+            if (Prefs.homeUrl.isBlank()) "New tab" else Urls.pretty(Prefs.homeUrl)
+        ) { editHome() }
+        switchRow("Desktop site everywhere", "Off by default; you can set it per site", Prefs.desktopDefault) { on ->
+            Prefs.desktopDefault = on
+        }
+        row(
+            "Background",
+            if (Prefs.bgKind == Prefs.BG_PICTURE) "Picture" else colourName(Prefs.bgColor)
+        ) { chooseBackground() }
+        row("Clear history", "Removes the pages you visited") {
+            db.clearHistory()
+            toast("History cleared")
+        }
+        row("Bab ${BuildConfig.VERSION_NAME}", "Build ${BuildConfig.VERSION_CODE}") {}
+    }
+
+    private fun engineName(engine: Int): String = when (engine) {
+        Prefs.ENGINE_DUCK -> "DuckDuckGo"
+        Prefs.ENGINE_BING -> "Bing"
+        else -> "Google"
+    }
+
+    private fun colourName(value: Int): String {
+        val match = palette.firstOrNull { it.second == value }
+        return match?.first ?: "Colour"
+    }
+
+    private fun row(title: String, sub: String?, onClick: (() -> Unit)? = null): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(20), dp(14), dp(20), dp(14))
+        val tv = TypedValue()
+        theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+        row.setBackgroundResource(tv.resourceId)
+
+        val texts = LinearLayout(this)
+        texts.orientation = LinearLayout.VERTICAL
+        val main = TextView(this)
+        main.text = title
+        main.setTextColor(getColor(R.color.text_primary))
+        main.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        texts.addView(main)
+        if (sub != null) {
+            val second = TextView(this)
+            second.text = sub
+            second.setTextColor(getColor(R.color.text_secondary))
+            second.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            second.maxLines = 1
+            texts.addView(second)
+        }
+        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (onClick != null) {
+            row.setOnClickListener { onClick() }
+        }
+        container.addView(row)
+        return row
+    }
+
+    private fun switchRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+        val row = row(title, sub)
+        val toggle = Switch(this)
+        toggle.isChecked = checked
+        toggle.setOnCheckedChangeListener { _, isOn -> onChange(isOn) }
+        row.addView(toggle)
+    }
+
+    private fun chooseEngine() {
+        val sheet = Panel.sheet(this).title("Search engine")
+        sheet.row("Google", trailing = if (Prefs.engine == Prefs.ENGINE_GOOGLE) "Used" else null) {
+            Prefs.engine = Prefs.ENGINE_GOOGLE
+            build()
+        }
+        sheet.row("DuckDuckGo", trailing = if (Prefs.engine == Prefs.ENGINE_DUCK) "Used" else null) {
+            Prefs.engine = Prefs.ENGINE_DUCK
+            build()
+        }
+        sheet.row("Bing", trailing = if (Prefs.engine == Prefs.ENGINE_BING) "Used" else null) {
+            Prefs.engine = Prefs.ENGINE_BING
+            build()
+        }
+        sheet.show()
+    }
+
+    private fun editHome() {
+        val sheet = Panel.sheet(this).title("Home page")
+        sheet.input("Address, or leave empty for a new tab", Prefs.homeUrl) { text ->
+            Prefs.homeUrl = if (text.isBlank()) "" else Urls.normalize(text, Prefs.engine)
+            build()
+        }
+        sheet.row("Clear") {
+            Prefs.homeUrl = ""
+            build()
+        }
+        sheet.show()
+    }
+
+    private fun chooseBackground() {
+        val sheet = Panel.sheet(this).title("Background")
+        palette.forEach { (name, value) ->
+            sheet.row(
+                name,
+                trailing = if (Prefs.bgKind == Prefs.BG_COLOUR && Prefs.bgColor == value) "Used" else null
+            ) {
+                Prefs.bgKind = Prefs.BG_COLOUR
+                Prefs.bgColor = value
+                build()
+            }
+        }
+        sheet.row("Picture from the gallery") { pickPicture.launch("image/*") }
+        if (Prefs.bgKind == Prefs.BG_PICTURE) {
+            sheet.row("Remove the picture") {
+                Prefs.bgKind = Prefs.BG_COLOUR
+                Prefs.bgImage = null
+                build()
+            }
+        }
+        sheet.show()
+    }
+
+    private fun savePicture(uri: Uri) {
+        try {
+            val dir = File(filesDir, "backgrounds")
+            if (!dir.exists()) dir.mkdirs()
+            val target = File(dir, "bg_${System.currentTimeMillis()}.jpg")
+            contentResolver.openInputStream(uri)?.use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            Prefs.bgImage = target.absolutePath
+            Prefs.bgKind = Prefs.BG_PICTURE
+            build()
+            toast("Background set")
+        } catch (e: Exception) {
+            toast("Bab could not use that picture.")
+        }
+    }
+
+    private fun toast(text: String) {
+        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+}
