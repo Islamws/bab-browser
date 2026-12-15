@@ -131,6 +131,16 @@
                 android:textColor="@color/text_primary"
                 android:textSize="14sp" />
 
+            <ImageView
+                android:id="@+id/linkBadge"
+                android:layout_width="32dp"
+                android:layout_height="40dp"
+                android:contentDescription="Links on this page"
+                android:padding="8dp"
+                android:src="@drawable/ic_download"
+                android:tint="@color/accent"
+                android:visibility="gone" />
+
             <TextView
                 android:id="@+id/tabCount"
                 android:layout_width="26dp"

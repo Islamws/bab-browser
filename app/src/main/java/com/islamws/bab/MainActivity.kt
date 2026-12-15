@@ -31,6 +31,7 @@ import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -47,6 +48,7 @@ import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 
@@ -64,6 +66,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var findInput: EditText
     private lateinit var findCount: TextView
     private lateinit var fullscreenContainer: FrameLayout
+    private lateinit var linkBadge: ImageView
 
     private val tabs = ArrayList<Tab>()
     private var current = -1
@@ -78,6 +81,7 @@ class MainActivity : AppCompatActivity() {
         lateinit var web: WebView
         var title: String = ""
         var url: String = ""
+        val links = LinkedHashSet<String>()
     }
 
     private val libraryResult =
@@ -103,12 +107,14 @@ class MainActivity : AppCompatActivity() {
         findInput = findViewById(R.id.findInput)
         findCount = findViewById(R.id.findCount)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
+        linkBadge = findViewById(R.id.linkBadge)
 
         desktopUa = buildDesktopUa()
         applyInsets()
         wirePill()
         wireFind()
         findViewById<View>(R.id.pipButton).setOnClickListener { enterPip() }
+        linkBadge.setOnClickListener { showLinks() }
         findViewById<View>(R.id.findClose).setOnClickListener { closeFind() }
         findViewById<View>(R.id.findNext).setOnClickListener { currentTab()?.web?.findNext(true) }
         findViewById<View>(R.id.findPrev).setOnClickListener { currentTab()?.web?.findNext(false) }
@@ -200,6 +206,7 @@ class MainActivity : AppCompatActivity() {
         pillTitle.text = if (host.isEmpty()) "Search" else host
         tabCount.text = tabs.size.toString()
         backButton.alpha = if (tab.web.canGoBack()) 1f else 0.35f
+        linkBadge.visibility = if (tab.links.isEmpty()) View.GONE else View.VISIBLE
         pillTitle.contentDescription = if (tab.title.isEmpty()) host else tab.title
     }
 
@@ -494,6 +501,53 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun collectLinks(web: WebView) {
+        web.evaluateJavascript(LinkSniffer.SNIFFER_JS, null)
+        web.evaluateJavascript(LinkSniffer.COLLECT_JS) { result ->
+            val raw = unwrapJsString(result) ?: return@evaluateJavascript
+            val tab = tabOf(web) ?: return@evaluateJavascript
+            try {
+                val array = JSONArray(raw)
+                for (index in 0 until array.length()) {
+                    val url = array.optString(index, "")
+                    if (LinkSniffer.isDownloadable(url)) tab.links.add(url)
+                }
+            } catch (e: Exception) {
+                // A page with odd JSON is not worth a crash.
+            }
+            if (web === currentTab()?.web) updateChrome()
+        }
+    }
+
+    private fun showLinks() {
+        val tab = currentTab() ?: return
+        collectLinks(tab.web)
+        val urls = tab.links.toList().take(12)
+        if (urls.isEmpty()) {
+            toast("No downloadable links on this page yet.")
+            return
+        }
+        toast("Checking ${urls.size} links")
+        val agent = tab.web.settings.userAgentString
+        Thread {
+            val probed = urls.map { url -> url to LinkSniffer.probe(url, agent) }
+            runOnUiThread {
+                val sheet = Panel.sheet(this).title("On this page")
+                probed.forEach { pair ->
+                    val url = pair.first
+                    val probe = pair.second
+                    val mime = probe.mime ?: LinkSniffer.mimeFor(url)
+                    sheet.row(
+                        Urls.fileNameFrom(url, null, mime),
+                        sub = LinkSniffer.kind(url) + "   ·   " + sizeLabel(probe.size)
+                    ) { askDownload(url, agent, null, mime, probe.size) }
+                }
+                sheet.row("Refresh the list") { showLinks() }
+                sheet.show()
+            }
+        }.start()
+    }
+
     private fun enterPip() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try {
@@ -583,6 +637,8 @@ class MainActivity : AppCompatActivity() {
             super.onPageStarted(view, url, favicon)
             val tab = tabOf(view) ?: return
             tab.url = url ?: tab.url
+            tab.links.clear()
+            view.evaluateJavascript(LinkSniffer.SNIFFER_JS, null)
             if (view === currentTab()?.web) {
                 progress.progress = 0
                 progress.visibility = View.VISIBLE
@@ -606,6 +662,22 @@ class MainActivity : AppCompatActivity() {
             if (host.isNotEmpty()) {
                 view.settings.userAgentString = if (db.isDesktop(host)) desktopUa else null
             }
+            collectLinks(view)
+        }
+
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            try {
+                val url = request.url.toString()
+                if (LinkSniffer.isDownloadable(url)) {
+                    val tab = tabOf(view)
+                    if (tab != null && tab.links.add(url) && view === currentTab()?.web) {
+                        updateChrome()
+                    }
+                }
+            } catch (e: Exception) {
+                // Sniffing must never get in the way of a page loading.
+            }
+            return null
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
