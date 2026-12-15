@@ -58,7 +58,10 @@ jobs:
       - name: Build release APK
         run: ./gradlew assembleRelease --no-daemon -PbuildNumber=${{ github.run_number }} --stacktrace
 
+      # Only main publishes, so a branch build can never replace the download
+      # he is holding.
       - name: Publish to releases
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
