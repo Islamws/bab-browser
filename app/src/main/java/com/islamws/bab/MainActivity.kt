@@ -79,6 +79,8 @@ class MainActivity : AppCompatActivity() {
     private var lastFind = ""
     private var fullscreenView: View? = null
     private var desktopUa: String? = null
+    private var ads: Ads.Engine? = null
+    private var blockedHere = 0
 
     private inner class Tab(val id: Int) {
         lateinit var web: WebView
@@ -412,6 +414,19 @@ class MainActivity : AppCompatActivity() {
             sub = if (db.isDesktop(host)) "On for this site" else "Off for this site"
         ) { toggleDesktop(host) }
         sheet.row("Night mode", sub = if (Prefs.nightMode) "On" else "Off") { toggleNight() }
+        sheet.row(
+            "Block ads",
+            sub = if (!Prefs.adsEnabled) "Off" else "On   ·   " + blockedHere + " stopped on this page"
+        ) { toggleAds(host) }
+        if (Prefs.adsEnabled && host.isNotEmpty()) {
+            sheet.row(
+                "Ads on this site",
+                sub = if (Prefs.adsOffFor(host)) "Off for $host" else "On for $host"
+            ) {
+                Prefs.setAdsOffFor(host, !Prefs.adsOffFor(host))
+                currentTab()?.web?.reload()
+            }
+        }
         if (url.isNotEmpty() && url != "about:blank") {
             sheet.row("Share page") { share(url) }
             sheet.row("Copy address") { copy(url) }
@@ -460,6 +475,23 @@ class MainActivity : AppCompatActivity() {
         findCount.text = ""
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.hideSoftInputFromWindow(findInput.windowToken, 0)
+    }
+
+    private fun toggleAds(host: String) {
+        if (Prefs.adsEnabled) {
+            Prefs.adsEnabled = false
+            toast("Ad blocking off")
+            return
+        }
+        val engine = adsEngine()
+        if (engine.size == 0) {
+            toast("Update the lists in Settings first")
+            return
+        }
+        Prefs.adsEnabled = true
+        blockedHere = 0
+        toast("Ad blocking on")
+        currentTab()?.web?.reload()
     }
 
     private fun toggleNight() {
@@ -532,6 +564,32 @@ class MainActivity : AppCompatActivity() {
             null
         }
     }
+
+    private fun adsEngine(): Ads.Engine {
+        ads?.let { return it }
+        synchronized(this) {
+            ads?.let { return it }
+            val engine = Ads.load(this)
+            ads = engine
+            return engine
+        }
+    }
+
+    private fun kindOf(request: WebResourceRequest): String {
+        val accept = request.requestHeaders?.get("Accept")?.lowercase() ?: ""
+        return when {
+            accept.contains("image/") -> "image"
+            accept.contains("text/css") -> "stylesheet"
+            accept.contains("javascript") -> "script"
+            accept.contains("text/html") -> "subdocument"
+            accept.contains("video/") || accept.contains("audio/") -> "media"
+            accept.contains("font") -> "font"
+            else -> "xmlhttprequest"
+        }
+    }
+
+    private fun blockedResponse(): WebResourceResponse =
+        WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
 
     private fun collectLinks(web: WebView) {
         web.evaluateJavascript(LinkSniffer.SNIFFER_JS, null)
@@ -690,6 +748,17 @@ class MainActivity : AppCompatActivity() {
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             try {
                 val url = request.url.toString()
+                if (Prefs.adsEnabled && !request.isForMainFrame) {
+                    val engine = adsEngine()
+                    val host = Urls.host(tabOf(view)?.web?.url)
+                    if (engine.size > 0 && host.isNotEmpty() && !Prefs.adsOffFor(host) &&
+                        engine.blocks(url, host, kindOf(request))
+                    ) {
+                        blockedHere++
+                        if (view === currentTab()?.web && blockedHere % 10 == 0) updateChrome()
+                        return blockedResponse()
+                    }
+                }
                 if (LinkSniffer.isDownloadable(url)) {
                     val tab = tabOf(view)
                     if (tab != null && tab.links.add(url) && view === currentTab()?.web) {

@@ -56,6 +56,19 @@ object Prefs {
         get() = sp.getFloat("bg_dim", 0.45f)
         set(value) = sp.edit().putFloat("bg_dim", value).apply()
 
+    var adsEnabled: Boolean
+        get() = sp.getBoolean("ads", false)
+        set(value) = sp.edit().putBoolean("ads", value).apply()
+
+    /** Sites where he turned blocking off; keyed by host. */
+    fun adsOffFor(host: String): Boolean = sp.getStringSet("ads_off", emptySet())?.contains(host) ?: false
+
+    fun setAdsOffFor(host: String, off: Boolean) {
+        val now = HashSet(sp.getStringSet("ads_off", emptySet()) ?: emptySet())
+        if (off) now.add(host) else now.remove(host)
+        sp.edit().putStringSet("ads_off", now).apply()
+    }
+
     var readerSize: Int
         get() = sp.getInt("reader_size", 18)
         set(value) = sp.edit().putInt("reader_size", value).apply()

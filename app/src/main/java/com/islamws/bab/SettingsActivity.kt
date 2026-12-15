@@ -77,6 +77,16 @@ class SettingsActivity : AppCompatActivity() {
             "Background",
             if (Prefs.bgKind == Prefs.BG_PICTURE) "Picture" else colourName(Prefs.bgColor)
         ) { chooseBackground() }
+        row(
+            "Ad blocking",
+            if (Prefs.adsEnabled) "On" else "Off"
+        ) {
+            Prefs.adsEnabled = !Prefs.adsEnabled
+            build()
+            toast(if (Prefs.adsEnabled) "Ad blocking on" else "Ad blocking off")
+        }
+        row("Update ad lists", "Fetched now, not shipped with the app") { updateLists() }
+        row("Which lists Bab uses", "Third-party lists, their own licence lines") { showLists() }
         row("Clear history", "Removes the pages you visited") {
             db.clearHistory()
             toast("History cleared")
@@ -203,6 +213,35 @@ class SettingsActivity : AppCompatActivity() {
         } catch (e: Exception) {
             toast("Bab could not use that picture.")
         }
+    }
+
+    private fun updateLists() {
+        toast("Fetching the lists")
+        Thread {
+            val result = Ads.update(this)
+            runOnUiThread {
+                toast(result.second + "   ·   " + result.first + " rules")
+                build()
+            }
+        }.start()
+    }
+
+    private fun showLists() {
+        val sheet = Panel.sheet(this).title("The lists Bab uses")
+        sheet.row("These are third-party lists", sub = "Fetched when you update them, never built into the app") {}
+        val notes = Ads.notes(this)
+        if (notes.isEmpty()) {
+            sheet.row("No lists fetched yet", sub = "Use Update ad lists") {}
+        } else {
+            notes.forEach { line ->
+                if (line.startsWith("  ")) {
+                    sheet.row(line.trim(), sub = null) {}
+                } else {
+                    sheet.row(line) {}
+                }
+            }
+        }
+        sheet.show()
     }
 
     private fun toast(text: String) {
