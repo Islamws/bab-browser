@@ -634,30 +634,86 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private class Offer(
+        val label: String,
+        val detail: String,
+        val url: String,
+        val mime: String?,
+        val size: Long
+    )
+
+    /**
+     * Every candidate is checked against the server before he sees it. A link
+     * that answers as a web page, answers with nothing, or answers too small to
+     * be a real file is counted and left out instead of offered.
+     */
     private fun showLinks() {
         val tab = currentTab() ?: return
         collectLinks(tab.web)
-        val urls = tab.links.toList().take(12)
-        if (urls.isEmpty()) {
-            toast("No downloadable links on this page yet.")
+        val candidates = tab.links.toList().take(24)
+        if (candidates.isEmpty()) {
+            toast("No links on this page yet.")
             return
         }
-        toast("Checking ${urls.size} links")
+        toast("Checking ${candidates.size} links")
         val agent = tab.web.settings.userAgentString
         Thread {
-            val probed = urls.map { url -> url to LinkSniffer.probe(url, agent) }
-            runOnUiThread {
-                val sheet = Panel.sheet(this).title("On this page")
-                probed.forEach { pair ->
-                    val url = pair.first
-                    val probe = pair.second
+            val offers = ArrayList<Offer>()
+            var rejected = 0
+            candidates.forEach { url ->
+                if (LinkSniffer.isStream(url)) {
+                    val qualities = LinkSniffer.qualities(url, agent)
+                    if (qualities.isEmpty()) {
+                        rejected++
+                    } else {
+                        qualities.forEach { quality ->
+                            offers.add(
+                                Offer(
+                                    Urls.fileNameFrom(quality.url, null, "application/x-mpegURL"),
+                                    "Stream  ·  " + quality.label,
+                                    quality.url,
+                                    "application/x-mpegURL",
+                                    0
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    val probe = LinkSniffer.probe(url, agent)
                     val mime = probe.mime ?: LinkSniffer.mimeFor(url)
-                    sheet.row(
-                        Urls.fileNameFrom(url, null, mime),
-                        sub = LinkSniffer.kind(url) + "   ·   " + sizeLabel(probe.size)
-                    ) { askDownload(url, agent, null, mime, probe.size) }
+                    if (!LinkSniffer.confirmed(probe, mime)) {
+                        rejected++
+                    } else {
+                        offers.add(
+                            Offer(
+                                Urls.fileNameFrom(url, null, mime),
+                                LinkSniffer.kind(url) + "   ·   " + sizeLabel(probe.size),
+                                url,
+                                mime,
+                                probe.size
+                            )
+                        )
+                    }
                 }
-                sheet.row("Refresh the list") { showLinks() }
+            }
+            runOnUiThread {
+                if (offers.isEmpty()) {
+                    toast("Nothing on this page can be downloaded.")
+                    return@runOnUiThread
+                }
+                val sheet = Panel.sheet(this).title("On this page")
+                offers.take(20).forEach { offer ->
+                    sheet.row(offer.label, sub = offer.detail) {
+                        askDownload(offer.url, agent, null, offer.mime, offer.size)
+                    }
+                }
+                if (rejected > 0) {
+                    sheet.row(
+                        "$rejected link" + (if (rejected == 1) "" else "s") + " left out",
+                        sub = "They did not confirm as a file"
+                    ) {}
+                }
+                sheet.row("Check again") { showLinks() }
                 sheet.show()
             }
         }.start()
@@ -689,6 +745,10 @@ class MainActivity : AppCompatActivity() {
         mime: String?,
         length: Long
     ) {
+        if (mime != null && mime.contains("text/html")) {
+            toast("That link is a page, not a file.")
+            return
+        }
         val name = Urls.fileNameFrom(url, contentDisposition, mime)
         if (Urls.isPlaylist(mime, url)) {
             val sheet = Panel.sheet(this)

@@ -80,7 +80,7 @@ object LinkSniffer {
         else -> null
     }
 
-    data class Probe(val size: Long, val mime: String?)
+    data class Probe(val ok: Boolean, val size: Long, val mime: String?)
 
     /**
      * Asks the server how big the file is and what type it is, without
@@ -90,12 +90,92 @@ object LinkSniffer {
     fun probe(url: String, userAgent: String?): Probe {
         try {
             val head = request(url, "HEAD", userAgent)
-            if (head != null && (head.size > 0 || head.mime != null)) return head
+            if (head != null && head.ok && (head.size > 0 || head.mime != null)) return head
             val ranged = request(url, "GET", userAgent, ranged = true)
-            if (ranged != null) return ranged
-            return head ?: Probe(0, null)
+            if (ranged != null && ranged.ok) return ranged
+            return head ?: Probe(false, 0, null)
         } catch (e: Exception) {
-            return Probe(0, null)
+            return Probe(false, 0, null)
+        }
+    }
+
+    /**
+     * The gate every candidate has to pass before Bab offers it. A link that
+     * answers as a web page, answers with nothing useful, or comes back too
+     * small to be a real file is dropped rather than handed to him.
+     */
+    fun confirmed(probe: Probe, mime: String?): Boolean {
+        if (!probe.ok) return false
+        val type = probe.mime ?: mime
+        if (type != null && (type.contains("text/html") || type.contains("application/json"))) return false
+        if (probe.size in 1..1023) return false
+        if (probe.size <= 0 && type == null) return false
+        return true
+    }
+
+    data class Quality(val label: String, val url: String)
+
+    /**
+     * A stream that offers several qualities is shown as several choices, each
+     * with what it is, instead of one link that silently picks for him.
+     */
+    fun qualities(url: String, userAgent: String?): List<Quality> {
+        val text = fetchText(url, userAgent) ?: return emptyList()
+        if (!text.contains("#EXT-X-STREAM-INF")) return listOf(Quality("Stream", url))
+        val lines = text.lines()
+        val out = ArrayList<Quality>()
+        for (index in lines.indices) {
+            val line = lines[index].trim()
+            if (!line.startsWith("#EXT-X-STREAM-INF")) continue
+            val height = Regex("RESOLUTION=\\d+x(\\d+)").find(line)?.groupValues?.get(1)
+            val bandwidth = Regex("BANDWIDTH=(\\d+)").find(line)?.groupValues?.get(1)?.toLongOrNull()
+            val next = lines.getOrNull(index + 1)?.trim().orEmpty()
+            if (next.isEmpty() || next.startsWith("#")) continue
+            val label = when {
+                height != null -> height + "p" + (bandwidth?.let { "  ·  " + rate(it) } ?: "")
+                bandwidth != null -> rate(bandwidth)
+                else -> "Variant"
+            }
+            out.add(Quality(label, resolveAgainst(url, next)))
+        }
+        return out.ifEmpty { listOf(Quality("Stream", url)) }
+    }
+
+    private fun rate(bitsPerSecond: Long): String {
+        val mbps = bitsPerSecond / 1_000_000.0
+        return String.format(java.util.Locale.US, "%.1f Mbps", mbps)
+    }
+
+    fun resolveAgainst(base: String, relative: String): String {
+        if (relative.startsWith("http://") || relative.startsWith("https://")) return relative
+        val root = base.substringBefore('?').substringBeforeLast('/')
+        if (relative.startsWith("/")) {
+            val scheme = base.substringBefore("://")
+            val host = base.substringAfter("://").substringBefore('/')
+            return "$scheme://$host$relative"
+        }
+        return "$root/$relative"
+    }
+
+    fun fetchText(url: String, userAgent: String?): String? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = URL(url).openConnection() as HttpURLConnection
+            connection.connectTimeout = 8000
+            connection.readTimeout = 8000
+            connection.instanceFollowRedirects = true
+            if (!userAgent.isNullOrEmpty()) connection.setRequestProperty("User-Agent", userAgent)
+            connection.connect()
+            if (connection.responseCode !in 200..299) null
+            else connection.inputStream.bufferedReader().readText()
+        } catch (e: Exception) {
+            null
+        } finally {
+            try {
+                connection?.disconnect()
+            } catch (ignored: Exception) {
+                // already gone
+            }
         }
     }
 
@@ -122,7 +202,7 @@ object LinkSniffer {
                 ?.trim()
                 ?.toLongOrNull()
                 ?: connection.contentLengthLong
-            Probe(if (length > 0) length else 0, connection.contentType)
+            Probe(true, if (length > 0) length else 0, connection.contentType)
         } catch (e: Exception) {
             null
         } finally {
