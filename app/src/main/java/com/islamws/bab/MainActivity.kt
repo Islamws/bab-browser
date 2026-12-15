@@ -71,7 +71,15 @@ class MainActivity : AppCompatActivity() {
     private lateinit var addressWrap: LinearLayout
     private lateinit var addressInput: EditText
 
-    private val tabs = ArrayList<Tab>()
+    private val tabs = java.util.concurrent.CopyOnWriteArrayList<Tab>()
+
+    /** The page the browser is on, kept here so a background thread never has
+     *  to ask a WebView anything. */
+    @Volatile
+    private var pageHost: String = ""
+
+    @Volatile
+    private var lastChromeUpdate: Long = 0L
     private var current = -1
     private var nextTabId = 1
     private var inReader = false
@@ -87,7 +95,8 @@ class MainActivity : AppCompatActivity() {
         lateinit var web: WebView
         var title: String = ""
         var url: String = ""
-        val links = LinkedHashSet<String>()
+        val links: MutableSet<String> =
+            java.util.Collections.synchronizedSet(LinkedHashSet<String>())
     }
 
     private val libraryResult =
@@ -227,6 +236,7 @@ class MainActivity : AppCompatActivity() {
         val tab = currentTab() ?: return
         val url = tab.web.url ?: tab.url
         val host = Urls.host(url)
+        pageHost = host
         pillTitle.text = if (host.isEmpty()) "Search" else host
         tabCount.text = tabs.size.toString()
         backButton.alpha = if (tab.web.canGoBack()) 1f else 0.35f
@@ -262,8 +272,20 @@ class MainActivity : AppCompatActivity() {
         }
         web.webViewClient = BrowserClient()
         web.webChromeClient = BrowserChrome()
-        web.setDownloadListener(DownloadListener { u, ua, cd, mime, len -> askDownload(u, ua, cd, mime, len) })
-        web.setOnLongClickListener { showLinkMenu(web) }
+        web.setDownloadListener(DownloadListener { u, ua, cd, mime, len ->
+            try {
+                askDownload(u, ua, cd, mime, len)
+            } catch (e: Throwable) {
+                toast("Bab could not take that link.")
+            }
+        })
+        web.setOnLongClickListener {
+            try {
+                showLinkMenu(web)
+            } catch (e: Throwable) {
+                false
+            }
+        }
         web.setFindListener { active, total, _ ->
             if (web === currentTab()?.web) {
                 findCount.text = if (total == 0) "0/0" else "$active/$total"
@@ -590,6 +612,21 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Called from a page thread: hops to the interface thread, at most twice a
+     *  second, and never throws back into the WebView. */
+    private fun refreshChromeSoon() {
+        val now = System.currentTimeMillis()
+        if (now - lastChromeUpdate < 500L) return
+        lastChromeUpdate = now
+        runOnUiThread {
+            try {
+                if (currentTab() != null) updateChrome()
+            } catch (e: Throwable) {
+                // The interface is not worth a crash.
+            }
+        }
+    }
+
     private fun adsEngine(): Ads.Engine {
         ads?.let { return it }
         synchronized(this) {
@@ -791,36 +828,50 @@ class MainActivity : AppCompatActivity() {
     private inner class BrowserClient : WebViewClient() {
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-            val url = request.url.toString()
-            // A link into another site must leave with that site's own identity,
-            // not the one the page we are leaving was using.
-            if (request.isForMainFrame) applyUserAgent(view, url)
-            return handleUrl(url)
+            return try {
+                val url = request.url.toString()
+                // A link into another site must leave with that site's own
+                // identity, not the one the page we are leaving was using.
+                if (request.isForMainFrame) applyUserAgent(view, url)
+                handleUrl(url)
+            } catch (e: Throwable) {
+                // Never let a page callback take the app down.
+                false
+            }
         }
 
         @Deprecated("Kept for older WebViews")
         override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
-            applyUserAgent(view, url)
-            return handleUrl(url)
+            return try {
+                applyUserAgent(view, url)
+                handleUrl(url)
+            } catch (e: Throwable) {
+                false
+            }
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             super.onPageStarted(view, url, favicon)
-            val tab = tabOf(view) ?: return
-            tab.url = url ?: tab.url
-            tab.links.clear()
-            applyUserAgent(view, url)
-            if (desktopHere(url)) view.evaluateJavascript(WebScripts.DESKTOP_JS, null)
-            view.evaluateJavascript(LinkSniffer.SNIFFER_JS, null)
-            if (view === currentTab()?.web) {
-                progress.progress = 0
-                progress.visibility = View.VISIBLE
-                updateChrome()
+            try {
+                val tab = tabOf(view) ?: return
+                tab.url = url ?: tab.url
+                tab.links.clear()
+                applyUserAgent(view, url)
+                if (desktopHere(url)) view.evaluateJavascript(WebScripts.DESKTOP_JS, null)
+                view.evaluateJavascript(LinkSniffer.SNIFFER_JS, null)
+                if (view === currentTab()?.web) {
+                    progress.progress = 0
+                    progress.visibility = View.VISIBLE
+                    updateChrome()
+                }
+            } catch (e: Throwable) {
+                // A page that starts badly is not worth the app.
             }
         }
 
         override fun onPageFinished(view: WebView, url: String?) {
             super.onPageFinished(view, url)
+            try {
             val tab = tabOf(view) ?: return
             tab.url = url ?: tab.url
             if (url != null && url != "about:blank") db.addHistory(url, view.title ?: "")
@@ -838,41 +889,49 @@ class MainActivity : AppCompatActivity() {
                 }, 1200)
             }
             collectLinks(view)
+            } catch (e: Throwable) {
+                // Nothing on a finished page may crash the browser.
+            }
         }
 
         override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
+            // This runs on a network thread. It must not touch a view, ask a
+            // WebView anything, or refresh the interface: doing that here is
+            // what took the app down when a page loaded.
             try {
                 val url = request.url.toString()
-                if (Prefs.adsEnabled && !request.isForMainFrame) {
+                val host = pageHost
+                if (Prefs.adsEnabled && !request.isForMainFrame && host.isNotEmpty()) {
                     val engine = adsEngine()
-                    val host = Urls.host(tabOf(view)?.web?.url)
-                    if (engine.size > 0 && host.isNotEmpty() && !Prefs.adsOffFor(host) &&
+                    if (engine.size > 0 && !Prefs.adsOffFor(host) &&
                         engine.blocks(url, host, kindOf(request))
                     ) {
                         blockedHere++
-                        if (view === currentTab()?.web && blockedHere % 10 == 0) updateChrome()
+                        refreshChromeSoon()
                         return blockedResponse()
                     }
                 }
                 if (LinkSniffer.isDownloadable(url)) {
                     val tab = tabOf(view)
-                    if (tab != null && tab.links.add(url) && view === currentTab()?.web) {
-                        updateChrome()
-                    }
+                    if (tab != null && tab.links.add(url)) refreshChromeSoon()
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 // Sniffing must never get in the way of a page loading.
             }
             return null
         }
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
+            try {
             if (request.isForMainFrame) {
                 progress.visibility = View.GONE
                 val page = "<html><body style='background:#1a1030;color:#f2eff4;font-family:sans-serif;" +
                     "padding:40px 24px'><h3>This page did not load</h3><p style='color:#b3afba'>" +
                     (error.description?.toString() ?: "") + "</p></body></html>"
                 view.loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
+            }
+            } catch (e: Throwable) {
+                // ignore
             }
         }
 

@@ -8,6 +8,7 @@ class BrowserApp : Application() {
     override fun onCreate() {
         super.onCreate()
         Prefs.init(this)
+        CrashLog.install(this)
         applyNight()
     }
 
