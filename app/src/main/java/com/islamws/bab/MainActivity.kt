@@ -173,6 +173,22 @@ class MainActivity : AppCompatActivity() {
             true
         }
         pill.setOnClickListener { openAddress() }
+
+        // Swiping the pill moves between tabs. This detector only watches the
+        // finger: the listener always returns false, so the tap above still
+        // lands at once and nothing waits on a gesture to finish.
+        val swipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+                if (kotlin.math.abs(velocityX) < 450f) return false
+                if (kotlin.math.abs(velocityX) <= kotlin.math.abs(velocityY)) return false
+                switchTab(if (velocityX < 0) 1 else -1)
+                return true
+            }
+        })
+        pillTitle.setOnTouchListener { _, event ->
+            swipe.onTouchEvent(event)
+            false
+        }
     }
 
     private fun wireFind() {
