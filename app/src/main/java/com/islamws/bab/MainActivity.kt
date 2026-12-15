@@ -163,28 +163,15 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.menuButton).setOnClickListener { showMenu() }
         tabCount.setOnClickListener { showTabs() }
 
-        val detector = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
-            override fun onSingleTapUp(e: MotionEvent): Boolean {
-                openAddress()
-                return true
-            }
-
-            override fun onLongPress(e: MotionEvent) {
-                showTabs()
-            }
-
-            override fun onDoubleTap(e: MotionEvent): Boolean {
-                goBack()
-                return true
-            }
-
-            override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
-                if (kotlin.math.abs(velocityX) < 500f) return false
-                switchTab(if (velocityX < 0) 1 else -1)
-                return true
-            }
-        })
-        pillTitle.setOnTouchListener { _, event -> detector.onTouchEvent(event) }
+        // A tap and a long press are told apart by the view itself. The gesture
+        // detector this used to run through fired both: a press of about half a
+        // second counted as a long press (the tab list) and still delivered the
+        // tap, so the address bar opened behind the tab list.
+        pillTitle.setOnClickListener { openAddress() }
+        pillTitle.setOnLongClickListener {
+            showTabs()
+            true
+        }
         pill.setOnClickListener { openAddress() }
     }
 
@@ -375,6 +362,7 @@ class MainActivity : AppCompatActivity() {
         pill.visibility = View.VISIBLE
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.hideSoftInputFromWindow(addressInput.windowToken, 0)
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
     }
 
     private fun showMenu() {
