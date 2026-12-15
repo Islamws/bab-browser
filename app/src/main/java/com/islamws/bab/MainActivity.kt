@@ -657,12 +657,13 @@ class MainActivity : AppCompatActivity() {
         }
         toast("Checking ${candidates.size} links")
         val agent = tab.web.settings.userAgentString
+        val cookies = android.webkit.CookieManager.getInstance().getCookie(tab.web.url ?: "")
         Thread {
             val offers = ArrayList<Offer>()
             var rejected = 0
             candidates.forEach { url ->
                 if (LinkSniffer.isStream(url)) {
-                    val qualities = LinkSniffer.qualities(url, agent)
+                    val qualities = LinkSniffer.qualities(url, agent, cookies)
                     if (qualities.isEmpty()) {
                         rejected++
                     } else {
@@ -679,7 +680,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 } else {
-                    val probe = LinkSniffer.probe(url, agent)
+                    val probe = LinkSniffer.probe(url, agent, cookies)
                     val mime = probe.mime ?: LinkSniffer.mimeFor(url)
                     if (!LinkSniffer.confirmed(probe, mime)) {
                         rejected++

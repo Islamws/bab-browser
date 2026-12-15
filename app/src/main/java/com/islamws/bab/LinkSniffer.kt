@@ -87,11 +87,11 @@ object LinkSniffer {
      * downloading it. Falls back to a one byte range request when a server
      * refuses HEAD.
      */
-    fun probe(url: String, userAgent: String?): Probe {
+    fun probe(url: String, userAgent: String?, cookie: String? = null): Probe {
         try {
-            val head = request(url, "HEAD", userAgent)
+            val head = request(url, "HEAD", userAgent, cookie = cookie)
             if (head != null && head.ok && (head.size > 0 || head.mime != null)) return head
-            val ranged = request(url, "GET", userAgent, ranged = true)
+            val ranged = request(url, "GET", userAgent, cookie = cookie, ranged = true)
             if (ranged != null && ranged.ok) return ranged
             return head ?: Probe(false, 0, null)
         } catch (e: Exception) {
@@ -119,8 +119,8 @@ object LinkSniffer {
      * A stream that offers several qualities is shown as several choices, each
      * with what it is, instead of one link that silently picks for him.
      */
-    fun qualities(url: String, userAgent: String?): List<Quality> {
-        val text = fetchText(url, userAgent) ?: return emptyList()
+    fun qualities(url: String, userAgent: String?, cookie: String? = null): List<Quality> {
+        val text = fetchText(url, userAgent, cookie) ?: return emptyList()
         if (!text.contains("#EXT-X-STREAM-INF")) return listOf(Quality("Stream", url))
         val lines = text.lines()
         val out = ArrayList<Quality>()
@@ -157,7 +157,7 @@ object LinkSniffer {
         return "$root/$relative"
     }
 
-    fun fetchText(url: String, userAgent: String?): String? {
+    fun fetchText(url: String, userAgent: String?, cookie: String? = null): String? {
         var connection: HttpURLConnection? = null
         return try {
             connection = URL(url).openConnection() as HttpURLConnection
@@ -165,6 +165,7 @@ object LinkSniffer {
             connection.readTimeout = 8000
             connection.instanceFollowRedirects = true
             if (!userAgent.isNullOrEmpty()) connection.setRequestProperty("User-Agent", userAgent)
+            if (!cookie.isNullOrEmpty()) connection.setRequestProperty("Cookie", cookie)
             connection.connect()
             if (connection.responseCode !in 200..299) null
             else connection.inputStream.bufferedReader().readText()
@@ -183,6 +184,7 @@ object LinkSniffer {
         url: String,
         method: String,
         userAgent: String?,
+        cookie: String? = null,
         ranged: Boolean = false
     ): Probe? {
         var connection: HttpURLConnection? = null
@@ -193,6 +195,7 @@ object LinkSniffer {
             connection.readTimeout = 4000
             connection.instanceFollowRedirects = true
             if (!userAgent.isNullOrEmpty()) connection.setRequestProperty("User-Agent", userAgent)
+            if (!cookie.isNullOrEmpty()) connection.setRequestProperty("Cookie", cookie)
             if (ranged) {
                 connection.setRequestProperty("Range", "bytes=0-0")
             }
