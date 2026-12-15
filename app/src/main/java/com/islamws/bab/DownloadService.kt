@@ -79,6 +79,10 @@ class DownloadService : Service() {
     @Volatile
     private var cancelled = false
 
+    /** Set when a stream's sound could not be joined to its picture. */
+    @Volatile
+    private var soundless = false
+
     private class PartState(val idx: Int, val start: Long, val end: Long, var done: Long) {
         fun toPart() = Part(idx, start, end, done)
     }
@@ -149,6 +153,7 @@ class DownloadService : Service() {
         if (!folder.exists()) folder.mkdirs()
         val temp = File(folder, "${job.id}-${job.name}")
 
+        soundless = false
         val ok = try {
             if (LinkSniffer.isStream(job.url)) downloadStream(job, temp) else downloadFile(job, temp)
         } catch (e: Exception) {
@@ -173,7 +178,11 @@ class DownloadService : Service() {
         val uri = publish(job, temp)
         db.setJobTarget(job.id, uri)
         db.setJobProgress(job.id, temp.length(), temp.length())
-        db.setJobStatus(job.id, Jobs.DONE)
+        db.setJobStatus(
+            job.id,
+            Jobs.DONE,
+            if (soundless) "Saved without sound: the sound track could not be joined" else null
+        )
         notifyFinished(job)
     }
 
@@ -322,35 +331,66 @@ class DownloadService : Service() {
 
     private fun downloadStream(job: Job, temp: File): Boolean {
         var playlist = fetch(job.url) ?: return false
-        if (playlist.contains("#EXT-X-STREAM-INF")) {
-            val lines = playlist.lines()
-            var bestBandwidth = -1L
-            var best: String? = null
-            for (index in lines.indices) {
-                val line = lines[index]
-                if (line.startsWith("#EXT-X-STREAM-INF")) {
-                    val bandwidth = Regex("BANDWIDTH=(\\d+)").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
-                    val next = lines.getOrNull(index + 1)?.trim().orEmpty()
-                    if (next.isNotEmpty() && !next.startsWith("#") && bandwidth > bestBandwidth) {
-                        bestBandwidth = bandwidth
-                        best = next
-                    }
-                }
-            }
-            val variant = best ?: return false
-            playlist = fetch(resolve(job.url, variant)) ?: return false
+        var soundUrl: String? = null
+
+        if (StreamPlaylist.isMaster(playlist)) {
+            val master = StreamPlaylist.parseMaster(playlist)
+            val (variant, audio) = StreamPlaylist.choose(master)
+            val chosen = variant ?: return false
+            soundUrl = audio?.uri?.let { resolve(job.url, it) }
+            playlist = fetch(resolve(job.url, chosen.uri)) ?: return false
         }
-        if (playlist.contains("#EXT-X-KEY")) {
+
+        if (StreamPlaylist.isEncrypted(playlist)) {
             db.setJobStatus(job.id, Jobs.FAILED, "This stream is encrypted, so Bab leaves it alone")
             return false
         }
-        val segments = playlist.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+        val segments = StreamPlaylist.segments(playlist)
         if (segments.isEmpty()) return false
-        db.setJobProgress(job.id, 0, segments.size.toLong())
-        temp.outputStream().use { out ->
+
+        val picture = File(temp.parentFile, temp.name + ".video")
+        if (!saveSegments(job, job.url, segments, picture, "picture")) return false
+
+        // A stream that keeps its sound in its own playlist is joined back
+        // together here, so the file he gets has both.
+        val sound = soundUrl?.let { url ->
+            val soundPlaylist = fetch(url)
+            val soundSegments = soundPlaylist?.let { StreamPlaylist.segments(it) } ?: emptyList()
+            if (soundSegments.isEmpty()) {
+                null
+            } else {
+                val soundFile = File(temp.parentFile, temp.name + ".sound")
+                if (saveSegments(job, url, soundSegments, soundFile, "sound")) soundFile else null
+            }
+        }
+
+        if (sound != null) {
+            val joined = Muxer.mux(picture, sound, temp)
+            sound.delete()
+            if (joined) {
+                picture.delete()
+                return !paused && !cancelled
+            }
+            // Better the picture without its sound than losing the download.
+            soundless = true
+            return picture.renameTo(temp) && !paused && !cancelled
+        }
+
+        return picture.renameTo(temp) && !paused && !cancelled
+    }
+
+    /** Downloads one playlist's parts into a single file. */
+    private fun saveSegments(
+        job: Job,
+        base: String,
+        segments: List<String>,
+        target: File,
+        label: String
+    ): Boolean {
+        target.outputStream().use { out ->
             segments.forEachIndexed { index, segment ->
                 if (paused || cancelled) return false
-                val connection = (URL(resolve(job.url, segment)).openConnection() as HttpURLConnection).apply {
+                val connection = (URL(resolve(base, segment)).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15000
                     readTimeout = 20000
                     instanceFollowRedirects = true
@@ -369,7 +409,7 @@ class DownloadService : Service() {
                     }
                 }
                 db.setJobProgress(job.id, (index + 1).toLong(), segments.size.toLong())
-                foreground(job.name, "${index + 1} of ${segments.size} parts")
+                foreground(job.name, label + "  ·  " + (index + 1) + " of " + segments.size)
             }
         }
         return !paused && !cancelled

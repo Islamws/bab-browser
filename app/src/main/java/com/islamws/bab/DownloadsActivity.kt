@@ -141,7 +141,10 @@ class DownloadsActivity : AppCompatActivity() {
             }
             Jobs.QUEUED -> parts.add("Waiting")
             Jobs.PAUSED -> parts.add("Paused")
-            Jobs.DONE -> parts.add("Saved to Downloads/Bab")
+            Jobs.DONE -> {
+                parts.add("Saved to Downloads/Bab")
+                if (!job.error.isNullOrBlank()) parts.add(job.error)
+            }
             Jobs.FAILED -> parts.add(job.error ?: "Failed")
         }
         parts.add(Urls.host(job.url))
