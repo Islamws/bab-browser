@@ -136,8 +136,10 @@ class DownloadsActivity : AppCompatActivity() {
         val parts = ArrayList<String>()
         when (job.status) {
             Jobs.RUNNING -> {
-                parts.add("${if (job.total > 0) (job.done * 100 / job.total).toString() + "%" else size(job.done)}")
+                parts.add(if (job.total > 0) (job.done * 100 / job.total).toString() + "%" else size(job.done))
                 if (job.total > 0) parts.add("of " + size(job.total))
+                val used = DownloadService.connectionsFor(job.id)
+                if (used > 0) parts.add(if (used == 1) "1 connection" else "$used connections")
             }
             Jobs.QUEUED -> parts.add("Waiting")
             Jobs.PAUSED -> parts.add("Paused")

@@ -57,6 +57,12 @@ class DownloadService : Service() {
         fun resume(ctx: Context, id: Long) = start(ctx, action(ctx, ACTION_RESUME, id))
         fun cancel(ctx: Context, id: Long) = start(ctx, action(ctx, ACTION_CANCEL, id))
 
+        /** How many connections the running job settled on, or 0 if unknown. */
+        @Volatile
+        private var running: DownloadService? = null
+
+        fun connectionsFor(id: Long): Int = running?.connections?.get(id) ?: 0
+
         private fun action(ctx: Context, what: String, id: Long): Intent =
             Intent(ctx, DownloadService::class.java).setAction(what).putExtra(EXTRA_ID, id)
 
@@ -70,6 +76,7 @@ class DownloadService : Service() {
     }
 
     private lateinit var db: Db
+    private val connections = java.util.concurrent.ConcurrentHashMap<Long, Int>()
     private var worker: Thread? = null
     private val live = java.util.Collections.synchronizedList(ArrayList<HttpURLConnection>())
 
@@ -79,9 +86,28 @@ class DownloadService : Service() {
     @Volatile
     private var cancelled = false
 
+    /** How many connections the running job settled on, for the list to show. */
+    private fun connectionsFor(jobId: Long, total: Long): Int {
+        val fixed = Prefs.connections
+        val wanted = when {
+            fixed > 0 -> fixed
+            total >= 16L * 1024 * 1024 -> 16
+            total >= 4L * 1024 * 1024 -> 8
+            total >= 1L * 1024 * 1024 -> 4
+            else -> 1
+        }
+        // Never more connections than there is work for: half a megabyte each.
+        val bySize = (total / (512 * 1024)).toInt().coerceAtLeast(1)
+        return wanted.coerceAtMost(bySize).coerceIn(1, 32)
+    }
+
     /** Set when a stream's sound could not be joined to its picture. */
     @Volatile
     private var soundless = false
+
+    private class ThrottledException(val waitSeconds: Long) : Exception("The server asked Bab to slow down")
+
+    private class NoRangesException : Exception("The server does not serve pieces")
 
     private class PartState(val idx: Int, val start: Long, val end: Long, var done: Long) {
         fun toPart() = Part(idx, start, end, done)
@@ -91,10 +117,16 @@ class DownloadService : Service() {
         super.onCreate()
         Prefs.init(this)
         db = Db.get(this)
+        running = this
         createChannel()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        super.onDestroy()
+        if (running === this) running = null
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val action = intent?.action ?: ACTION_START
@@ -195,7 +227,8 @@ class DownloadService : Service() {
 
         var parts = db.parts(job.id).map { PartState(it.idx, it.start, it.end, it.done) }
         if (parts.isEmpty()) {
-            val count = if (total < 2 * 1024 * 1024) 1 else CONNECTIONS
+            val count = connectionsFor(job.id, total)
+            connections[job.id] = count
             val size = total / count
             parts = (0 until count).map { index ->
                 val start = index * size
@@ -211,6 +244,7 @@ class DownloadService : Service() {
         val lock = Any()
         val latch = CountDownLatch(parts.size)
         var failed = false
+        var noRanges = false
         val monitor = startMonitor(job, done, total)
 
         parts.forEach { part ->
@@ -230,6 +264,15 @@ class DownloadService : Service() {
                             live.add(connection)
                             connection.connect()
                             val code = connection.responseCode
+                            if (code == 429) {
+                                val wait = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 3L
+                                throw ThrottledException(wait.coerceIn(1L, 30L))
+                            }
+                            if (code == 200 && part.start + part.done > 0) {
+                                // The server ignored the range and started again
+                                // from the beginning: ranges are not supported.
+                                throw NoRangesException()
+                            }
                             if (code !in 200..299) throw IllegalStateException("Server answered $code")
                             connection.inputStream.use { input ->
                                 val buffer = ByteArray(CHUNK)
@@ -244,6 +287,16 @@ class DownloadService : Service() {
                                     done.addAndGet(read.toLong())
                                 }
                             }
+                        } catch (e: ThrottledException) {
+                            if (paused || cancelled) break
+                            try {
+                                Thread.sleep(e.waitSeconds * 1000L)
+                            } catch (ignored: InterruptedException) {
+                                break
+                            }
+                        } catch (e: NoRangesException) {
+                            noRanges = true
+                            break
                         } catch (e: Exception) {
                             if (paused || cancelled) break
                             attempts++
@@ -282,6 +335,13 @@ class DownloadService : Service() {
         }
         db.saveParts(job.id, parts.map { it.toPart() })
         if (paused || cancelled) return false
+        if (noRanges) {
+            // This server will not serve pieces: one connection, from the top.
+            connections[job.id] = 1
+            db.saveParts(job.id, emptyList())
+            temp.delete()
+            return downloadWhole(job, temp)
+        }
         if (failed) return false
         return temp.length() >= total * 95 / 100
     }

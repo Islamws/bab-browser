@@ -78,6 +78,10 @@ class SettingsActivity : AppCompatActivity() {
             if (Prefs.bgKind == Prefs.BG_PICTURE) "Picture" else colourName(Prefs.bgColor)
         ) { chooseBackground() }
         row(
+            "Connections per download",
+            if (Prefs.connections == 0) "Bab decides, up to 16" else "Fixed at ${Prefs.connections}"
+        ) { chooseConnections() }
+        row(
             "Ad blocking",
             if (Prefs.adsEnabled) "On" else "Off"
         ) {
@@ -213,6 +217,28 @@ class SettingsActivity : AppCompatActivity() {
         } catch (e: Exception) {
             toast("Bab could not use that picture.")
         }
+    }
+
+    private fun chooseConnections() {
+        val sheet = Panel.sheet(this).title("Connections per download")
+        sheet.row("Bab decides", sub = "Few for small files, up to 16 for large ones",
+            trailing = if (Prefs.connections == 0) "Used" else null) {
+            Prefs.connections = 0
+            build()
+        }
+        listOf(4, 16, 32).forEach { number ->
+            sheet.row(
+                "$number connections",
+                sub = if (number == 32) "Aggressive: only worth it on a big file and a fast line"
+                else "Fixed, for comparing speeds on the same file",
+                trailing = if (Prefs.connections == number) "Used" else null
+            ) {
+                Prefs.connections = number
+                build()
+            }
+        }
+        sheet.row("How to compare", sub = "Download the same file three times and read the speed in the notification") {}
+        sheet.show()
     }
 
     private fun updateLists() {

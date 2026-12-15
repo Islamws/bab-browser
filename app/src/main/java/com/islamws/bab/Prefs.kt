@@ -69,6 +69,11 @@ object Prefs {
         sp.edit().putStringSet("ads_off", now).apply()
     }
 
+    /** 0 means Bab decides; anything else is a fixed number he chose. */
+    var connections: Int
+        get() = sp.getInt("connections", 0)
+        set(value) = sp.edit().putInt("connections", value).apply()
+
     var readerSize: Int
         get() = sp.getInt("reader_size", 18)
         set(value) = sp.edit().putInt("reader_size", value).apply()
