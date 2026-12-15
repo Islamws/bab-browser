@@ -67,6 +67,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var findCount: TextView
     private lateinit var fullscreenContainer: FrameLayout
     private lateinit var linkBadge: ImageView
+    private lateinit var pill: LinearLayout
+    private lateinit var addressWrap: LinearLayout
+    private lateinit var addressInput: EditText
 
     private val tabs = ArrayList<Tab>()
     private var current = -1
@@ -108,6 +111,9 @@ class MainActivity : AppCompatActivity() {
         findCount = findViewById(R.id.findCount)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
         linkBadge = findViewById(R.id.linkBadge)
+        pill = findViewById(R.id.pill)
+        addressWrap = findViewById(R.id.addressWrap)
+        addressInput = findViewById(R.id.addressInput)
 
         desktopUa = buildDesktopUa()
         applyInsets()
@@ -115,6 +121,16 @@ class MainActivity : AppCompatActivity() {
         wireFind()
         findViewById<View>(R.id.pipButton).setOnClickListener { enterPip() }
         linkBadge.setOnClickListener { showLinks() }
+        findViewById<View>(R.id.addressGo).setOnClickListener { submitAddress() }
+        findViewById<View>(R.id.addressClose).setOnClickListener { closeAddress() }
+        addressInput.setOnEditorActionListener { _, actionId, _ ->
+            if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
+                submitAddress()
+                true
+            } else {
+                false
+            }
+        }
         findViewById<View>(R.id.findClose).setOnClickListener { closeFind() }
         findViewById<View>(R.id.findNext).setOnClickListener { currentTab()?.web?.findNext(true) }
         findViewById<View>(R.id.findPrev).setOnClickListener { currentTab()?.web?.findNext(false) }
@@ -169,6 +185,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
         pillTitle.setOnTouchListener { _, event -> detector.onTouchEvent(event) }
+        pill.setOnClickListener { openAddress() }
     }
 
     private fun wireFind() {
@@ -322,31 +339,42 @@ class MainActivity : AppCompatActivity() {
         if (tab.web.canGoForward()) tab.web.goForward()
     }
 
+    /**
+     * The address bar lives in the pill's place, inside this window rather than
+     * in a dialog: on Android 11 a focus request from a dialog window can be
+     * dropped, which is why typing did nothing.
+     */
     private fun openAddress() {
         val tab = currentTab() ?: return
         val raw = tab.web.url ?: ""
         val shown = if (raw == "about:blank") "" else raw
-        val sheet = Panel.sheet(this)
-        sheet.title(if (shown.isEmpty()) "Search or enter address" else Urls.pretty(shown))
-        val edit = sheet.input("Search or enter address", shown) { text ->
-            if (text.isNotBlank()) load(Urls.normalize(text, Prefs.engine))
-        }
-        edit.imeOptions = EditorInfo.IME_ACTION_GO
-        sheet.action("Paste") {
-            val clip = clipboard()
-            if (clip.isNotBlank()) {
-                edit.setText(clip)
-                edit.setSelection(edit.text.length)
-            }
-        }
-        sheet.row("Bookmarks") { openLibrary(LibraryActivity.MODE_BOOKMARKS) }
-        sheet.row("History") { openLibrary(LibraryActivity.MODE_HISTORY) }
-        sheet.show()
-        edit.requestFocus()
-        edit.post {
+        pill.visibility = View.GONE
+        findWrap.visibility = View.GONE
+        addressWrap.visibility = View.VISIBLE
+        addressInput.setText(shown)
+        addressInput.setSelection(addressInput.text.length)
+        addressInput.requestFocus()
+        window.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+        )
+        addressInput.postDelayed({
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showSoftInput(edit, InputMethodManager.SHOW_IMPLICIT)
-        }
+            imm.showSoftInput(addressInput, InputMethodManager.SHOW_FORCED)
+        }, 80)
+    }
+
+    private fun submitAddress() {
+        val text = addressInput.text.toString().trim()
+        closeAddress()
+        if (text.isNotEmpty()) load(Urls.normalize(text, Prefs.engine))
+    }
+
+    private fun closeAddress() {
+        addressWrap.visibility = View.GONE
+        pill.visibility = View.VISIBLE
+        val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
+        imm.hideSoftInputFromWindow(addressInput.windowToken, 0)
     }
 
     private fun showMenu() {
@@ -860,6 +888,10 @@ class MainActivity : AppCompatActivity() {
     override fun onBackPressed() {
         if (fullscreenView != null) {
             (currentTab()?.web?.webChromeClient as? BrowserChrome)?.onHideCustomView()
+            return
+        }
+        if (addressWrap.visibility == View.VISIBLE) {
+            closeAddress()
             return
         }
         if (findWrap.visibility == View.VISIBLE) {
