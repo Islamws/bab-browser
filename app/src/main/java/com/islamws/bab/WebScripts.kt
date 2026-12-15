@@ -60,6 +60,24 @@ object WebScripts {
         })();
     """.trimIndent()
 
+    /**
+     * Makes a page lay itself out as it would on a laptop. Some sites read the
+     * user agent, some also read the viewport width, so the meta tag is
+     * rewritten to a desktop width and kept that way.
+     */
+    val DESKTOP_JS: String = """
+        (function () {
+          var width = 'width=1280';
+          var meta = document.querySelector('meta[name=viewport]');
+          if (!meta) {
+            meta = document.createElement('meta');
+            meta.setAttribute('name', 'viewport');
+            (document.head || document.documentElement).appendChild(meta);
+          }
+          if (meta.getAttribute('content') !== width) { meta.setAttribute('content', width); }
+        })();
+    """.trimIndent()
+
     /** Wraps the extracted article in something readable. */
     fun readerPage(title: String, bodyHtml: String, size: Int): String {
         val safeTitle = title.replace("<", "&lt;")

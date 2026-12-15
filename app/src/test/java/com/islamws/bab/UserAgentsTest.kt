@@ -1,0 +1,34 @@
+package com.islamws.bab
+
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class UserAgentsTest {
+
+    private val android =
+        "Mozilla/5.0 (Linux; Android 11; MTN-N21; wv) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Version/4.0 Chrome/126.0.6478.122 Mobile Safari/537.36"
+
+    @Test
+    fun theDesktopAgentLooksLikeARealLaptop() {
+        val desktop = UserAgents.desktop(android)
+        assertTrue(desktop.contains("Windows NT 10.0"))
+        assertTrue(desktop.contains("Win64"))
+        assertTrue(desktop.contains("Chrome/126.0.6478.122"))
+        assertFalse(desktop.contains("Android"))
+        assertFalse(desktop.contains("Mobile"))
+    }
+
+    @Test
+    fun theDesktopAgentKeepsThePhonesChromeVersion() {
+        assertTrue(UserAgents.desktop(android).contains("Chrome/126.0.6478.122"))
+        assertTrue(UserAgents.desktop("no chrome here").contains("Chrome/120.0.0.0"))
+    }
+
+    @Test
+    fun theTwoAgentsAreToldApart() {
+        assertTrue(UserAgents.isDesktop(UserAgents.desktop(android)))
+        assertFalse(UserAgents.isDesktop(android))
+    }
+}

@@ -78,7 +78,8 @@ class MainActivity : AppCompatActivity() {
     private var readerSource = ""
     private var lastFind = ""
     private var fullscreenView: View? = null
-    private var desktopUa: String? = null
+    private var desktopUa: String = ""
+    private var mobileUa: String = ""
     private var ads: Ads.Engine? = null
     private var blockedHere = 0
 
@@ -117,7 +118,8 @@ class MainActivity : AppCompatActivity() {
         addressWrap = findViewById(R.id.addressWrap)
         addressInput = findViewById(R.id.addressInput)
 
-        desktopUa = buildDesktopUa()
+        mobileUa = WebSettings.getDefaultUserAgent(this)
+        desktopUa = UserAgents.desktop(mobileUa)
         applyInsets()
         wirePill()
         wireFind()
@@ -271,11 +273,9 @@ class MainActivity : AppCompatActivity() {
         tab.web = web
         tabs.add(tab)
         if (select) selectTab(tabs.size - 1)
-        if (!url.isNullOrBlank()) {
-            web.loadUrl(url)
-        } else {
-            web.loadUrl(if (Prefs.homeUrl.isNotBlank()) Prefs.homeUrl else "about:blank")
-        }
+        val start = if (!url.isNullOrBlank()) url else if (Prefs.homeUrl.isNotBlank()) Prefs.homeUrl else "about:blank"
+        applyUserAgent(web, start)
+        web.loadUrl(start)
         updateChrome()
         return tab
     }
@@ -324,7 +324,28 @@ class MainActivity : AppCompatActivity() {
         if (url.isBlank()) return
         val tab = currentTab() ?: newTab(url)
         inReader = false
+        applyUserAgent(tab.web, url)
         tab.web.loadUrl(url)
+    }
+
+    /** The site decides its layout from this, so it has to be right before the
+     *  request leaves, not after the page has already arrived. */
+    private fun applyUserAgent(web: WebView, url: String?) {
+        val host = Urls.host(url)
+        val desktop = host.isNotEmpty() && db.isDesktop(host)
+        val wanted = if (desktop) desktopUa else mobileUa
+        if (web.settings.userAgentString != wanted) {
+            web.settings.userAgentString = wanted
+        }
+        if (desktop) {
+            web.settings.useWideViewPort = true
+            web.settings.loadWithOverviewMode = true
+        }
+    }
+
+    private fun desktopHere(url: String?): Boolean {
+        val host = Urls.host(url)
+        return host.isNotEmpty() && db.isDesktop(host)
     }
 
     private fun goBack() {
@@ -411,7 +432,7 @@ class MainActivity : AppCompatActivity() {
         sheet.row("Reader mode") { toggleReader() }
         sheet.row(
             "Desktop site",
-            sub = if (db.isDesktop(host)) "On for this site" else "Off for this site"
+            sub = if (db.isDesktop(host)) "On for $host  ·  laptop layout" else "Off for $host  ·  mobile layout"
         ) { toggleDesktop(host) }
         sheet.row("Night mode", sub = if (Prefs.nightMode) "On" else "Off") { toggleNight() }
         sheet.row(
@@ -512,11 +533,15 @@ class MainActivity : AppCompatActivity() {
             toast("Open a page first.")
             return
         }
+        val tab = currentTab() ?: return
         val on = !db.isDesktop(host)
         db.setDesktop(host, on)
-        currentTab()?.web?.settings?.userAgentString = if (on) desktopUa else null
-        currentTab()?.web?.reload()
-        toast(if (on) "Desktop site on" else "Mobile site on")
+        val url = tab.web.url ?: tab.url
+        applyUserAgent(tab.web, url)
+        // Drop what the other layout cached, so switching back really goes back.
+        tab.web.clearCache(true)
+        tab.web.reload()
+        toast(if (on) "Desktop site on for $host" else "Mobile site back for $host")
     }
 
     private fun toggleReader() {
@@ -718,6 +743,8 @@ class MainActivity : AppCompatActivity() {
             val tab = tabOf(view) ?: return
             tab.url = url ?: tab.url
             tab.links.clear()
+            applyUserAgent(view, url)
+            if (desktopHere(url)) view.evaluateJavascript(WebScripts.DESKTOP_JS, null)
             view.evaluateJavascript(LinkSniffer.SNIFFER_JS, null)
             if (view === currentTab()?.web) {
                 progress.progress = 0
@@ -738,9 +765,11 @@ class MainActivity : AppCompatActivity() {
             if (Prefs.nightMode && !WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
                 view.evaluateJavascript(WebScripts.DARK_JS, null)
             }
-            val host = Urls.host(url)
-            if (host.isNotEmpty()) {
-                view.settings.userAgentString = if (db.isDesktop(host)) desktopUa else null
+            if (desktopHere(url)) {
+                view.evaluateJavascript(WebScripts.DESKTOP_JS, null)
+                view.postDelayed({
+                    if (desktopHere(view.url)) view.evaluateJavascript(WebScripts.DESKTOP_JS, null)
+                }, 1200)
             }
             collectLinks(view)
         }
@@ -863,12 +892,6 @@ class MainActivity : AppCompatActivity() {
         sheet.row("Share link") { share(url) }
         sheet.show()
         return true
-    }
-
-    private fun buildDesktopUa(): String {
-        val mobile = WebSettings.getDefaultUserAgent(this)
-        val chrome = Regex("Chrome/[0-9.]+").find(mobile)?.value ?: "Chrome/120.0.0.0"
-        return "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) $chrome Safari/537.36"
     }
 
     private fun clipboard(): String {
