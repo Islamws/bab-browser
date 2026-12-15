@@ -1,0 +1,572 @@
+package com.islamws.bab
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import android.os.Environment
+import android.os.IBinder
+import android.provider.MediaStore
+import androidx.core.app.NotificationCompat
+import java.io.File
+import java.io.RandomAccessFile
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicLong
+
+/**
+ * Stage 3: Bab's own download manager.
+ *
+ * A file is split into four ranges that download at the same time, written
+ * straight into place, so stopping and starting again carries on where it
+ * stopped instead of beginning the file again. Streams are fetched segment by
+ * segment and joined into one file. Everything runs in a foreground service, so
+ * it keeps going when the app is closed, and the notification carries the speed
+ * and the time left.
+ */
+class DownloadService : Service() {
+
+    companion object {
+        const val ACTION_START = "com.islamws.bab.action.START"
+        const val ACTION_PAUSE = "com.islamws.bab.action.PAUSE"
+        const val ACTION_RESUME = "com.islamws.bab.action.RESUME"
+        const val ACTION_CANCEL = "com.islamws.bab.action.CANCEL"
+        const val EXTRA_ID = "job_id"
+
+        private const val CHANNEL = "bab_downloads"
+        private const val NOTIFICATION_ID = 41
+        private const val CONNECTIONS = 4
+        private const val CHUNK = 64 * 1024
+
+        fun enqueue(ctx: Context, url: String, name: String, mime: String?, size: Long) {
+            val db = Db.get(ctx)
+            val id = db.addJob(url, name, mime, size)
+            val intent = Intent(ctx, DownloadService::class.java)
+                .setAction(ACTION_START)
+                .putExtra(EXTRA_ID, id)
+            start(ctx, intent)
+        }
+
+        fun pause(ctx: Context, id: Long) = start(ctx, action(ctx, ACTION_PAUSE, id))
+        fun resume(ctx: Context, id: Long) = start(ctx, action(ctx, ACTION_RESUME, id))
+        fun cancel(ctx: Context, id: Long) = start(ctx, action(ctx, ACTION_CANCEL, id))
+
+        private fun action(ctx: Context, what: String, id: Long): Intent =
+            Intent(ctx, DownloadService::class.java).setAction(what).putExtra(EXTRA_ID, id)
+
+        private fun start(ctx: Context, intent: Intent) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                ctx.startForegroundService(intent)
+            } else {
+                ctx.startService(intent)
+            }
+        }
+    }
+
+    private lateinit var db: Db
+    private var worker: Thread? = null
+    private val live = java.util.Collections.synchronizedList(ArrayList<HttpURLConnection>())
+
+    @Volatile
+    private var paused = false
+
+    @Volatile
+    private var cancelled = false
+
+    private class PartState(val idx: Int, val start: Long, val end: Long, var done: Long) {
+        fun toPart() = Part(idx, start, end, done)
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        Prefs.init(this)
+        db = Db.get(this)
+        createChannel()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val action = intent?.action ?: ACTION_START
+        val id = intent?.getLongExtra(EXTRA_ID, -1L) ?: -1L
+        when (action) {
+            ACTION_PAUSE -> {
+                if (id > 0) {
+                    paused = true
+                    db.setJobStatus(id, Jobs.PAUSED)
+                    dropConnections()
+                }
+            }
+
+            ACTION_RESUME -> {
+                if (id > 0) {
+                    db.setJobStatus(id, Jobs.QUEUED)
+                    ensureRunning()
+                }
+            }
+
+            ACTION_CANCEL -> {
+                if (id > 0) {
+                    cancelled = true
+                    dropConnections()
+                    db.deleteJob(id)
+                }
+            }
+
+            else -> ensureRunning()
+        }
+        return START_NOT_STICKY
+    }
+
+    private fun ensureRunning() {
+        if (worker?.isAlive == true) return
+        foreground(getString(R.string.app_name), "Starting")
+        worker = Thread {
+            try {
+                while (true) {
+                    val job = db.nextQueued() ?: break
+                    paused = false
+                    cancelled = false
+                    runJob(job)
+                }
+            } finally {
+                stopForegroundCompat()
+                stopSelf()
+            }
+        }
+        worker?.start()
+    }
+
+    private fun runJob(job: Job) {
+        db.setJobStatus(job.id, Jobs.RUNNING)
+        val folder = File(getExternalFilesDir(null) ?: filesDir, "downloads")
+        if (!folder.exists()) folder.mkdirs()
+        val temp = File(folder, "${job.id}-${job.name}")
+
+        val ok = try {
+            if (LinkSniffer.isStream(job.url)) downloadStream(job, temp) else downloadFile(job, temp)
+        } catch (e: Exception) {
+            db.setJobStatus(job.id, Jobs.FAILED, e.message ?: "The download stopped")
+            false
+        }
+
+        if (cancelled) {
+            temp.delete()
+            return
+        }
+        if (paused) {
+            db.setJobStatus(job.id, Jobs.PAUSED)
+            return
+        }
+        if (!ok) {
+            if (job.status != Jobs.FAILED) {
+                db.setJobStatus(job.id, Jobs.FAILED, "The server did not send the file")
+            }
+            return
+        }
+        val uri = publish(job, temp)
+        db.setJobTarget(job.id, uri)
+        db.setJobProgress(job.id, temp.length(), temp.length())
+        db.setJobStatus(job.id, Jobs.DONE)
+        notifyFinished(job)
+    }
+
+    // ------------------------------------------------------------- a plain file
+
+    private fun downloadFile(job: Job, temp: File): Boolean {
+        val probe = LinkSniffer.probe(job.url, null)
+        val total = if (job.total > 0) job.total else probe.size
+        if (total <= 0) return downloadWhole(job, temp)
+
+        var parts = db.parts(job.id).map { PartState(it.idx, it.start, it.end, it.done) }
+        if (parts.isEmpty()) {
+            val count = if (total < 2 * 1024 * 1024) 1 else CONNECTIONS
+            val size = total / count
+            parts = (0 until count).map { index ->
+                val start = index * size
+                val end = if (index == count - 1) total - 1 else start + size - 1
+                PartState(index, start, end, 0)
+            }
+            db.saveParts(job.id, parts.map { it.toPart() })
+        }
+
+        val file = RandomAccessFile(temp, "rw")
+        file.setLength(total)
+        val done = AtomicLong(parts.sumOf { it.done })
+        val lock = Any()
+        val latch = CountDownLatch(parts.size)
+        var failed = false
+        val monitor = startMonitor(job, done, total)
+
+        parts.forEach { part ->
+            Thread {
+                try {
+                    var attempts = 0
+                    while (part.done < part.end - part.start + 1 && !paused && !cancelled) {
+                        val from = part.start + part.done
+                        var connection: HttpURLConnection? = null
+                        try {
+                            connection = (URL(job.url).openConnection() as HttpURLConnection).apply {
+                                setRequestProperty("Range", "bytes=$from-${part.end}")
+                                connectTimeout = 15000
+                                readTimeout = 20000
+                                instanceFollowRedirects = true
+                            }
+                            live.add(connection)
+                            connection.connect()
+                            val code = connection.responseCode
+                            if (code !in 200..299) throw IllegalStateException("Server answered $code")
+                            connection.inputStream.use { input ->
+                                val buffer = ByteArray(CHUNK)
+                                while (!paused && !cancelled) {
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    synchronized(lock) {
+                                        file.seek(part.start + part.done)
+                                        file.write(buffer, 0, read)
+                                    }
+                                    part.done += read
+                                    done.addAndGet(read.toLong())
+                                }
+                            }
+                        } catch (e: Exception) {
+                            if (paused || cancelled) break
+                            attempts++
+                            if (attempts > 2) {
+                                failed = true
+                                break
+                            }
+                            try {
+                                Thread.sleep(800L * attempts)
+                            } catch (ignored: InterruptedException) {
+                                break
+                            }
+                        } finally {
+                            connection?.let {
+                                live.remove(it)
+                                try {
+                                    it.disconnect()
+                                } catch (ignored: Exception) {
+                                    // already gone
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    latch.countDown()
+                }
+            }.start()
+        }
+
+        latch.await()
+        monitor.interrupt()
+        try {
+            file.close()
+        } catch (e: Exception) {
+            // already closed
+        }
+        db.saveParts(job.id, parts.map { it.toPart() })
+        if (paused || cancelled) return false
+        if (failed) return false
+        return temp.length() >= total * 95 / 100
+    }
+
+    /** A file whose size the server will not tell us: one stream, no resume. */
+    private fun downloadWhole(job: Job, temp: File): Boolean {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(job.url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15000
+                readTimeout = 20000
+                instanceFollowRedirects = true
+            }
+            live.add(connection)
+            connection.connect()
+            if (connection.responseCode !in 200..299) return false
+            var written = 0L
+            temp.outputStream().use { out ->
+                connection.inputStream.use { input ->
+                    val buffer = ByteArray(CHUNK)
+                    while (!paused && !cancelled) {
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        out.write(buffer, 0, read)
+                        written += read
+                        db.setJobProgress(job.id, written, 0)
+                        foreground(job.name, speedLine(written, 0, 0))
+                    }
+                }
+            }
+            !paused && !cancelled
+        } catch (e: Exception) {
+            false
+        } finally {
+            connection?.let {
+                live.remove(it)
+                try {
+                    it.disconnect()
+                } catch (ignored: Exception) {
+                    // already gone
+                }
+            }
+        }
+    }
+
+    // ----------------------------------------------------------------- a stream
+
+    private fun downloadStream(job: Job, temp: File): Boolean {
+        var playlist = fetch(job.url) ?: return false
+        if (playlist.contains("#EXT-X-STREAM-INF")) {
+            val lines = playlist.lines()
+            var bestBandwidth = -1L
+            var best: String? = null
+            for (index in lines.indices) {
+                val line = lines[index]
+                if (line.startsWith("#EXT-X-STREAM-INF")) {
+                    val bandwidth = Regex("BANDWIDTH=(\\d+)").find(line)?.groupValues?.get(1)?.toLongOrNull() ?: 0L
+                    val next = lines.getOrNull(index + 1)?.trim().orEmpty()
+                    if (next.isNotEmpty() && !next.startsWith("#") && bandwidth > bestBandwidth) {
+                        bestBandwidth = bandwidth
+                        best = next
+                    }
+                }
+            }
+            val variant = best ?: return false
+            playlist = fetch(resolve(job.url, variant)) ?: return false
+        }
+        if (playlist.contains("#EXT-X-KEY")) {
+            db.setJobStatus(job.id, Jobs.FAILED, "This stream is encrypted, so Bab leaves it alone")
+            return false
+        }
+        val segments = playlist.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+        if (segments.isEmpty()) return false
+        db.setJobProgress(job.id, 0, segments.size.toLong())
+        temp.outputStream().use { out ->
+            segments.forEachIndexed { index, segment ->
+                if (paused || cancelled) return false
+                val connection = (URL(resolve(job.url, segment)).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 15000
+                    readTimeout = 20000
+                    instanceFollowRedirects = true
+                }
+                live.add(connection)
+                try {
+                    connection.connect()
+                    if (connection.responseCode !in 200..299) return false
+                    connection.inputStream.use { it.copyTo(out, CHUNK) }
+                } finally {
+                    live.remove(connection)
+                    try {
+                        connection.disconnect()
+                    } catch (ignored: Exception) {
+                        // already gone
+                    }
+                }
+                db.setJobProgress(job.id, (index + 1).toLong(), segments.size.toLong())
+                foreground(job.name, "${index + 1} of ${segments.size} parts")
+            }
+        }
+        return !paused && !cancelled
+    }
+
+    private fun resolve(base: String, relative: String): String {
+        if (relative.startsWith("http://") || relative.startsWith("https://")) return relative
+        val root = base.substringBefore('?').substringBeforeLast('/')
+        return if (relative.startsWith("/")) {
+            val scheme = base.substringBefore("://")
+            val host = base.substringAfter("://").substringBefore('/')
+            "$scheme://$host$relative"
+        } else {
+            "$root/$relative"
+        }
+    }
+
+    private fun fetch(url: String): String? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 15000
+                readTimeout = 20000
+                instanceFollowRedirects = true
+            }
+            connection.connect()
+            if (connection.responseCode !in 200..299) null else connection.inputStream.bufferedReader().readText()
+        } catch (e: Exception) {
+            null
+        } finally {
+            try {
+                connection?.disconnect()
+            } catch (ignored: Exception) {
+                // already gone
+            }
+        }
+    }
+
+    // ------------------------------------------------------------- the finish
+
+    private fun publish(job: Job, temp: File): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return try {
+                val target = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), job.name)
+                temp.copyTo(target, overwrite = true)
+                temp.delete()
+                target.absolutePath
+            } catch (e: Exception) {
+                temp.absolutePath
+            }
+        }
+        return try {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, job.name)
+                put(MediaStore.Downloads.MIME_TYPE, job.mime ?: LinkSniffer.mimeFor(job.url) ?: "application/octet-stream")
+                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Bab")
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            val resolver = contentResolver
+            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            if (uri == null) {
+                temp.absolutePath
+            } else {
+                resolver.openOutputStream(uri)?.use { output ->
+                    temp.inputStream().use { input -> input.copyTo(output, CHUNK) }
+                }
+                val done = ContentValues()
+                done.put(MediaStore.Downloads.IS_PENDING, 0)
+                resolver.update(uri, done, null, null)
+                temp.delete()
+                uri.toString()
+            }
+        } catch (e: Exception) {
+            temp.absolutePath
+        }
+    }
+
+    // ------------------------------------------------------------- the chrome
+
+    private fun createChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channel = NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW)
+        channel.description = "Files Bab is downloading"
+        manager.createNotificationChannel(channel)
+    }
+
+    private fun foreground(title: String, text: String) {
+        val notification = build(title, text, 0, 0, true)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+    }
+
+    private fun build(title: String, text: String, done: Long, total: Long, ongoing: Boolean): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, DownloadsActivity::class.java),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setOngoing(ongoing)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(open)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+        if (total > 0) {
+            builder.setProgress(100, ((done * 100) / total).toInt(), false)
+        } else {
+            builder.setProgress(0, 0, true)
+        }
+        return builder.build()
+    }
+
+    private fun notifyFinished(job: Job) {
+        val notification = NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(job.name)
+            .setContentText("Saved to Downloads/Bab")
+            .setAutoCancel(true)
+            .setContentIntent(
+                PendingIntent.getActivity(
+                    this, 0, Intent(this, DownloadsActivity::class.java),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
+            .build()
+        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        manager.notify(NOTIFICATION_ID + 1, notification)
+    }
+
+    private fun startMonitor(job: Job, done: AtomicLong, total: Long): Thread {
+        val monitor = Thread {
+            var lastBytes = done.get()
+            var lastTime = System.currentTimeMillis()
+            try {
+                while (!Thread.currentThread().isInterrupted) {
+                    Thread.sleep(1000)
+                    val now = done.get()
+                    val time = System.currentTimeMillis()
+                    val speed = ((now - lastBytes) * 1000.0 / (time - lastTime).coerceAtLeast(1)).toLong()
+                    lastBytes = now
+                    lastTime = time
+                    db.setJobProgress(job.id, now, total)
+                    foreground(job.name, speedLine(now, total, speed))
+                }
+            } catch (e: InterruptedException) {
+                // finished
+            }
+        }
+        monitor.start()
+        return monitor
+    }
+
+    private fun speedLine(done: Long, total: Long, speed: Long): String {
+        val parts = ArrayList<String>()
+        if (total > 0) parts.add("${(done * 100 / total)}%")
+        if (speed > 0) parts.add("${bytes(speed)}/s")
+        if (total > done && speed > 0) {
+            val left = (total - done) / speed
+            parts.add(leftText(left))
+        }
+        if (parts.isEmpty()) parts.add(bytes(done))
+        return parts.joinToString("   ·   ")
+    }
+
+    private fun leftText(seconds: Long): String {
+        return if (seconds < 60) "${seconds}s left" else "${seconds / 60}m ${seconds % 60}s left"
+    }
+
+    private fun bytes(value: Long): String {
+        val kb = value / 1024.0
+        return if (kb < 1024) String.format(java.util.Locale.US, "%.0f KB", kb)
+        else String.format(java.util.Locale.US, "%.1f MB", kb / 1024.0)
+    }
+
+    private fun stopForegroundCompat() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            stopForeground(STOP_FOREGROUND_REMOVE)
+        } else {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+    }
+
+    private fun dropConnections() {
+        synchronized(live) {
+            live.forEach {
+                try {
+                    it.disconnect()
+                } catch (ignored: Exception) {
+                    // already gone
+                }
+            }
+        }
+    }
+}

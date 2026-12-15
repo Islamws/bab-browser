@@ -1,0 +1,26 @@
+package com.islamws.bab
+
+/** The states a download can be in, kept in one place so the UI and the
+ *  service cannot disagree about the spelling. */
+object Jobs {
+    const val QUEUED = "queued"
+    const val RUNNING = "running"
+    const val PAUSED = "paused"
+    const val DONE = "done"
+    const val FAILED = "failed"
+}
+
+data class Job(
+    val id: Long,
+    val url: String,
+    val name: String,
+    val mime: String?,
+    val total: Long,
+    val done: Long,
+    val status: String,
+    val error: String?,
+    val target: String?,
+    val created: Long
+)
+
+data class Part(val idx: Int, val start: Long, val end: Long, val done: Long)

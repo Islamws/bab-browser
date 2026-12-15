@@ -20,7 +20,7 @@ data class DownloadRow(
  * History, bookmarks, per-site settings and the download list. One small
  * SQLite file, created on first run and never rebuilt.
  */
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", null, 1) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", null, 2) {
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, title TEXT, visited INTEGER NOT NULL)")
@@ -28,10 +28,26 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         db.execSQL("CREATE TABLE bookmarks (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE, title TEXT, created INTEGER NOT NULL)")
         db.execSQL("CREATE TABLE sites (host TEXT PRIMARY KEY, desktop INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE downloads (id INTEGER PRIMARY KEY AUTOINCREMENT, dm_id INTEGER NOT NULL, url TEXT, name TEXT, mime TEXT, size INTEGER, created INTEGER NOT NULL)")
+        createJobs(db)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Nothing to migrate yet.
+        // Adding the download manager's own tables leaves everything he already
+        // has - history, bookmarks, site settings - exactly as it was.
+        createJobs(db)
+    }
+
+    private fun createJobs(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, " +
+                "name TEXT NOT NULL, mime TEXT, total INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, " +
+                "status TEXT NOT NULL, error TEXT, target TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS parts (job_id INTEGER NOT NULL, idx INTEGER NOT NULL, " +
+                "start INTEGER NOT NULL, end INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0, " +
+                "PRIMARY KEY (job_id, idx))"
+        )
     }
 
     fun addHistory(url: String, title: String) {
@@ -185,6 +201,132 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         } catch (e: Exception) {
             // ignore
         }
+    }
+
+    // ------------------------------------------------------- download manager
+
+    fun addJob(url: String, name: String, mime: String?, total: Long): Long {
+        val now = System.currentTimeMillis()
+        val cv = ContentValues()
+        cv.put("url", url)
+        cv.put("name", name)
+        cv.put("mime", mime)
+        cv.put("total", total)
+        cv.put("done", 0)
+        cv.put("status", Jobs.QUEUED)
+        cv.put("created", now)
+        cv.put("updated", now)
+        return writableDatabase.insert("jobs", null, cv)
+    }
+
+    fun jobs(): List<Job> {
+        val out = ArrayList<Job>()
+        try {
+            readableDatabase.rawQuery(
+                "SELECT id, url, name, mime, total, done, status, error, target, created FROM jobs " +
+                    "ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, created DESC",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    out.add(
+                        Job(
+                            c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "",
+                            c.getString(3), c.getLong(4), c.getLong(5), c.getString(6) ?: Jobs.QUEUED,
+                            c.getString(7), c.getString(8), c.getLong(9)
+                        )
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            // ignore
+        }
+        return out
+    }
+
+    fun job(id: Long): Job? = jobs().firstOrNull { it.id == id }
+
+    fun nextQueued(): Job? = jobs().firstOrNull { it.status == Jobs.QUEUED }
+
+    fun setJobStatus(id: Long, status: String, error: String? = null) {
+        try {
+            val cv = ContentValues()
+            cv.put("status", status)
+            cv.put("error", error)
+            cv.put("updated", System.currentTimeMillis())
+            writableDatabase.update("jobs", cv, "id = ?", arrayOf(id.toString()))
+        } catch (e: Exception) {
+            // ignore
+        }
+    }
+
+    fun setJobProgress(id: Long, done: Long, total: Long) {
+        try {
+            val cv = ContentValues()
+            cv.put("done", done)
+            if (total > 0) cv.put("total", total)
+            cv.put("updated", System.currentTimeMillis())
+            writableDatabase.update("jobs", cv, "id = ?", arrayOf(id.toString()))
+        } catch (e: Exception) {
+            // ignore
+        }
+    }
+
+    fun setJobTarget(id: Long, target: String?) {
+        try {
+            val cv = ContentValues()
+            cv.put("target", target)
+            writableDatabase.update("jobs", cv, "id = ?", arrayOf(id.toString()))
+        } catch (e: Exception) {
+            // ignore
+        }
+    }
+
+    fun deleteJob(id: Long) {
+        try {
+            writableDatabase.delete("jobs", "id = ?", arrayOf(id.toString()))
+            writableDatabase.delete("parts", "job_id = ?", arrayOf(id.toString()))
+        } catch (e: Exception) {
+            // ignore
+        }
+    }
+
+    fun saveParts(jobId: Long, parts: List<Part>) {
+        try {
+            writableDatabase.beginTransaction()
+            writableDatabase.delete("parts", "job_id = ?", arrayOf(jobId.toString()))
+            parts.forEach { part ->
+                val cv = ContentValues()
+                cv.put("job_id", jobId)
+                cv.put("idx", part.idx)
+                cv.put("start", part.start)
+                cv.put("end", part.end)
+                cv.put("done", part.done)
+                writableDatabase.insert("parts", null, cv)
+            }
+            writableDatabase.setTransactionSuccessful()
+        } catch (e: Exception) {
+            // ignore
+        } finally {
+            try {
+                writableDatabase.endTransaction()
+            } catch (e: Exception) {
+                // ignore
+            }
+        }
+    }
+
+    fun parts(jobId: Long): List<Part> {
+        val out = ArrayList<Part>()
+        try {
+            readableDatabase.rawQuery(
+                "SELECT idx, start, end, done FROM parts WHERE job_id = ? ORDER BY idx", arrayOf(jobId.toString())
+            ).use { c ->
+                while (c.moveToNext()) out.add(Part(c.getInt(0), c.getLong(1), c.getLong(2), c.getLong(3)))
+            }
+        } catch (e: Exception) {
+            // ignore
+        }
+        return out
     }
 
     companion object {

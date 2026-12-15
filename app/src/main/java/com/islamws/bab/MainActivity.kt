@@ -593,9 +593,12 @@ class MainActivity : AppCompatActivity() {
         val name = Urls.fileNameFrom(url, contentDisposition, mime)
         if (Urls.isPlaylist(mime, url)) {
             val sheet = Panel.sheet(this)
-            sheet.title("Stream link")
-            sheet.row("Copy the stream link", sub = name) { copy(url) }
-            sheet.row("Streams are not saved yet", sub = "The download manager comes next") {}
+            sheet.title("Stream")
+            sheet.row("Save $name", sub = "Bab joins the parts into one file") {
+                DownloadService.enqueue(this, url, name, mime, 0)
+                toast("Added to downloads")
+            }
+            sheet.row("Copy the stream link") { copy(url) }
             sheet.show()
             return
         }
@@ -608,21 +611,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun startDownload(url: String, userAgent: String?, mime: String?, name: String) {
         try {
-            val request = DownloadManager.Request(Uri.parse(url))
-            request.setTitle(name)
-            request.setDescription(Urls.host(url))
-            if (!mime.isNullOrEmpty()) request.setMimeType(mime)
-            if (!userAgent.isNullOrEmpty()) request.addRequestHeader("User-Agent", userAgent)
-            val cookie = CookieManager.getInstance().getCookie(url)
-            if (!cookie.isNullOrEmpty()) request.addRequestHeader("Cookie", cookie)
-            request.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-            request.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-            request.setAllowedOverMetered(true)
-            request.setAllowedOverRoaming(true)
-            val manager = getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-            val id = manager.enqueue(request)
-            db.addDownload(id, url, name, mime, 0)
-            toast("Saving $name")
+            DownloadService.enqueue(this, url, name, mime, 0)
+            toast("Added to downloads")
         } catch (e: Exception) {
             toast("Bab could not start that download.")
         }
