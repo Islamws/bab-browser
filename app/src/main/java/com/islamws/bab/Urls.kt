@@ -163,6 +163,29 @@ object Urls {
         return rest + "." + head
     }
 
+    /** Characters that are not allowed in a request path but are fine in a name. */
+    private val NOT_IN_A_REQUEST = setOf('[', ']', '{', '}', '|', '^', '`', '<', '>', '"', ' ', '\\')
+
+    /**
+     * The address as it has to go on the wire. A server may hand out a path with
+     * square brackets in it - "[SHOOF.VIP]_episode.mp4" - which is legal in a
+     * file name and not in a URI path: a strict parser refuses the whole address
+     * and no request is ever made. The brackets are encoded for the request and
+     * the name keeps them.
+     */
+    fun encodedRequest(url: String): String {
+        val builder = StringBuilder(url.length + 16)
+        for (ch in url) {
+            if (ch in NOT_IN_A_REQUEST) {
+                builder.append('%')
+                builder.append(String.format(java.util.Locale.US, "%02X", ch.code))
+            } else {
+                builder.append(ch)
+            }
+        }
+        return builder.toString()
+    }
+
     /** Control and direction marks have no place in a file name: they show as boxes. */
     fun cleanInvisible(raw: String): String = raw.replace(Regex("[\\p{Cf}\\p{Cc}]"), "")
 

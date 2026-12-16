@@ -31,8 +31,9 @@ class StaleJobTest {
         val id = db.addJob("https://cdn.example/a.mp4", "a.mp4", "video/mp4", 100)
         db.setJobStatus(id, Jobs.RUNNING)
 
-        // A threshold of nothing means every running job counts as stale.
-        assertEquals(1, db.resetStaleRunning(0L))
+        // Let a moment pass so the row is older than a one millisecond threshold.
+        Thread.sleep(5)
+        assertEquals(1, db.resetStaleRunning(1L))
         assertEquals(Jobs.QUEUED, db.jobs().first { it.id == id }.status)
 
         // And a job that is really running is left alone.

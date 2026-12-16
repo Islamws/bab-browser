@@ -982,7 +982,7 @@ class DownloadService : Service() {
      * was hiding.
      */
     private fun open(job: Job, range: String? = null, target: String = job.url): HttpURLConnection {
-        val connection = (URL(target).openConnection() as HttpURLConnection).apply {
+        val connection = (URL(Urls.encodedRequest(target)).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15000
             readTimeout = 20000
             instanceFollowRedirects = true

@@ -219,4 +219,21 @@ class UrlsTest {
         assertFalse(Muxer.canCarrySound(""))
         assertFalse(Muxer.canCarrySound(null))
     }
+
+    @Test
+    fun squareBracketsInAPathAreEncodedForTheRequestAndKeptInTheName() {
+        val raw = "https://cdn.example/v/03/00009/[SHOOF.VIP]_Mehmed_Sultan%C4%B1_95._B%C3%B6l%C3%BCm.mp4"
+        val encoded = Urls.encodedRequest(raw)
+        assertEquals(
+            "https://cdn.example/v/03/00009/%5BSHOOF.VIP%5D_Mehmed_Sultan%C4%B1_95._B%C3%B6l%C3%BCm.mp4",
+            encoded
+        )
+        // An address that is already clean is not touched.
+        assertEquals(
+            "https://cdn.example/a/b.mp4?x=1&y=2",
+            Urls.encodedRequest("https://cdn.example/a/b.mp4?x=1&y=2")
+        )
+        // And the name he reads keeps the brackets.
+        assertTrue(Urls.diskName(null, raw, "video/mp4").contains("[SHOOF.VIP]"))
+    }
 }
