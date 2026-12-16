@@ -157,6 +157,9 @@ class DownloadService : Service() {
     @Volatile
     private var soundless = false
 
+    /** Why a join did not happen, in his words, for the row. */
+    private var soundlessReason: String? = null
+
     /** Writes the current offsets to disk; used by the monitor and on the way out. */
     @Volatile
     private var saveOffsets: (() -> Unit)? = null
@@ -318,6 +321,7 @@ class DownloadService : Service() {
         val temp = File(folder, "${job.id}-${job.name}")
 
         soundless = false
+        soundlessReason = null
         val ok = try {
             if (LinkSniffer.isStream(job.url)) downloadStream(job, temp) else downloadFile(job, temp)
         } catch (e: Exception) {
@@ -345,7 +349,7 @@ class DownloadService : Service() {
         db.setJobStatus(
             job.id,
             Jobs.DONE,
-            if (soundless) "Saved without sound: the sound track could not be joined" else null
+            if (soundless) "Saved without sound: " + (soundlessReason ?: "the sound track could not be joined") else null
         )
         notifyFinished(job)
     }
@@ -568,14 +572,21 @@ class DownloadService : Service() {
         }
 
         if (sound != null) {
-            val joined = Muxer.mux(picture, sound, temp)
+            val join = Muxer.tryJoin(picture, sound, temp)
             sound.delete()
-            if (joined) {
+            if (join.joined) {
                 picture.delete()
                 return !paused && !cancelled
             }
-            // Better the picture without its sound than losing the download.
+            // Better the picture without its sound than losing the download, and
+            // the row says which of the two happened and why.
             soundless = true
+            soundlessReason = join.reason
+            try {
+                temp.delete()
+            } catch (ignored: Throwable) {
+                // A half written file is no use to anyone.
+            }
             return picture.renameTo(temp) && !paused && !cancelled
         }
 

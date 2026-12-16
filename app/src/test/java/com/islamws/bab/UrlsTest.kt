@@ -196,4 +196,27 @@ class UrlsTest {
         // A name that already ends with an ending from the address is not doubled.
         assertEquals("film.mp4", Urls.withEnding("film", null, "https://h.example/film.mp4"))
     }
+
+    @Test
+    fun aNameEncodedTwiceIsDecodedAllTheWay() {
+        val arabic = "مشاهدة مسلسل"
+        val once = java.net.URLEncoder.encode(arabic, "UTF-8")
+        val twice = java.net.URLEncoder.encode(once, "UTF-8")
+        assertEquals(arabic, Urls.readableName(twice))
+        assertEquals(arabic, Urls.readableName(once))
+        assertEquals(arabic, Urls.readableName(arabic))
+        // A plain percent that is not an escape is left alone.
+        assertEquals("100% done", Urls.readableName("100% done"))
+    }
+
+    @Test
+    fun onlySoundAnMp4CanCarryIsJoined() {
+        assertTrue(Muxer.canCarrySound("audio/mp4a-latm"))
+        assertTrue(Muxer.canCarrySound("audio/mpeg"))
+        assertTrue(Muxer.canCarrySound("audio/opus"))
+        assertFalse("an ac3 track in an mp4 is what plays as an audio error", Muxer.canCarrySound("audio/ac3"))
+        assertFalse(Muxer.canCarrySound("audio/eac3"))
+        assertFalse(Muxer.canCarrySound(""))
+        assertFalse(Muxer.canCarrySound(null))
+    }
 }

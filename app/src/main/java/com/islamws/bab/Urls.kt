@@ -215,13 +215,22 @@ object Urls {
      * filename*, so anything that looks encoded is decoded before it is used.
      */
     fun readableName(raw: String?): String {
-        if (raw.isNullOrBlank()) return ""
-        if (!raw.contains('%')) return raw
-        return try {
-            URLDecoder.decode(raw, "UTF-8")
-        } catch (e: Exception) {
-            raw
+        if (raw == null || raw.isBlank()) return ""
+        var name: String = raw
+        // Some servers encode a name twice, so one pass leaves "%D8%AA..." on
+        // disk and the player shows that instead of the name. Decode until it
+        // stops changing, a few passes at most.
+        for (pass in 0 until 3) {
+            if (!name.contains('%')) break
+            val next = try {
+                URLDecoder.decode(name, "UTF-8")
+            } catch (e: Exception) {
+                break
+            }
+            if (next == name) break
+            name = next
         }
+        return name
     }
 
     /**

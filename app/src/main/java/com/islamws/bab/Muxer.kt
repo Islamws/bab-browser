@@ -16,7 +16,25 @@ import java.nio.ByteBuffer
  */
 object Muxer {
 
-    fun mux(video: File, audio: File, out: File): Boolean {
+    /** What a join ended up being, so the row can say the truth about it. */
+    class Result(val joined: Boolean, val reason: String?)
+
+    /**
+     * The audio kinds an mp4 can carry and Android can decode. Anything else is
+     * not joined: a track the player cannot read is worse than a plain picture,
+     * because it looks like a broken file instead of a missing sound.
+     */
+    private val SOUND_IN_MP4 = setOf(
+        "audio/mp4a-latm", "audio/aac", "audio/mpeg", "audio/opus", "audio/flac", "audio/amr-wb"
+    )
+
+    /** Whether this sound kind can go into an mp4 Bab hands to a player. */
+    fun canCarrySound(mime: String?): Boolean = mime != null && mime in SOUND_IN_MP4
+
+    fun mux(video: File, audio: File, out: File): Boolean = tryJoin(video, audio, out).joined
+
+    /** Joins the two, and says what happened and why. */
+    fun tryJoin(video: File, audio: File, out: File): Result {
         var videoTrack: MediaExtractor? = null
         var audioTrack: MediaExtractor? = null
         var muxer: MediaMuxer? = null
@@ -25,7 +43,11 @@ object Muxer {
             audioTrack = MediaExtractor().apply { setDataSource(audio.absolutePath) }
             val picture = trackOf(videoTrack, "video/")
             val sound = trackOf(audioTrack, "audio/")
-            if (picture < 0 || sound < 0) return false
+            if (picture < 0 || sound < 0) return Result(false, "the parts had no sound track")
+            val soundMime = audioTrack.getTrackFormat(sound).getString(MediaFormat.KEY_MIME) ?: ""
+            if (!canCarrySound(soundMime)) {
+                return Result(false, "this source's sound is " + soundMime + ", which Bab cannot put in an mp4")
+            }
 
             muxer = MediaMuxer(out.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val pictureOut = muxer.addTrack(videoTrack.getTrackFormat(picture))
@@ -62,9 +84,15 @@ object Muxer {
                 }
             }
             muxer.stop()
-            wrote > 0 && out.length() > 0
+            if (wrote <= 0L || out.length() <= 0L) return Result(false, "the join wrote nothing")
+            // Prove it before anyone is told it worked: the file has to come
+            // back with a picture track and a sound track.
+            val check = readBack(out)
+            if (!check.first) return Result(false, "the joined file has no picture track")
+            if (!check.second) return Result(false, "the joined file has no sound track")
+            Result(true, null)
         } catch (e: Throwable) {
-            false
+            Result(false, e.message ?: "the join failed")
         } finally {
             try {
                 muxer?.release()
@@ -78,6 +106,30 @@ object Muxer {
             }
             try {
                 audioTrack?.release()
+            } catch (ignored: Throwable) {
+                // already released
+            }
+        }
+    }
+
+    /** Reads the finished file back with a real demuxer: picture and sound. */
+    private fun readBack(file: File): Pair<Boolean, Boolean> {
+        var extractor: MediaExtractor? = null
+        return try {
+            extractor = MediaExtractor().apply { setDataSource(file.absolutePath) }
+            var picture = false
+            var sound = false
+            for (index in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("video/")) picture = true
+                if (mime.startsWith("audio/")) sound = true
+            }
+            Pair(picture, sound)
+        } catch (e: Throwable) {
+            Pair(false, false)
+        } finally {
+            try {
+                extractor?.release()
             } catch (ignored: Throwable) {
                 // already released
             }
