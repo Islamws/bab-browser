@@ -76,6 +76,16 @@ object FileNav {
         return false
     }
 
+    /** Where an address should go when Bab is handed it, before any response. */
+    enum class Route { DOWNLOAD, PAGE }
+
+    /**
+     * An address that names a file goes to the downloader, whether he tapped it
+     * in a page, pasted it in the address bar, or arrived from another app with
+     * it. Anything else is opened as a page and the response decides.
+     */
+    fun route(url: String): Route = if (looksLikeFile(url)) Route.DOWNLOAD else Route.PAGE
+
     /** The name to save it under: the response's own suggestion, else the address. */
     fun fileName(disposition: String?, url: String): String? {
         val fromHeader = Urls.fileNameFromDisposition(disposition)

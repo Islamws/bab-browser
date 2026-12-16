@@ -60,4 +60,21 @@ class FileNavTest {
         // A disposition of attachment wins even over a type a browser can show.
         assertTrue(FileNav.isFileResponse("text/html", "attachment; filename=x.html"))
     }
+
+    @Test
+    fun anAddressHandedToBabFromOutsideGoesToTheDownloaderWhenItNamesAFile() {
+        // The link he taps in another app, pasted in, or opened with: it is a file.
+        assertEquals(
+            FileNav.Route.DOWNLOAD,
+            FileNav.route("https://github.com/Islamws/bab-browser/releases/download/apk/bab-1.0.51.zip")
+        )
+        assertEquals(FileNav.Route.DOWNLOAD, FileNav.route("https://host.example/app.apk"))
+        // A redirect whose address says nothing is opened, and the response decides.
+        assertEquals(
+            FileNav.Route.PAGE,
+            FileNav.route("https://objects.githubusercontent.com/github-production-release-asset-2e65be/1/abc")
+        )
+        assertEquals(FileNav.Route.PAGE, FileNav.route("https://mycima.fly/watch/123"))
+        assertEquals(FileNav.Route.PAGE, FileNav.route("https://mycima.fly/"))
+    }
 }

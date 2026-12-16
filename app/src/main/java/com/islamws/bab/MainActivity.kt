@@ -658,6 +658,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun selectTab(index: Int) {
         if (index < 0 || index >= tabs.size) return
+        dismissPrompt()
         current = index
         inReader = false
         val tab = tabs[index]
@@ -797,7 +798,20 @@ class MainActivity : AppCompatActivity() {
     private fun submitAddress() {
         val text = addressInput.text.toString().trim()
         closeAddress()
-        if (text.isNotEmpty()) load(Urls.normalize(text, Prefs.engine))
+        if (text.isEmpty()) return
+        val address = Urls.normalize(text, Prefs.engine)
+        // Pasting a link to a file here must do what tapping it would do.
+        when (FileNav.route(address)) {
+            FileNav.Route.DOWNLOAD -> askDownload(
+                address,
+                currentTab()?.web?.settings?.userAgentString,
+                null,
+                null,
+                -1,
+                startedByTap = true
+            )
+            FileNav.Route.PAGE -> load(address)
+        }
     }
 
     private fun closeAddress() {
@@ -1802,7 +1816,17 @@ class MainActivity : AppCompatActivity() {
 
     /** One prompt at a time, and it forgets itself when it goes. */
     private fun showPrompt(dialog: Dialog?) {
-        if (dialog == null) return
+        if (dialog == null) {
+            // Nothing on screen and nothing in the list is the worst outcome:
+            // say it out loud and keep it in the crash card.
+            toast("Bab could not ask about this file")
+            CrashLog.record(
+                this,
+                "showing the download card",
+                IllegalStateException("The download card could not be shown")
+            )
+            return
+        }
         prompt?.dismiss()
         prompt = dialog
         dialog.setOnDismissListener {
@@ -1959,8 +1983,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-            dismissPrompt()
-            // A new page starts with no touch of his on it.
+            // A new page starts with no touch of his on it. The card is not
+            // dismissed here: a load in another tab is not him moving on, and
+            // taking the card away the moment it appeared looked like nothing
+            // happening at all.
             lastTouchAt = 0L
             super.onPageStarted(view, url, favicon)
             try {
@@ -2054,7 +2080,7 @@ class MainActivity : AppCompatActivity() {
                 // back as a file with no ending in its address. The response is
                 // the only thing that says so, so it is asked before the page
                 // swallows the tap.
-                if (request.isForMainFrame && FileNav.suspicious(url, host)) {
+                if (request.isForMainFrame && (FileNav.suspicious(url, host) || FileNav.looksLikeFile(url))) {
                     // Nothing here may touch the WebView: the agent is the one
                     // this page was loaded with, kept when it was chosen.
                     val agent = mobileUa
@@ -2303,17 +2329,43 @@ class MainActivity : AppCompatActivity() {
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
     }
 
+    /**
+     * Where an address goes when Bab is handed it from outside a page: an intent
+     * from another app, the share sheet, or a paste in the address bar. A file
+     * is asked about or started; anything else opens as a page.
+     */
+    private fun openHanded(url: String) {
+        try {
+            when (FileNav.route(url)) {
+                FileNav.Route.DOWNLOAD -> askDownload(
+                    url,
+                    currentTab()?.web?.settings?.userAgentString,
+                    null,
+                    null,
+                    -1,
+                    startedByTap = true
+                )
+                FileNav.Route.PAGE -> {
+                    val tab = currentTab()
+                    if (tab != null && (tab.web.url.isNullOrEmpty() || tab.web.url == "about:blank")) {
+                        tab.web.loadUrl(url)
+                    } else {
+                        newTab(url)
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "opening an address handed to Bab", e)
+            toast("Bab could not open that")
+        }
+    }
+
     private fun handleIntent(intent: Intent?) {
         // A link shared from another app: the first address in what came with it.
         if (intent?.action == Intent.ACTION_SEND) {
             val shared = SharedLink.from(intent.getStringExtra(Intent.EXTRA_TEXT))
             if (shared != null) {
-                val tab = currentTab()
-                if (tab != null && (tab.web.url.isNullOrEmpty() || tab.web.url == "about:blank")) {
-                    tab.web.loadUrl(shared)
-                } else {
-                    newTab(shared)
-                }
+                openHanded(shared)
             } else {
                 toast("There was no link in what was shared")
             }
@@ -2322,12 +2374,7 @@ class MainActivity : AppCompatActivity() {
         val data = intent?.data ?: return
         val scheme = data.scheme?.lowercase() ?: return
         if (scheme != "http" && scheme != "https") return
-        val tab = currentTab()
-        if (tab != null && (tab.web.url.isNullOrEmpty() || tab.web.url == "about:blank")) {
-            tab.web.loadUrl(data.toString())
-        } else {
-            newTab(data.toString())
-        }
+        openHanded(data.toString())
     }
 
     override fun onNewIntent(intent: Intent) {
