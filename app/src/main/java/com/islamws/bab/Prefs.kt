@@ -74,6 +74,21 @@ object Prefs {
         get() = sp.getInt("connections", 0)
         set(value) = sp.edit().putInt("connections", value).apply()
 
+    /** How big the clock on the new-tab page is, in sp. */
+    var clockSize: Int
+        get() = sp.getInt("clock_size", 84)
+        set(value) = sp.edit().putInt("clock_size", value.coerceIn(44, 150)).apply()
+
+    /** Which face the clock uses, 0 to 3. */
+    var clockStyle: Int
+        get() = sp.getInt("clock_style", 0)
+        set(value) = sp.edit().putInt("clock_style", value.coerceIn(0, 3)).apply()
+
+    /** False means a 12 hour clock, which is what he asked for. */
+    var clock24: Boolean
+        get() = sp.getBoolean("clock_24", false)
+        set(value) = sp.edit().putBoolean("clock_24", value).apply()
+
     /** The sites he put on the new-tab page, one address per line. */
     var shortcuts: String
         get() = sp.getString("shortcuts", "") ?: ""

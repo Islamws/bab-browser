@@ -88,10 +88,6 @@ class NewTabPage(private val host: android.app.Activity) {
         hint.setPadding(0, dp(16), 0, dp(12))
         column.addView(hint)
 
-        column.addView(searchBar(), LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            dp(54)
-        ))
 
         root.addView(column, FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
@@ -101,40 +97,6 @@ class NewTabPage(private val host: android.app.Activity) {
             openAddSheet()
             true
         }
-    }
-
-    /** The bar at the bottom: the engine, the word Search, and the lens button. */
-    private fun searchBar(): LinearLayout {
-        val bar = LinearLayout(host)
-        bar.orientation = LinearLayout.HORIZONTAL
-        bar.gravity = Gravity.CENTER_VERTICAL
-        bar.setBackgroundResource(R.drawable.bg_panel)
-        bar.setPadding(dp(16), 0, dp(8), 0)
-        bar.isClickable = true
-        bar.setOnClickListener { (host as? MainActivity)?.openAddressBar() }
-
-        val engine = ImageView(host)
-        engine.setImageResource(R.drawable.ic_globe)
-        engine.setColorFilter(colour(R.color.text_primary))
-        bar.addView(engine, LinearLayout.LayoutParams(dp(20), dp(20)))
-
-        val word = TextView(host)
-        word.text = "Search"
-        word.setTextColor(colour(R.color.text_primary))
-        word.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        word.gravity = Gravity.CENTER
-        bar.addView(word, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
-
-        val lens = ImageView(host)
-        lens.setImageResource(R.drawable.ic_image)
-        lens.setColorFilter(colour(R.color.text_secondary))
-        lens.setPadding(dp(10), dp(10), dp(10), dp(10))
-        lens.contentDescription = "Search with the camera"
-        lens.setOnClickListener {
-            (host as? MainActivity)?.toastFor("Search with a picture is not built yet")
-        }
-        bar.addView(lens, LinearLayout.LayoutParams(dp(44), dp(44)))
-        return bar
     }
 
     private fun openAddSheet() {
@@ -157,6 +119,38 @@ class NewTabPage(private val host: android.app.Activity) {
                 R.drawable.ic_refresh
             ) {
                 Prefs.showClock = !Prefs.showClock
+                refresh()
+            }
+            sheet.rowIcon("Clock style", styleName(Prefs.clockStyle), R.drawable.ic_refresh) {
+                val pick = Panel.sheet(host).title("Clock style")
+                listOf(0, 1, 2, 3).forEach { style ->
+                    pick.row(styleName(style), sub = if (Prefs.clockStyle == style) "Used" else null) {
+                        Prefs.clockStyle = style
+                        refresh()
+                    }
+                }
+                pick.show()
+            }
+            sheet.rowIcon(
+                "Clock size",
+                Prefs.clockSize.toString(),
+                R.drawable.ic_refresh
+            ) {
+                val size = Panel.sheet(host).title("Clock size")
+                listOf(48, 64, 84, 104, 128).forEach { value ->
+                    size.row(value.toString() + "  " + if (value <= 48) "small" else if (value >= 104) "large" else "", sub = if (Prefs.clockSize == value) "Used" else null) {
+                        Prefs.clockSize = value
+                        refresh()
+                    }
+                }
+                size.show()
+            }
+            sheet.rowIcon(
+                if (Prefs.clock24) "Use a 12 hour clock" else "Use a 24 hour clock",
+                if (Prefs.clock24) "Now: 24 hour" else "Now: 12 hour",
+                R.drawable.ic_refresh
+            ) {
+                Prefs.clock24 = !Prefs.clock24
                 refresh()
             }
             sheet.rowIcon("Clear the shortcuts", "Removes them from this page", R.drawable.ic_delete) {
@@ -212,12 +206,44 @@ class NewTabPage(private val host: android.app.Activity) {
     private fun showTime() {
         try {
             val now = Date()
-            clock.text = SimpleDateFormat("HH:mm", Locale.US).format(now)
-            day.text = SimpleDateFormat("EEEE", Locale.US).format(now).uppercase(Locale.US)
-            date.text = SimpleDateFormat("MMMM d", Locale.US).format(now).uppercase(Locale.US)
+            clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, Prefs.clockSize.toFloat())
+            clock.setTypeface(face())
+            val pattern = if (Prefs.clock24) "HH:mm" else "h:mm"
+            val time = SimpleDateFormat(pattern, Locale.getDefault()).format(now)
+            if (Prefs.clock24) {
+                clock.text = time
+            } else {
+                // The AM or PM sits beside the time, small, so the numbers stay big.
+                val suffix = " " + SimpleDateFormat("a", Locale.getDefault()).format(now)
+                val spanned = android.text.SpannableString(time + suffix)
+                spanned.setSpan(
+                    android.text.style.RelativeSizeSpan(0.34f),
+                    time.length,
+                    spanned.length,
+                    android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+                )
+                clock.text = spanned
+            }
+            day.text = SimpleDateFormat("EEEE", Locale.getDefault()).format(now).uppercase(Locale.getDefault())
+            date.text = SimpleDateFormat("MMMM d", Locale.getDefault()).format(now).uppercase(Locale.getDefault())
         } catch (e: Throwable) {
             // A clock that stops is better than a crash.
         }
+    }
+
+    /** The faces he can choose between, in the order the sheet lists them. */
+    private fun face(): Typeface = when (Prefs.clockStyle) {
+        1 -> Typeface.create("sans-serif-thin", Typeface.NORMAL)
+        2 -> Typeface.create("monospace", Typeface.BOLD)
+        3 -> Typeface.create("serif", Typeface.BOLD)
+        else -> Typeface.create("sans-serif-medium", Typeface.BOLD)
+    }
+
+    private fun styleName(style: Int): String = when (style) {
+        1 -> "Thin"
+        2 -> "Mono"
+        3 -> "Serif"
+        else -> "Bold"
     }
 
     fun view(): View = root
