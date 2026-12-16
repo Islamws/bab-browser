@@ -198,6 +198,10 @@ class DownloadsActivity : AppCompatActivity() {
                 else -> "No answer was recorded"
             }
         ) {}
+        val mint = job.mint
+        if (!mint.isNullOrBlank()) {
+            sheet.row("How Bab got this address", sub = mint) { copy(mint); toast("Copied") }
+        }
         val page = job.pageAgent
         if (!page.isNullOrBlank()) {
             sheet.row(

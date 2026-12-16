@@ -152,6 +152,9 @@ class DownloadService : Service() {
     private val jobIdThread = ThreadLocal<Long>()
 
     /** The job this thread is running, or -1 when it is running none. */
+    /** Jobs that have already asked the page for their own address. */
+    private val minted = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
+
     /** How many fresh addresses a job needed, for the finished row. */
     private val relinkCount = java.util.concurrent.ConcurrentHashMap<Long, Int>()
 
@@ -511,6 +514,15 @@ class DownloadService : Service() {
         relinks: Int = 0
     ): Boolean {
         if (job.agent.isNullOrBlank()) return noNameToAskWith(job)
+        val ready = mintFirst(job)
+        if (ready.url != job.url) {
+            // A new address for the same file: the offsets already written stay,
+            // and are only thrown away if the size says it is another file.
+            if (ready.total > 0 && job.total > 0 && ready.total != job.total) {
+                db.saveParts(job.id, emptyList())
+            }
+            return downloadFile(ready, temp, allowSingle, relinks)
+        }
         relinkCount[job.id] = relinks
         // No second probe: the prompt already asked, and the address may live
         // only minutes. An unknown size is not a reason to wait - the transfer
@@ -824,6 +836,8 @@ class DownloadService : Service() {
         relinks: Int = 0
     ): Boolean {
         if (job.agent.isNullOrBlank()) return noNameToAskWith(job)
+        val ready = mintFirst(job)
+        if (ready.url != job.url) return downloadWhole(ready, temp, retry, relinks)
         relinkCount[job.id] = relinks
         var connection: HttpURLConnection? = null
         // What is already on disk is kept: a link that expires mid-file must cost
@@ -960,6 +974,32 @@ class DownloadService : Service() {
     }
 
     /**
+     * The address the page hands out for this job, minted by Bab itself with the
+     * job's own name, referer and cookies - not one harvested from the page's
+     * traffic, which was minted for whatever client made that request. The card
+     * gets a plain account of how it went either way.
+     */
+    private fun mintFirst(job: Job): Job {
+        if (job.referer.isNullOrBlank()) return job
+        if (minted.putIfAbsent(job.id, true) != null) return job
+        val name = Agents.effective(job.agent)
+        val result = try {
+            Relink.fresh(job.referer, job.url, name, job.cookie)
+        } catch (e: Throwable) {
+            Relink.Minted(null, "asking the page failed: " + (e.message ?: e.javaClass.simpleName))
+        }
+        db.setJobMint(job.id, result.note)
+        val fresh = result.url ?: return job
+        val size = try {
+            LinkSniffer.probe(fresh, name, job.cookie).size
+        } catch (e: Throwable) {
+            0L
+        }
+        db.setJobUrl(job.id, fresh, size)
+        return job.copy(url = fresh, total = size)
+    }
+
+    /**
      * No guessing: an address is bound to the client that minted it, so a made up
      * name guarantees a refusal. The job says why instead.
      */
@@ -991,11 +1031,13 @@ class DownloadService : Service() {
         } else {
             current
         }
-        val fresh = try {
+        val result = try {
             Relink.fresh(job.referer, job.url, name, job.cookie)
         } catch (e: Throwable) {
-            null
+            Relink.Minted(null, "asking the page failed: " + (e.message ?: e.javaClass.simpleName))
         }
+        db.setJobMint(job.id, result.note)
+        val fresh = result.url
         if (fresh == null || fresh == job.url) return null
         val size = try {
             LinkSniffer.probe(fresh, name, job.cookie).size

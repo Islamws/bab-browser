@@ -22,14 +22,27 @@ object Relink {
      * The first fresh address that answers with a real file, or null when the
      * page offers nothing better than what failed.
      */
-    fun fresh(page: String?, failing: String, agent: String, cookie: String?): String? {
-        val from = page?.takeIf { it.isNotBlank() } ?: originOf(failing) ?: return null
-        val html = LinkSniffer.fetchText(from, agent, cookie) ?: return null
+    /** An address that was minted, and a plain account of how. */
+    class Minted(val url: String?, val note: String)
+
+    fun fresh(page: String?, failing: String, agent: String, cookie: String?): Minted {
+        val from = page?.takeIf { it.isNotBlank() } ?: originOf(failing)
+            ?: return Minted(null, "no page to ask for a fresh address")
+        val html = LinkSniffer.fetchText(from, agent, cookie)
+            ?: return Minted(null, "the page " + from + " did not load")
+        val found = forms(html, from)
+        if (found.isEmpty()) return Minted(null, "the page " + from + " offered no form to mint one")
 
         val candidates = ArrayList<String>()
-        forms(html, from).forEach { form ->
+        var said = ""
+        for (form in found) {
             val answer = submit(form, from, agent, cookie)
-            if (answer != null) candidates.add(answer)
+            if (answer == null) {
+                if (said.isEmpty()) said = "the form answered " + (lastCode ?: "nothing")
+                continue
+            }
+            if (said.isEmpty()) said = "the form answered " + (lastCode ?: "ok") + " and named an address"
+            candidates.add(answer)
         }
         candidates.addAll(links(html, from))
 
@@ -37,10 +50,16 @@ object Relink {
             if (candidate == failing) continue
             if (!LinkSniffer.isDownloadable(candidate)) continue
             val probe = LinkSniffer.probe(candidate, agent, cookie)
-            if (probe.ok && probe.size > 0 && LinkSniffer.confirmed(probe, probe.mime)) return candidate
+            if (probe.ok && probe.size > 0 && LinkSniffer.confirmed(probe, probe.mime)) {
+                return Minted(candidate, said + ", which answers as a file")
+            }
         }
-        return null
+        return Minted(null, if (said.isEmpty()) "no address on the page answered as a file" else said + ", but no address answered as a file")
     }
+
+    /** The last answer the form gave, for the card. */
+    @Volatile
+    private var lastCode: String? = null
 
     private fun originOf(url: String): String? {
         val scheme = url.substringBefore("://", "")
@@ -100,6 +119,7 @@ object Relink {
                 connection.outputStream.use { it.write(query.toByteArray()) }
             }
             connection.connect()
+            lastCode = connection.responseCode.toString()
             if (connection.responseCode !in 200..399) return null
             // A form that redirects straight to the file is the common case.
             val landed = connection.url?.toString()

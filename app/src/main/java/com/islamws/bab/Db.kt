@@ -42,7 +42,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
             "CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, " +
                 "name TEXT NOT NULL, mime TEXT, total INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, " +
                 "status TEXT NOT NULL, error TEXT, target TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL, " +
-                "referer TEXT, agent TEXT, cookie TEXT, sent_url TEXT, status_code INTEGER, body_snippet TEXT, req_headers TEXT, page_agent TEXT)"
+                "referer TEXT, agent TEXT, cookie TEXT, sent_url TEXT, status_code INTEGER, body_snippet TEXT, req_headers TEXT, page_agent TEXT, mint TEXT)"
         )
         // A database made before these columns existed gets them added here.
         listOf(
@@ -53,7 +53,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
             "status_code" to "INTEGER",
             "body_snippet" to "TEXT",
             "req_headers" to "TEXT",
-            "page_agent" to "TEXT"
+            "page_agent" to "TEXT",
+            "mint" to "TEXT"
         ).forEach { (name, type) ->
             try {
                 db.execSQL("ALTER TABLE jobs ADD COLUMN " + name + " " + type)
@@ -336,7 +337,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         try {
             readableDatabase.rawQuery(
                 "SELECT id, url, name, mime, total, done, status, error, target, created, " +
-                    "referer, agent, cookie, sent_url, status_code, body_snippet, req_headers, page_agent FROM jobs " +
+                    "referer, agent, cookie, sent_url, status_code, body_snippet, req_headers, page_agent, mint FROM jobs " +
                     "ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, created DESC",
                 null
             ).use { c ->
@@ -347,7 +348,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
                             c.getString(3), c.getLong(4), c.getLong(5), c.getString(6) ?: Jobs.QUEUED,
                             c.getString(7), c.getString(8), c.getLong(9),
                             c.getString(10), c.getString(11), c.getString(12),
-                            c.getString(13), c.getInt(14), c.getString(15), c.getString(16), c.getString(17)
+                            c.getString(13), c.getInt(14), c.getString(15), c.getString(16), c.getString(17), c.getString(18)
                         )
                     )
                 }
@@ -417,6 +418,17 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
     }
 
     fun nextQueued(): Job? = jobs().firstOrNull { it.status == Jobs.QUEUED }
+
+    /** How the address in use was minted, in words, for the card. */
+    fun setJobMint(id: Long, note: String) {
+        try {
+            val cv = ContentValues()
+            cv.put("mint", note)
+            writableDatabase.update("jobs", cv, "id = ?", arrayOf(id.toString()))
+        } catch (e: Exception) {
+            // The card simply says nothing about it.
+        }
+    }
 
     /** The name the page itself was loaded with, which the address is bound to. */
     fun setJobAgent(id: Long, agent: String) {
