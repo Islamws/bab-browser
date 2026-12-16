@@ -24,6 +24,21 @@ object SavedFile {
         return jobs.firstOrNull { it.status == Jobs.DONE && comparable(it.url) == wanted }
     }
 
+    /**
+     * Downloads of this same file still in the list and not finished: the same
+     * link, or the same file name (a site hands out a new link on every tap).
+     */
+    fun unfinishedFor(jobs: List<Job>, url: String, name: String): List<Job> {
+        val wantedUrl = comparable(url)
+        val wantedName = name.trim().lowercase()
+        return jobs.filter { job ->
+            job.status != Jobs.DONE && (
+                (wantedUrl.isNotEmpty() && comparable(job.url) == wantedUrl) ||
+                    (wantedName.isNotEmpty() && job.name.trim().lowercase() == wantedName)
+                )
+        }
+    }
+
     fun comparable(url: String): String =
         url.substringBefore('#').trim().lowercase()
 

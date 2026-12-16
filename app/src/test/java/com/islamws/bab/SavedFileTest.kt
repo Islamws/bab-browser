@@ -35,6 +35,21 @@ class SavedFileTest {
     )
 
     @Test
+    fun anUnfinishedCopyIsFoundByLinkOrByName() {
+        val jobs = listOf(
+            job("https://host.example/a?t=1", Jobs.FAILED, id = 1L),
+            job("https://other.example/b", Jobs.RUNNING, id = 2L),
+            job("https://host.example/c", Jobs.DONE, id = 3L)
+        )
+        // A fresh token for the same file still finds both unfinished rows by name.
+        assertEquals(listOf(1L, 2L), SavedFile.unfinishedFor(jobs, "https://host.example/a?t=2", "Bab APK.zip").map { it.id })
+        // The same link with another name is still the same download.
+        assertEquals(listOf(1L), SavedFile.unfinishedFor(jobs, "https://host.example/a?t=1", "other.zip").map { it.id })
+        // A finished one is not "unfinished".
+        assertTrue(SavedFile.unfinishedFor(jobs, "https://host.example/c", "c.zip").isEmpty())
+    }
+
+    @Test
     fun aFinishedDownloadOfTheSameLinkIsFound() {
         val jobs = listOf(job("https://host.example/bab.apk.zip", Jobs.DONE))
         assertEquals(1L, SavedFile.finishedFor(jobs, "https://host.example/bab.apk.zip")?.id)
