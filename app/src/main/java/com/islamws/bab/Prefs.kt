@@ -74,6 +74,21 @@ object Prefs {
         get() = sp.getInt("connections", 0)
         set(value) = sp.edit().putInt("connections", value).apply()
 
+    /** How many downloads may run at once. */
+    var maxConcurrent: Int
+        get() = sp.getInt("max_concurrent", 2)
+        set(value) = sp.edit().putInt("max_concurrent", value.coerceIn(1, 4)).apply()
+
+    /** The ceiling for all downloads together, in KB per second; 0 means none. */
+    var maxSpeedKb: Int
+        get() = sp.getInt("max_speed_kb", 0)
+        set(value) = sp.edit().putInt("max_speed_kb", value.coerceAtLeast(0)).apply()
+
+    /** A folder he picked for saved files; empty means Downloads/Bab. */
+    var saveFolder: String
+        get() = sp.getString("save_folder", "") ?: ""
+        set(value) = sp.edit().putString("save_folder", value).apply()
+
     /** How big the clock on the new-tab page is, in sp. */
     var clockSize: Int
         get() = sp.getInt("clock_size", 84)

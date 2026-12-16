@@ -48,6 +48,8 @@ class DownloadsActivity : AppCompatActivity() {
     private var adapter: JobAdapter? = null
     private var filters: LinearLayout? = null
     private var filter = FILTER_ALL
+    private var query = ""
+    private var allJobs: List<Job> = emptyList()
     private var broken = false
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -75,6 +77,8 @@ class DownloadsActivity : AppCompatActivity() {
             findViewById<ImageView>(R.id.back)?.setOnClickListener { finish() }
             findViewById<TextView>(R.id.folder)?.setOnClickListener { openFolderApp() }
             filters = findViewById(R.id.filters)
+            findViewById<TextView>(R.id.pauseAll)?.setOnClickListener { toggleAll() }
+            findViewById<TextView>(R.id.search)?.setOnClickListener { askForSearch() }
             adapter = JobAdapter(ArrayList())
             list?.adapter = adapter
             list?.setOnItemClickListener { _, _, position, _ ->
@@ -126,6 +130,7 @@ class DownloadsActivity : AppCompatActivity() {
 
     private fun reload() {
         val rows = db?.jobs() ?: emptyList()
+        allJobs = rows
         val shown = rows.filter { matches(it) }
         adapter?.setRows(shown)
         drawFilters(rows)
@@ -137,12 +142,59 @@ class DownloadsActivity : AppCompatActivity() {
         }
     }
 
-    private fun matches(job: Job): Boolean = when (filter) {
-        FILTER_DOWNLOADING -> job.status == Jobs.RUNNING || job.status == Jobs.QUEUED
-        FILTER_FINISHED -> job.status == Jobs.DONE
-        FILTER_ERROR -> job.status == Jobs.FAILED
-        FILTER_PAUSED -> job.status == Jobs.PAUSED
-        else -> true
+    /** Pauses everything that is going, or puts everything paused back in the queue. */
+    private fun toggleAll() {
+        try {
+            val anyRunning = allJobs.any { it.status == Jobs.RUNNING || it.status == Jobs.QUEUED }
+            if (anyRunning) {
+                DownloadService.pauseAll(this)
+                toast("All paused")
+            } else {
+                DownloadService.resumeAll(this)
+                toast("All resumed")
+            }
+            reload()
+        } catch (e: Throwable) {
+            fail(e, "pausing or resuming everything")
+        }
+    }
+
+    /** A search over the names and the sites, on top of the filter. */
+    private fun askForSearch() {
+        try {
+            val sheet = Panel.sheet(this).title("Search the downloads")
+            sheet.input("Part of a name or a site", query) { typed ->
+                query = typed.trim()
+                reload()
+            }
+            if (query.isNotEmpty()) {
+                sheet.row("Clear the search") {
+                    query = ""
+                    reload()
+                }
+            }
+            sheet.show()
+        } catch (e: Throwable) {
+            fail(e, "searching the downloads")
+        }
+    }
+
+    private fun matchesQuery(job: Job): Boolean {
+        if (query.isEmpty()) return true
+        val needle = query.lowercase()
+        return Urls.readableName(job.name).lowercase().contains(needle) ||
+            Urls.host(job.url).lowercase().contains(needle)
+    }
+
+    private fun matches(job: Job): Boolean {
+        if (!matchesQuery(job)) return false
+        return when (filter) {
+            FILTER_DOWNLOADING -> job.status == Jobs.RUNNING || job.status == Jobs.QUEUED
+            FILTER_FINISHED -> job.status == Jobs.DONE
+            FILTER_ERROR -> job.status == Jobs.FAILED
+            FILTER_PAUSED -> job.status == Jobs.PAUSED
+            else -> true
+        }
     }
 
     /** The filters across the top, each with how many rows are in it. */

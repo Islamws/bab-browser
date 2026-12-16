@@ -22,9 +22,15 @@ object PublicStorage {
     /** Where a file should end up, in words. */
     fun where(): String = "Downloads/" + FOLDER
 
-    /** Publishes a finished file into the public Downloads folder. */
+    /** Publishes a finished file into the public Downloads folder, or the folder he picked. */
     fun save(context: Context, source: File, name: String, mime: String?): String? {
         val type = mime ?: guessMime(name)
+        val chosen = Prefs.saveFolder
+        if (chosen.isNotEmpty()) {
+            val saved = saveIntoChosenFolder(context, source, name, type, chosen)
+            if (saved != null) return saved
+            // Fall through to the default folder rather than lose the file.
+        }
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
             return saveOldWay(source, name, type)
         }
@@ -55,6 +61,37 @@ object PublicStorage {
             } catch (ignored: Throwable) {
                 // Nothing left to clean.
             }
+            null
+        }
+    }
+
+    /** Writes into the folder he picked with the system picker. */
+    private fun saveIntoChosenFolder(
+        context: Context,
+        source: File,
+        name: String,
+        type: String,
+        tree: String
+    ): String? {
+        return try {
+            val treeUri = android.net.Uri.parse(tree)
+            val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                treeUri,
+                android.provider.DocumentsContract.getTreeDocumentId(treeUri)
+            )
+            val document = android.provider.DocumentsContract.createDocument(
+                context.contentResolver,
+                parent,
+                type,
+                name
+            ) ?: return null
+            context.contentResolver.openOutputStream(document)?.use { output ->
+                source.inputStream().use { input -> input.copyTo(output, 64 * 1024) }
+            } ?: return null
+            source.delete()
+            document.toString()
+        } catch (e: Throwable) {
+            CrashLog.record(context, "saving into the chosen folder", e)
             null
         }
     }

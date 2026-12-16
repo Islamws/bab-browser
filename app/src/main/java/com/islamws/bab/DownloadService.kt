@@ -37,6 +37,8 @@ class DownloadService : Service() {
         const val ACTION_PAUSE = "com.islamws.bab.action.PAUSE"
         const val ACTION_RESUME = "com.islamws.bab.action.RESUME"
         const val ACTION_CANCEL = "com.islamws.bab.action.CANCEL"
+        private const val ACTION_PAUSE_ALL = "com.islamws.bab.action.PAUSE_ALL"
+        private const val ACTION_RESUME_ALL = "com.islamws.bab.action.RESUME_ALL"
         const val EXTRA_ID = "job_id"
 
         private const val CHANNEL = "bab_downloads"
@@ -77,6 +79,22 @@ class DownloadService : Service() {
         }
 
         fun pause(ctx: Context, id: Long) = start(ctx, action(ctx, ACTION_PAUSE, id))
+
+        fun pauseAll(ctx: Context) {
+            try {
+                start(ctx, Intent(ctx, DownloadService::class.java).setAction(ACTION_PAUSE_ALL))
+            } catch (e: Throwable) {
+                // The list shows the truth either way.
+            }
+        }
+
+        fun resumeAll(ctx: Context) {
+            try {
+                start(ctx, Intent(ctx, DownloadService::class.java).setAction(ACTION_RESUME_ALL))
+            } catch (e: Throwable) {
+                // Nothing to do.
+            }
+        }
         fun resume(ctx: Context, id: Long) = start(ctx, action(ctx, ACTION_RESUME, id))
         fun cancel(ctx: Context, id: Long) = start(ctx, action(ctx, ACTION_CANCEL, id))
 
@@ -213,6 +231,16 @@ class DownloadService : Service() {
                 }
             }
 
+            ACTION_PAUSE_ALL -> {
+                db.pauseAll()
+                dropConnections()
+            }
+
+            ACTION_RESUME_ALL -> {
+                db.requeuePaused()
+                ensureRunning()
+            }
+
             ACTION_CANCEL -> {
                 if (id > 0) {
                     cancelled = true
@@ -249,16 +277,37 @@ class DownloadService : Service() {
         worker?.start()
     }
 
+    /**
+     * Runs one job, and tries again a capped number of times when the failure
+     * was the kind that passes - a busy server, a dropped connection, a timeout.
+     * A failure that will not pass keeps its reason and stops.
+     */
     private fun runJob(job: Job) {
-        try {
-            runJobInner(job)
-        } catch (e: Throwable) {
-            CrashLog.record(this, "running a download", e)
+        var attempt = 0
+        while (true) {
             try {
-                db.setJobStatus(job.id, Jobs.FAILED, e.message ?: e.javaClass.simpleName)
-            } catch (ignored: Throwable) {
-                // Nothing left to record it in.
+                runJobInner(job)
+            } catch (e: Throwable) {
+                CrashLog.record(this, "running a download", e)
+                try {
+                    db.setJobStatus(job.id, Jobs.FAILED, e.message ?: e.javaClass.simpleName)
+                } catch (ignored: Throwable) {
+                    // Nothing left to record it in.
+                }
             }
+            val after = db.job(job.id) ?: return
+            if (after.status != Jobs.FAILED) return
+            if (!Retry.shouldTryAgain(after.error, attempt)) return
+            attempt++
+            try {
+                db.setJobStatus(job.id, Jobs.QUEUED, "Trying again, attempt " + (attempt + 1))
+                Thread.sleep(1500L * attempt)
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                return
+            }
+            val again = db.job(job.id) ?: return
+            if (again.status != Jobs.QUEUED) return
         }
     }
 
@@ -362,6 +411,8 @@ class DownloadService : Service() {
                                 val buffer = ByteArray(CHUNK)
                                 while (!paused && !cancelled) {
                                     val read = input.read(buffer)
+                        if (read > 0) SpeedLimit.account(read)
+                                    if (read > 0) SpeedLimit.account(read)
                                     if (read <= 0) break
                                     synchronized(lock) {
                                         file.seek(part.start + part.done)
@@ -707,6 +758,7 @@ class DownloadService : Service() {
                         // The offsets are saved again a second later.
                     }
                     foreground(job.name, speedLine(now, total, speed))
+                    summaryIfBusy()
                 }
             } catch (e: InterruptedException) {
                 // finished
@@ -716,6 +768,23 @@ class DownloadService : Service() {
         }
         monitor.start()
         return monitor
+    }
+
+    /** One line for the whole queue when several downloads are going at once. */
+    private fun summaryIfBusy() {
+        try {
+            val running = db.jobs().filter { it.status == Jobs.RUNNING }
+            if (running.size < 2) return
+            val total = running.sumOf { it.total.coerceAtLeast(0) }
+            val done = running.sumOf { it.done }
+            val text = running.size.toString() + " downloads" +
+                if (total > 0) "   ·   " + (done * 100 / total) + "%" else ""
+            val notification = build("Bab is downloading", text, 0, 0, true)
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            manager.notify(NOTIFICATION_ID + 2, notification)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "showing the download summary", e)
+        }
     }
 
     private fun speedLine(done: Long, total: Long, speed: Long): String {

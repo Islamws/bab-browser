@@ -335,6 +335,26 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         }
     }
 
+    /** Every running job goes to paused, and stays where it got to. */
+    fun pauseAll(): Int = try {
+        val cv = ContentValues()
+        cv.put("status", Jobs.PAUSED)
+        cv.put("updated", System.currentTimeMillis())
+        writableDatabase.update("jobs", cv, "status = ?", arrayOf(Jobs.RUNNING))
+    } catch (e: Exception) {
+        0
+    }
+
+    /** Everything paused goes back in the queue. */
+    fun requeuePaused(): Int = try {
+        val cv = ContentValues()
+        cv.put("status", Jobs.QUEUED)
+        cv.put("updated", System.currentTimeMillis())
+        writableDatabase.update("jobs", cv, "status = ?", arrayOf(Jobs.PAUSED))
+    } catch (e: Exception) {
+        0
+    }
+
     fun setJobName(id: Long, name: String) {
         try {
             val cv = ContentValues()

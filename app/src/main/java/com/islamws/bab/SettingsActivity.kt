@@ -25,6 +25,23 @@ class SettingsActivity : AppCompatActivity() {
     private lateinit var db: Db
     private lateinit var container: LinearLayout
 
+    private val pickFolder =
+        registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) {
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                } catch (e: Throwable) {
+                    CrashLog.record(this, "keeping the chosen folder", e)
+                }
+                Prefs.saveFolder = uri.toString()
+                build()
+                toast("Downloads go to the folder you picked")
+            }
+        }
+
     private val pickBackup =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
             if (uri != null) importBackup(uri)
@@ -98,6 +115,14 @@ class SettingsActivity : AppCompatActivity() {
             build()
             toast(if (Prefs.adsEnabled) "Ad blocking on" else "Ad blocking off")
         }
+        row(
+            "Maximum speed",
+            if (Prefs.maxSpeedKb <= 0) "No limit" else Prefs.maxSpeedKb.toString() + " KB/s for everything together"
+        ) { chooseSpeed() }
+        row(
+            "Save downloads in",
+            if (Prefs.saveFolder.isEmpty()) PublicStorage.where() else "The folder you picked"
+        ) { chooseFolder() }
         row("Update ad lists", "Fetched now, not shipped with the app") { updateLists() }
         row("Which lists Bab uses", "Third-party lists, their own licence lines") { showLists() }
         row(
@@ -389,6 +414,32 @@ class SettingsActivity : AppCompatActivity() {
             }
             sheet.add(row)
         }
+        sheet.show()
+    }
+
+    /** The ceiling for all downloads together, or none. */
+    private fun chooseSpeed() {
+        val sheet = Panel.sheet(this).title("Maximum speed")
+        val options = listOf(0 to "No limit", 512 to "512 KB/s", 1024 to "1 MB/s", 2048 to "2 MB/s", 5120 to "5 MB/s")
+        options.forEach { option ->
+            sheet.row(
+                option.second,
+                sub = if (Prefs.maxSpeedKb == option.first) "Used" else null
+            ) {
+                Prefs.maxSpeedKb = option.first
+                build()
+            }
+        }
+        sheet.show()
+    }
+
+    private fun chooseFolder() {
+        val sheet = Panel.sheet(this).title("Save downloads in")
+        sheet.row("Downloads/Bab", sub = if (Prefs.saveFolder.isEmpty()) "Used" else "The app's own choice") {
+            Prefs.saveFolder = ""
+            build()
+        }
+        sheet.row("Pick a folder") { pickFolder.launch(null) }
         sheet.show()
     }
 
