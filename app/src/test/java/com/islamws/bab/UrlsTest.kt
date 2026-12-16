@@ -161,4 +161,39 @@ class UrlsTest {
         assertTrue(shown, !shown.contains("myciima"))
         assertTrue(shown, shown.contains("episode 15"))
     }
+
+    @Test
+    fun anEndingTheServerPutInFrontGoesToTheBack() {
+        val arabic = "مشاهدة مسلسل عالم افتراضي الحلقة 7"
+        val name = Urls.diskName("mp4." + arabic, "https://ednlink.cdn.space/x/stream", "video/mp4")
+        assertEquals(arabic + ".mp4", name)
+        assertFalse("the ending must not stay in front", name.startsWith("mp4."))
+        assertEquals("فلم.rar", Urls.endingToTheBack("rar.فلم"))
+        assertEquals("اسم.mp4", Urls.endingToTheBack("اسم.mp4"))
+        assertEquals("report.pdf", Urls.endingToTheBack("report.pdf"))
+    }
+
+    @Test
+    fun directionMarksAndControlCharactersAreDroppedFromNames() {
+        val withMarks = "\u200Fمشاهدة مسلسل\u200E عالم\u0000"
+        val name = Urls.diskName(withMarks, "https://host.example/f", "video/mp4")
+        assertFalse("a direction mark shows as a box on the phone", name.contains('\u200F'))
+        assertFalse(name.contains('\u200E'))
+        assertFalse(name.contains('\u0000'))
+        assertTrue(name.contains("مشاهدة"))
+        assertTrue(name.endsWith(".mp4"))
+    }
+
+    @Test
+    fun theRepairOnlyAppendsAnEndingAndKeepsTheCharacters() {
+        val arabic = "مشاهدة مسلسل عالم افتراضي"
+        // With nothing to go on it still only appends, and the name is untouched.
+        assertEquals(arabic + ".bin", Urls.withEnding(arabic, null, "https://host.example/x"))
+        assertEquals(arabic + ".mp4", Urls.withEnding(arabic, "video/mp4", "https://host.example/x"))
+        assertEquals("ملف.mp4", Urls.withEnding("ملف.mp4", "video/mp4", "https://host.example/x"))
+        // A name that already carries an ending is returned untouched.
+        assertEquals("Already Named.MKV", Urls.withEnding("Already Named.MKV", "video/mp4", "https://h.example/a"))
+        // A name that already ends with an ending from the address is not doubled.
+        assertEquals("film.mp4", Urls.withEnding("film", null, "https://h.example/film.mp4"))
+    }
 }

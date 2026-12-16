@@ -115,11 +115,11 @@ object Urls {
     fun diskName(raw: String?, url: String, mime: String?): String {
         val fromUrl = url.substringBefore('#').substringBefore('?').substringAfterLast('/')
         val source = raw?.takeIf { it.isNotBlank() } ?: fromUrl
-        var name = readableName(source).trim()
+        var name = cleanInvisible(readableName(source)).trim()
         name = name.substringBefore('?').substringBefore('#')
         name = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
-        name = name.replace(Regex("\\p{Cntrl}"), "")
         name = name.replace(Regex("\\s+"), " ").trim().trimEnd('.', ' ')
+        name = endingToTheBack(name)
 
         var base = name
         var ext = ""
@@ -139,6 +139,48 @@ object Urls {
         }
         if (base.length > 96) base = base.take(96).trimEnd('.', ' ')
         return base + ext
+    }
+
+    /** The endings Bab knows by name, so a stray one can be put where it belongs. */
+    private val KNOWN_ENDINGS = setOf(
+        "mp4", "mkv", "avi", "mov", "m4v", "webm", "ts", "flv", "mp3", "m4a", "aac", "ogg",
+        "opus", "wav", "flac", "jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "pdf",
+        "zip", "rar", "7z", "apk", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "srt", "vtt"
+    )
+
+    /**
+     * A name a server sends as "mp4.اسم الحلقة" has its ending in front of the
+     * name. It belongs at the back, after the name and after a dot, so the file
+     * reads the way he expects and other apps know what it is.
+     */
+    fun endingToTheBack(name: String): String {
+        val dot = name.indexOf('.')
+        if (dot <= 0 || dot > 6) return name
+        val head = name.substring(0, dot).lowercase()
+        val rest = name.substring(dot + 1).trim()
+        if (head !in KNOWN_ENDINGS || rest.isEmpty()) return name
+        if (rest.lowercase().endsWith("." + head)) return rest
+        return rest + "." + head
+    }
+
+    /** Control and direction marks have no place in a file name: they show as boxes. */
+    fun cleanInvisible(raw: String): String = raw.replace(Regex("[\\p{Cf}\\p{Cc}]"), "")
+
+    /**
+     * A name with the ending added and nothing else touched. A name that
+     * already ends in one is returned exactly as it came: the repair may only
+     * append an ending, never rewrite what the server sent.
+     */
+    fun withEnding(raw: String?, mime: String?, url: String): String {
+        val name = cleanInvisible(readableName(raw)).trim().trimEnd('.', ' ')
+        if (name.isEmpty()) return diskName(null, url, mime)
+        val dot = name.lastIndexOf('.')
+        if (dot > 0) {
+            val tail = name.substring(dot + 1)
+            if (tail.length in 1..6 && tail.all { it.isLetterOrDigit() }) return name
+        }
+        val ext = extensionFor(mime) ?: extensionFromUrl(url) ?: ".bin"
+        return name + ext
     }
 
     /** The ending the address itself carries, if it carries one. */
@@ -189,7 +231,7 @@ object Urls {
      * is only what he reads in the prompt and in the list.
      */
     fun displayName(raw: String?, host: String? = null): String {
-        var name = readableName(raw).trim()
+        var name = cleanInvisible(readableName(raw)).trim()
         if (name.isEmpty()) return ""
         var ext = ""
         val dot = name.lastIndexOf('.')

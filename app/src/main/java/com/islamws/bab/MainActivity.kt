@@ -77,6 +77,16 @@ class MainActivity : AppCompatActivity() {
     private var tabsCountLine: TextView? = null
     private var tabsOpen = false
     private var pillHidden = false
+
+    /** The address field opens once: a tap and a finished drag both land here. */
+    private val addressReveal = Reveal()
+    private var quietAddressText = false
+
+    /** The tabs screen rises once, however the pull ends. */
+    private var tabsAnimating = false
+
+    /** The pill's sideways flick, kept so the pull does not overwrite it. */
+    private lateinit var pillSwipe: GestureDetector
     private var newTabPage: NewTabPage? = null
     private lateinit var backButton: ImageView
     private lateinit var bottomColumn: LinearLayout
@@ -203,6 +213,11 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(text: android.text.Editable?) {
                 val typed = text?.toString().orEmpty()
                 suggestions.removeCallbacks(askForSuggestions)
+                if (quietAddressText) {
+                    // The address is being filled in for him: that is not a search,
+                    // and a panel opening under it would move the field twice.
+                    return
+                }
                 suggestions.postDelayed(askForSuggestions.apply { this.typed = typed }, 120)
             }
         })
@@ -431,7 +446,7 @@ class MainActivity : AppCompatActivity() {
         // Swiping the pill moves between tabs. This detector only watches the
         // finger: the listener always returns false, so the tap above still
         // lands at once and nothing waits on a gesture to finish.
-        val swipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+        pillSwipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
                 if (kotlin.math.abs(velocityX) < 450f) return false
                 if (kotlin.math.abs(velocityX) <= kotlin.math.abs(velocityY)) return false
@@ -440,7 +455,7 @@ class MainActivity : AppCompatActivity() {
             }
         })
         pillTitle.setOnTouchListener { _, event ->
-            swipe.onTouchEvent(event)
+            pillSwipe.onTouchEvent(event)
             false
         }
     }
@@ -708,22 +723,49 @@ class MainActivity : AppCompatActivity() {
      */
     private fun openAddress() {
         val tab = currentTab() ?: return
+        // One reveal. A tap and a finished drag both arrive here, and a second
+        // call while it is rising or already up does nothing, so the field
+        // cannot open twice in a row.
+        if (tabsOpen || tabsAnimating) return
+        if (!addressReveal.start()) return
         val raw = tab.web.url ?: ""
         val shown = if (raw == "about:blank") "" else raw
         pill.visibility = View.GONE
         findWrap.visibility = View.GONE
+        suggestions.visibility = View.GONE
         addressWrap.visibility = View.VISIBLE
+        quietAddressText = true
         addressInput.setText(shown)
+        quietAddressText = false
         addressInput.setSelection(addressInput.text.length)
-        addressInput.requestFocus()
-        window.setSoftInputMode(
-            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
-                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
-        )
-        addressInput.postDelayed({
+        // One continuous motion: the field slides in, and the keyboard comes
+        // up when it has landed, not before and not twice.
+        addressWrap.translationY = dp(14).toFloat()
+        addressWrap.alpha = 0f
+        addressWrap.animate()
+            .translationY(0f)
+            .alpha(1f)
+            .setDuration(170)
+            .withEndAction {
+                addressReveal.done()
+                raiseKeyboard()
+            }
+            .start()
+    }
+
+    /** The keyboard, asked for once, after the field is in place. */
+    private fun raiseKeyboard() {
+        try {
+            addressInput.requestFocus()
+            window.setSoftInputMode(
+                WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                    WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
+            )
             val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
-            imm.showSoftInput(addressInput, InputMethodManager.SHOW_FORCED)
-        }, 80)
+            imm.showSoftInput(addressInput, InputMethodManager.SHOW_IMPLICIT)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "showing the keyboard", e)
+        }
     }
 
     private fun submitAddress() {
@@ -737,6 +779,14 @@ class MainActivity : AppCompatActivity() {
             suggestions.visibility = View.GONE
         } catch (e: Throwable) {
             // Nothing to hide.
+        }
+        addressReveal.close()
+        try {
+            addressWrap.animate().cancel()
+            addressWrap.translationY = 0f
+            addressWrap.alpha = 1f
+        } catch (e: Throwable) {
+            // Nothing to put back.
         }
         addressWrap.visibility = View.GONE
         pill.visibility = View.VISIBLE
@@ -902,6 +952,9 @@ class MainActivity : AppCompatActivity() {
         private var dragged = false
 
         override fun onTouch(view: View, event: MotionEvent): Boolean {
+            // The flick between tabs is fed first: wiring the pull used to
+            // replace the detector on the same views and lose it.
+            if (this@MainActivity::pillSwipe.isInitialized) pillSwipe.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startY = event.rawY
@@ -1083,6 +1136,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun finishTabsSheet(open: Boolean) {
         val overlay = tabsOverlay ?: return
+        if (tabsAnimating) return
+        tabsAnimating = true
         val height = overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
         val target = if (open) 0f else height.toFloat()
         overlay.animate()
@@ -1090,6 +1145,7 @@ class MainActivity : AppCompatActivity() {
             .alpha(if (open) 1f else 0f)
             .setDuration(220)
             .withEndAction {
+                tabsAnimating = false
                 if (open) {
                     tabsOpen = true
                     fanCards(1f)
@@ -1102,6 +1158,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openTabsSheet() {
+        if (tabsOpen || tabsAnimating) return
         try {
             prepareTabsSheet()
             val overlay = tabsOverlay ?: return

@@ -67,6 +67,8 @@ object DownloadPrompt {
             title.setTypeface(title.typeface, Typeface.BOLD)
             title.maxLines = 2
             title.ellipsize = TextUtils.TruncateAt.END
+            // The name reads left to right so its ending stays at the end.
+            title.textDirection = android.view.View.TEXT_DIRECTION_LTR
             texts.addView(title)
 
             val under = TextView(activity)

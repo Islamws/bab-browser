@@ -81,6 +81,97 @@ object PublicStorage {
         }
     }
 
+    /**
+     * Writes bytes that did not come from a download: what an archive held.
+     * Same place a download would land, inside a folder named after the
+     * archive, so an extracted set stays together.
+     */
+    fun saveBytes(context: Context, subfolder: String, name: String, mime: String?, bytes: ByteArray): String? {
+        val type = mime ?: guessMime(name)
+        val chosen = Prefs.saveFolder
+        if (chosen.isNotEmpty()) {
+            val saved = saveBytesIntoTree(context, chosen, subfolder, name, type, bytes)
+            if (saved != null) return saved
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            return saveBytesOldWay(subfolder, name, bytes)
+        }
+        var uri: android.net.Uri? = null
+        return try {
+            val relative = Environment.DIRECTORY_DOWNLOADS + "/" + FOLDER +
+                (if (subfolder.isEmpty()) "" else "/" + subfolder)
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, name)
+                put(MediaStore.Downloads.MIME_TYPE, type)
+                put(MediaStore.Downloads.RELATIVE_PATH, relative)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                ?: return null
+            context.contentResolver.openOutputStream(uri)?.use { output -> output.write(bytes) }
+                ?: return null
+            val done = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+            if (context.contentResolver.update(uri, done, null, null) <= 0) return null
+            uri.toString()
+        } catch (e: Throwable) {
+            CrashLog.record(context, "saving an extracted file", e)
+            try {
+                uri?.let { context.contentResolver.delete(it, null, null) }
+            } catch (ignored: Throwable) {
+                // Nothing left to clean.
+            }
+            null
+        }
+    }
+
+    private fun saveBytesOldWay(subfolder: String, name: String, bytes: ByteArray): String? {
+        return try {
+            val folder = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                FOLDER + (if (subfolder.isEmpty()) "" else "/" + subfolder)
+            )
+            if (!folder.exists()) folder.mkdirs()
+            val target = File(folder, name)
+            target.writeBytes(bytes)
+            target.absolutePath
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    /** The same, inside the tree he picked: a folder for the archive, then its files. */
+    private fun saveBytesIntoTree(
+        context: Context,
+        tree: String,
+        subfolder: String,
+        name: String,
+        type: String,
+        bytes: ByteArray
+    ): String? {
+        return try {
+            val resolver = context.contentResolver
+            val treeUri = android.net.Uri.parse(tree)
+            var parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+                treeUri,
+                android.provider.DocumentsContract.getTreeDocumentId(treeUri)
+            )
+            if (subfolder.isNotEmpty()) {
+                subfolder.split('/').filter { it.isNotBlank() }.forEach { part ->
+                    parent = android.provider.DocumentsContract.createDocument(
+                        resolver, parent, android.provider.DocumentsContract.Document.MIME_TYPE_DIR, part
+                    ) ?: return null
+                }
+            }
+            val document = android.provider.DocumentsContract.createDocument(resolver, parent, type, name)
+                ?: return null
+            resolver.openOutputStream(document)?.use { output -> output.write(bytes) } ?: return null
+            document.toString()
+        } catch (e: Throwable) {
+            CrashLog.record(context, "saving an extracted file into the chosen folder", e)
+            null
+        }
+    }
+
     /** Writes into the folder he picked with the system picker. */
     private fun saveIntoChosenFolder(
         context: Context,
@@ -168,7 +259,7 @@ object PublicStorage {
         var fixed = 0
         try {
             db.jobs().filter { it.status == Jobs.DONE }.forEach { job ->
-                val wanted = Urls.diskName(job.name, job.url, job.mime)
+                val wanted = Urls.withEnding(job.name, job.mime, job.url)
                 if (wanted == job.name) return@forEach
                 val target = job.target
                 try {
