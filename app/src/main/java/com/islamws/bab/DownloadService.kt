@@ -44,13 +44,33 @@ class DownloadService : Service() {
         private const val CONNECTIONS = 4
         private const val CHUNK = 64 * 1024
 
-        fun enqueue(ctx: Context, url: String, name: String, mime: String?, size: Long) {
-            val db = Db.get(ctx)
-            val id = db.addJob(url, name, mime, size)
-            val intent = Intent(ctx, DownloadService::class.java)
-                .setAction(ACTION_START)
-                .putExtra(EXTRA_ID, id)
-            start(ctx, intent)
+        /** Returns null when the download was handed to the service, or the
+         *  reason it was not, so the caller can tell him instead of dying. */
+        fun enqueue(ctx: Context, url: String, name: String, mime: String?, size: Long): String? {
+            var id = -1L
+            try {
+                val db = Db.get(ctx)
+                db.ensureJobTables()
+                id = db.addJob(url, name, mime, size)
+            } catch (e: Throwable) {
+                CrashLog.record(ctx, "recording the download", e)
+                return "Bab could not record the download: " + (e.message ?: e.javaClass.simpleName)
+            }
+            return try {
+                val intent = Intent(ctx, DownloadService::class.java)
+                    .setAction(ACTION_START)
+                    .putExtra(EXTRA_ID, id)
+                start(ctx, intent)
+                null
+            } catch (e: Throwable) {
+                CrashLog.record(ctx, "starting the download service", e)
+                try {
+                    Db.get(ctx).setJobStatus(id, Jobs.FAILED, e.message ?: "The service would not start")
+                } catch (ignored: Throwable) {
+                    // Nothing more to do.
+                }
+                "Bab could not start the download: " + (e.message ?: e.javaClass.simpleName)
+            }
         }
 
         fun pause(ctx: Context, id: Long) = start(ctx, action(ctx, ACTION_PAUSE, id))
@@ -130,6 +150,15 @@ class DownloadService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        try {
+            setup()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "preparing the download service", e)
+            stopSelf()
+        }
+    }
+
+    private fun setup() {
         Prefs.init(this)
         db = Db.get(this)
         running = this
@@ -154,6 +183,15 @@ class DownloadService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        return try {
+            handleCommand(intent)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "handling a download command", e)
+            START_NOT_STICKY
+        }
+    }
+
+    private fun handleCommand(intent: Intent?): Int {
         val action = intent?.action ?: ACTION_START
         val id = intent?.getLongExtra(EXTRA_ID, -1L) ?: -1L
         when (action) {
@@ -586,10 +624,25 @@ class DownloadService : Service() {
 
     private fun foreground(title: String, text: String) {
         val notification = build(title, text, 0, 0, true)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Throwable) {
+            // Some phones refuse the typed form. The plain one is enough to
+            // keep the download alive, and the reason is kept for Settings.
+            CrashLog.record(this, "starting the download notification", e)
+            try {
+                startForeground(NOTIFICATION_ID, notification)
+            } catch (second: Throwable) {
+                CrashLog.record(this, "starting the download notification, second try", second)
+            }
         }
     }
 

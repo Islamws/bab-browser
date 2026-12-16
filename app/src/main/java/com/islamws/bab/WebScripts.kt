@@ -42,6 +42,54 @@ object WebScripts {
         })();
     """.trimIndent()
 
+    /**
+     * Reports a long press on a link back to the app. A page owns its own touch
+     * handling, so the app cannot see the press from outside; this listens
+     * inside the page, waits for a finger that stays put, and then hands the
+     * link over. Releasing the finger after that press is swallowed so the page
+     * does not also navigate away from the menu.
+     */
+    val LONGPRESS_JS: String = """
+        (function () {
+          if (window.__babLinkPress) { return; }
+          window.__babLinkPress = true;
+          var timer = null, fired = false;
+          function anchorOf(node) {
+            var el = node;
+            while (el && el.nodeType === 1 && el.tagName !== 'A') { el = el.parentNode; }
+            return (el && el.tagName === 'A') ? el : null;
+          }
+          function clear() { if (timer) { clearTimeout(timer); timer = null; } }
+          document.addEventListener('touchstart', function (e) {
+            if (e.touches && e.touches.length > 1) { clear(); return; }
+            var a = anchorOf(e.target);
+            if (!a || !a.href) { return; }
+            fired = false;
+            clear();
+            timer = setTimeout(function () {
+              fired = true;
+              try { BabLink.longPress(a.href, (a.textContent || '').trim()); } catch (err) {}
+            }, 550);
+          }, true);
+          document.addEventListener('touchmove', function () { clear(); }, true);
+          document.addEventListener('touchcancel', function () { clear(); fired = false; }, true);
+          document.addEventListener('touchend', function (e) {
+            clear();
+            if (fired) {
+              fired = false;
+              e.preventDefault();
+              e.stopPropagation();
+            }
+          }, true);
+          document.addEventListener('contextmenu', function (e) {
+            var a = anchorOf(e.target);
+            if (!a || !a.href) { return; }
+            e.preventDefault();
+            try { BabLink.longPress(a.href, (a.textContent || '').trim()); } catch (err) {}
+          }, true);
+        })();
+    """.trimIndent()
+
     /** Last resort dark mode for pages the WebView cannot darken by itself. */
     val DARK_JS: String = """
         (function () {

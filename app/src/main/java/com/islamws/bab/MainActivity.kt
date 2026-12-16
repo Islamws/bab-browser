@@ -26,6 +26,7 @@ import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.DownloadListener
 import android.webkit.GeolocationPermissions
+import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
@@ -282,6 +283,14 @@ class MainActivity : AppCompatActivity() {
         }
         web.webViewClient = BrowserClient()
         web.webChromeClient = BrowserChrome()
+        // The page itself reports a long press on a link, because the app
+        // cannot see one from outside on every phone. The WebView listeners
+        // below stay as the second route for pages that skip the script.
+        try {
+            web.addJavascriptInterface(LinkBridge(), "BabLink")
+        } catch (e: Throwable) {
+            CrashLog.record(this, "wiring the link menu", e)
+        }
         web.setDownloadListener(DownloadListener { u, ua, cd, mime, len ->
             try {
                 askDownload(u, ua, cd, mime, len)
@@ -289,11 +298,44 @@ class MainActivity : AppCompatActivity() {
                 toast("Bab could not take that link.")
             }
         })
+        // A long press on a link opens Bab's own menu. The WebView keeps long
+        // presses for its own text selection, so the hit test result is what
+        // says which link was pressed; the context menu listener is a second
+        // route for pages that take the press before the listener is asked.
+        web.isLongClickable = true
         web.setOnLongClickListener {
             try {
-                showLinkMenu(web)
+                val hit = web.hitTestResult
+                val type = hit?.type ?: 0
+                if (type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                    type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                ) {
+                    val url = hit?.extra
+                    if (!url.isNullOrBlank()) {
+                        showLinkMenuFor(url, null)
+                        true
+                    } else {
+                        false
+                    }
+                } else {
+                    false
+                }
             } catch (e: Throwable) {
                 false
+            }
+        }
+        web.setOnCreateContextMenuListener { _, _, info ->
+            try {
+                val hit = info as? WebView.HitTestResult
+                val type = hit?.type ?: 0
+                if (type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                    type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                ) {
+                    val url = hit?.extra
+                    if (!url.isNullOrBlank()) showLinkMenuFor(url, null)
+                }
+            } catch (e: Throwable) {
+                // A context menu is not worth a crash.
             }
         }
         web.setFindListener { active, total, _ ->
@@ -459,7 +501,18 @@ class MainActivity : AppCompatActivity() {
         }
         sheet.row("Bookmarks") { openLibrary(LibraryActivity.MODE_BOOKMARKS) }
         sheet.row("History") { openLibrary(LibraryActivity.MODE_HISTORY) }
-        sheet.row("Downloads") { startActivity(Intent(this, DownloadsActivity::class.java)) }
+        val jobs = db.jobs()
+        val activeJobs = jobs.count {
+            it.status == Jobs.RUNNING || it.status == Jobs.QUEUED || it.status == Jobs.PAUSED
+        }
+        sheet.row(
+            "Downloads",
+            sub = when {
+                jobs.isEmpty() -> "Nothing downloaded yet"
+                activeJobs > 0 -> "$activeJobs in progress   ·   ${jobs.size} in the list"
+                else -> "${jobs.size} in the list"
+            }
+        ) { startActivity(Intent(this, DownloadsActivity::class.java)) }
         sheet.row("Find in page") { openFind() }
         sheet.row("Reader mode") { toggleReader() }
         sheet.row(
@@ -819,11 +872,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startDownload(url: String, userAgent: String?, mime: String?, name: String) {
-        try {
+        val problem = try {
             DownloadService.enqueue(this, url, name, mime, 0)
-            toast("Added to downloads")
-        } catch (e: Exception) {
-            toast("Bab could not start that download.")
+        } catch (e: Throwable) {
+            CrashLog.record(this, "starting a download", e)
+            e.message ?: e.javaClass.simpleName
+        }
+        if (problem == null) {
+            toast("Saving $name - the list is in the three dots, Downloads")
+        } else {
+            toast(problem)
         }
     }
 
@@ -834,6 +892,26 @@ class MainActivity : AppCompatActivity() {
             String.format(java.util.Locale.US, "%.0f KB", kb)
         } else {
             String.format(java.util.Locale.US, "%.1f MB", kb / 1024.0)
+        }
+    }
+
+    /** What the script inside a page calls when a link is held down. */
+    private inner class LinkBridge {
+        private var lastAt = 0L
+
+        @JavascriptInterface
+        fun longPress(url: String?, text: String?) {
+            if (url.isNullOrBlank()) return
+            val now = System.currentTimeMillis()
+            if (now - lastAt < 700) return
+            lastAt = now
+            runOnUiThread {
+                try {
+                    showLinkMenuFor(url, text?.trim()?.take(120)?.ifBlank { null })
+                } catch (e: Throwable) {
+                    CrashLog.record(this@MainActivity, "opening the link menu", e)
+                }
+            }
         }
     }
 
@@ -871,6 +949,7 @@ class MainActivity : AppCompatActivity() {
                 applyUserAgent(view, url)
                 if (desktopHere(url)) view.evaluateJavascript(WebScripts.DESKTOP_JS, null)
                 view.evaluateJavascript(LinkSniffer.SNIFFER_JS, null)
+                view.evaluateJavascript(WebScripts.LONGPRESS_JS, null)
                 if (view === currentTab()?.web) {
                     progress.progress = 0
                     progress.visibility = View.VISIBLE
@@ -900,6 +979,7 @@ class MainActivity : AppCompatActivity() {
                     if (desktopHere(view.url)) view.evaluateJavascript(WebScripts.DESKTOP_JS, null)
                 }, 1200)
             }
+            view.evaluateJavascript(WebScripts.LONGPRESS_JS, null)
             collectLinks(view)
             if (tab.icon == null) {
                 val siteHost = Urls.host(url)

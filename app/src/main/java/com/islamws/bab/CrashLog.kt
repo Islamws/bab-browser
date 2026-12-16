@@ -34,6 +34,21 @@ object CrashLog {
         }
     }
 
+    /** For an error the app caught: it is written where Settings can show it. */
+    fun record(context: Context, label: String, error: Throwable) {
+        try {
+            val buffer = StringWriter()
+            PrintWriter(buffer).use { writer ->
+                writer.println("Caught: " + label)
+                writer.println("When: " + System.currentTimeMillis())
+                error.printStackTrace(writer)
+            }
+            File(context.applicationContext.filesDir, FILE).writeText(buffer.toString())
+        } catch (ignored: Throwable) {
+            // Nothing useful left to do.
+        }
+    }
+
     fun last(context: Context): String? {
         return try {
             val file = File(context.filesDir, FILE)

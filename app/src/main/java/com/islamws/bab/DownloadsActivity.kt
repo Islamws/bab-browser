@@ -45,7 +45,7 @@ class DownloadsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_downloads)
         list = findViewById(R.id.list)
         empty = findViewById(R.id.empty)
-        empty.text = "Nothing downloaded yet"
+        empty.text = "Nothing downloaded yet. Files Bab saves go to Downloads/Bab on the phone."
         findViewById<ImageView>(R.id.back).setOnClickListener { finish() }
         findViewById<TextView>(R.id.folder).setOnClickListener {
             try {

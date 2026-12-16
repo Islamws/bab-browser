@@ -207,6 +207,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
 
     fun addJob(url: String, name: String, mime: String?, total: Long): Long {
         val now = System.currentTimeMillis()
+        ensureJobTables()
         val cv = ContentValues()
         cv.put("url", url)
         cv.put("name", name)
@@ -216,7 +217,19 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         cv.put("status", Jobs.QUEUED)
         cv.put("created", now)
         cv.put("updated", now)
-        return writableDatabase.insert("jobs", null, cv)
+        return writableDatabase.insertOrThrow("jobs", null, cv)
+    }
+
+    /**
+     * A download must never fail because a table is missing: this makes sure
+     * the two tables exist before anything is written to them.
+     */
+    fun ensureJobTables() {
+        try {
+            createJobs(writableDatabase)
+        } catch (e: Exception) {
+            // The insert that follows will report the real problem.
+        }
     }
 
     fun jobs(): List<Job> {
