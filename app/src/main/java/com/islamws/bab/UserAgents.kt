@@ -16,4 +16,15 @@ object UserAgents {
 
     fun isDesktop(ua: String): Boolean =
         ua.contains("Windows NT") || ua.contains("Macintosh") || ua.contains("X11; Linux")
+
+    /**
+     * The WebView's own name as Chrome itself would send it: without the "wv"
+     * mark and the "Version/4.0" word that say "an app's WebView". This is the
+     * name another browser asks with when a link is pasted into it.
+     */
+    fun plainBrowser(ua: String): String =
+        ua.replace(Regex(";\\s*wv\\)"), ")")
+            .replace(Regex("\\s*Version/[0-9.]+"), "")
+            .replace(Regex("\\s{2,}"), " ")
+            .trim()
 }
