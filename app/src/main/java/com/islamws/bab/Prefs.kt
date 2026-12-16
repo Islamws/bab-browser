@@ -131,6 +131,24 @@ object Prefs {
         get() = sp.getInt("text_zoom", 100).coerceIn(50, 200)
         set(value) = sp.edit().putInt("text_zoom", value.coerceIn(50, 200)).apply()
 
+    /**
+     * A download question is not state to keep. An older build could leave one
+     * behind; this wipes anything of that shape so the next launch is clean.
+     */
+    fun clearStoredPrompt(context: Context) {
+        try {
+            val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            val editor = prefs.edit()
+            listOf(
+                "pending_download", "download_pending", "download_prompt",
+                "prompt_url", "prompt_name", "pending_prompt"
+            ).forEach { key -> editor.remove(key) }
+            editor.apply()
+        } catch (e: Throwable) {
+            // Nothing to clear.
+        }
+    }
+
     /** Open tabs are remembered as a newline separated list of URLs. */
     var lastTabs: String
         get() = sp.getString("last_tabs", "") ?: ""

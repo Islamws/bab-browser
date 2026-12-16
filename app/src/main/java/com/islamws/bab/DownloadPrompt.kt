@@ -27,9 +27,10 @@ object DownloadPrompt {
         name: String,
         subtitle: String,
         size: String,
+        primaryLabel: String = "Download",
         onCopy: (() -> Unit)? = null,
-        onDownload: () -> Unit
-    ) {
+        onPrimary: () -> Unit
+    ): Dialog? {
         try {
             val dialog = Dialog(activity)
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -118,10 +119,10 @@ object DownloadPrompt {
 
             val cancel = button(activity, "Cancel", R.drawable.bg_button_light, colour(R.color.text_primary), false)
             cancel.setOnClickListener { dialog.dismiss() }
-            val download = button(activity, "Download", R.drawable.bg_button_filled, colour(R.color.on_accent), true)
+            val download = button(activity, primaryLabel, R.drawable.bg_button_filled, colour(R.color.on_accent), true)
             download.setOnClickListener {
                 dialog.dismiss()
-                onDownload()
+                onPrimary()
             }
             val left = LinearLayout.LayoutParams(0, dp(48), 1f)
             left.marginEnd = dp(5)
@@ -140,8 +141,10 @@ object DownloadPrompt {
             }
             dialog.setCanceledOnTouchOutside(true)
             dialog.show()
+            return dialog
         } catch (e: Throwable) {
             CrashLog.record(activity, "showing the download prompt", e)
+            return null
         }
     }
 

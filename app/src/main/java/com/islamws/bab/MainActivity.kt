@@ -1,6 +1,7 @@
 package com.islamws.bab
 
 import android.annotation.SuppressLint
+import android.app.Dialog
 import android.app.DownloadManager
 import android.print.PrintManager
 import android.app.PictureInPictureParams
@@ -84,6 +85,13 @@ class MainActivity : AppCompatActivity() {
     /** The address field opens once: a tap and a finished drag both land here. */
     private val addressReveal = Reveal()
     private var quietAddressText = false
+
+    /**
+     * The download question, while it is on screen. It is never saved: it lives
+     * only as long as he is being asked, and it goes the moment he answers or
+     * leaves the page.
+     */
+    private var prompt: Dialog? = null
 
     /** The tabs screen rises once, however the pull ends. */
     private var tabsAnimating = false
@@ -524,6 +532,7 @@ class MainActivity : AppCompatActivity() {
 
     @SuppressLint("SetJavaScriptEnabled")
     private fun newTab(url: String?, select: Boolean = true): Tab {
+        dismissPrompt()
         val tab = Tab(nextTabId++)
         val web = WebView(this)
         web.layoutParams = FrameLayout.LayoutParams(
@@ -726,6 +735,7 @@ class MainActivity : AppCompatActivity() {
      */
     private fun openAddress() {
         val tab = currentTab() ?: return
+        dismissPrompt()
         // One reveal. A tap and a finished drag both arrive here, and a second
         // call while it is rising or already up does nothing, so the field
         // cannot open twice in a row.
@@ -1179,6 +1189,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun openTabsSheet() {
         if (tabsOpen || tabsAnimating) return
+        dismissPrompt()
         try {
             prepareTabsSheet()
             val overlay = tabsOverlay ?: return
@@ -1736,13 +1747,51 @@ class MainActivity : AppCompatActivity() {
             sheet.show()
             return
         }
-        DownloadPrompt.ask(
-            this,
-            name = Urls.displayName(name, Urls.host(url)),
-            subtitle = "Download this file?",
-            size = sizeLabel(length),
-            onCopy = { copy(url) }
-        ) { startDownload(url, userAgent, mime, name) }
+        // He may have this file already: say so, and offer to open it instead of
+        // asking him to download it a second time.
+        val finished = SavedFile.finishedFor(db.jobs(), url)
+        if (finished != null) {
+            showPrompt(
+                DownloadPrompt.ask(
+                    this,
+                    name = Urls.displayName(finished.name, Urls.host(finished.url)),
+                    subtitle = "Already downloaded",
+                    size = sizeLabel(if (finished.total > 0) finished.total else length),
+                    primaryLabel = "Open"
+                ) { SavedFile.open(this, finished) }
+            )
+            return
+        }
+        showPrompt(
+            DownloadPrompt.ask(
+                this,
+                name = Urls.displayName(name, Urls.host(url)),
+                subtitle = "Download this file?",
+                size = sizeLabel(length),
+                onCopy = { copy(url) }
+            ) { startDownload(url, userAgent, mime, name) }
+        )
+    }
+
+    /** One prompt at a time, and it forgets itself when it goes. */
+    private fun showPrompt(dialog: Dialog?) {
+        if (dialog == null) return
+        prompt?.dismiss()
+        prompt = dialog
+        dialog.setOnDismissListener {
+            if (prompt === dialog) prompt = null
+        }
+    }
+
+    /** Nothing left asking about a page he has already moved on from. */
+    private fun dismissPrompt() {
+        val open = prompt ?: return
+        prompt = null
+        try {
+            open.dismiss()
+        } catch (e: Throwable) {
+            // Already gone.
+        }
     }
 
     private fun startDownload(url: String, userAgent: String?, mime: String?, name: String) {
@@ -1870,6 +1919,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+            dismissPrompt()
             super.onPageStarted(view, url, favicon)
             try {
                 val tab = tabOf(view) ?: return
@@ -2212,6 +2262,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        dismissPrompt()
         Prefs.lastTabs = tabs.joinToString("\n") { it.web.url ?: it.url }.trim()
         CookieManager.getInstance().flush()
     }
@@ -2223,6 +2274,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        dismissPrompt()
         Night.unwatch(nightWatcher)
         tabs.forEach { it.web.destroy() }
         tabs.clear()
