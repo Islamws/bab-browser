@@ -229,6 +229,11 @@ object Prefs {
         get() = sp.getString("schedules", "") ?: ""
         set(value) = sp.edit().putString("schedules", value).apply()
 
+    /** True when the last run ended in a crash, so this start is a safe one. */
+    var crashedLastRun: Boolean
+        get() = sp.getBoolean("crashed_last_run", false)
+        set(value) = sp.edit().putBoolean("crashed_last_run", value).apply()
+
     /** Whether he has already been told, for this site, that sign-in leaves Bab. */
     fun signInNoticeShown(host: String): Boolean =
         sp.getBoolean("signin_notice_" + host, false)

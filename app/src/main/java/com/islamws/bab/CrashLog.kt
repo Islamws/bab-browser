@@ -55,6 +55,9 @@ object CrashLog {
                     error.printStackTrace(writer)
                 }
                 File(app.filesDir, FILE).writeText(buffer.toString())
+                // The next start must not walk back into the same page: it opens
+                // one blank tab and says why, so a bad tab cannot lock him out.
+                Prefs.crashedLastRun = true
             } catch (ignored: Throwable) {
                 // Nothing useful left to do.
             }

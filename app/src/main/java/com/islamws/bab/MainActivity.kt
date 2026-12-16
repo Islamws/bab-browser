@@ -82,6 +82,12 @@ class MainActivity : AppCompatActivity() {
     private var tabsScroll: ScrollView? = null
     private var tabsCountLine: TextView? = null
 
+    /** When a sign-in was last handed to a browser, so a loop cannot storm. */
+    private var lastHandoffAt: Long = 0L
+
+    /** True while tabs are being restored, when nothing may open a browser. */
+    private var restoringTabs = false
+
     /** The two ways out of a full switcher: empty tabs, or every tab. */
     private var tabsActions: LinearLayout? = null
 
@@ -278,13 +284,32 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.findNext).setOnClickListener { currentTab()?.web?.findNext(true) }
         findViewById<View>(R.id.findPrev).setOnClickListener { currentTab()?.web?.findNext(false) }
 
-        val restored = savedInstanceState?.getStringArrayList("tabs")
+        val remembered = savedInstanceState?.getStringArrayList("tabs")
             ?: Prefs.lastTabs.split("\n").filter { it.isNotBlank() }
-        if (restored.isEmpty()) {
+        val plan = try {
+            Startup.plan(remembered, Prefs.crashedLastRun)
+        } catch (e: Throwable) {
+            Startup.Plan(emptyList(), false)
+        }
+        // Cleared here: this start got as far as the tabs, so the next one is a
+        // normal one unless something crashes again.
+        Prefs.crashedLastRun = false
+        if (plan.recoveredFromCrash) Prefs.lastTabs = ""
+        if (plan.tabs.isEmpty()) {
             newTab(null)
+            if (plan.recoveredFromCrash) toast(Startup.RECOVERED)
         } else {
-            restored.forEach { newTab(it, select = false) }
-            selectTab(0)
+            restoringTabs = true
+            plan.tabs.forEach { url ->
+                try {
+                    newTab(url, select = false)
+                } catch (e: Throwable) {
+                    // One tab that will not open must not stop the rest.
+                    CrashLog.record(this, "restoring a tab", e)
+                }
+            }
+            restoringTabs = false
+            if (tabs.isNotEmpty()) selectTab(0) else newTab(null)
         }
         handleIntent(intent)
         Night.watch(nightWatcher)
@@ -1029,6 +1054,14 @@ class MainActivity : AppCompatActivity() {
      * the line in the page area says why the app moved.
      */
     private fun openInBrowser(url: String): Boolean {
+        // A page that keeps redirecting to Google must not open twenty browser
+        // windows: one handoff every five seconds is plenty.
+        val now = System.currentTimeMillis()
+        if (now - lastHandoffAt < 5000L) {
+            GoogleSignIn.note(url, false, "too soon after the last handoff")
+            return false
+        }
+        lastHandoffAt = now
         val uri = android.net.Uri.parse(url)
         // Whichever browser is on this phone, if it speaks Custom Tabs. Nothing
         // here assumes Chrome: he does not have it.
@@ -2537,7 +2570,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-            if (url != null && GoogleSignIn.isSignIn(url)) {
+            if (url != null && !restoringTabs && GoogleSignIn.isSignIn(url)) {
                 // A redirect, a meta refresh or a script can land here without a
                 // navigation Bab ever sees as a link.
                 GoogleSignIn.note(url, true, "a redirect landed on it")

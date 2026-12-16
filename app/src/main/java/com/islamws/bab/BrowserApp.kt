@@ -24,7 +24,9 @@ class BrowserApp : Application() {
         Prefs.clearStoredPrompt(this)
         CrashLog.install(this)
         Night.init(this)
-        DownloadService.resumeAnythingPending(this)
+        // After a crash, downloads wait for him to open the list: a job that
+        // crashes the service would otherwise restart it for ever.
+        if (!Prefs.crashedLastRun) DownloadService.resumeAnythingPending(this)
         applyNight()
         moveOldDownloads()
     }
