@@ -223,6 +223,11 @@ class DownloadService : Service() {
     override fun onCreate() {
         super.onCreate()
         try {
+            Agents.remember(android.webkit.WebSettings.getDefaultUserAgent(this))
+        } catch (ignored: Throwable) {
+            // The remembered or stored name still stands.
+        }
+        try {
             setup()
         } catch (e: Throwable) {
             CrashLog.record(this, "preparing the download service", e)
@@ -459,9 +464,9 @@ class DownloadService : Service() {
     // ------------------------------------------------------------- a plain file
 
     private fun downloadFile(job: Job, temp: File, allowSingle: Boolean = true): Boolean {
-        val probe = LinkSniffer.probe(job.url, job.agent, job.cookie)
+        val probe = LinkSniffer.probe(job.url, Agents.effective(job.agent), job.cookie)
         val total = if (job.total > 0) job.total else probe.size
-        if (total <= 0) return downloadWhole(job, temp)
+        if (total <= 0) return downloadWhole(job, temp, retry = !allowSingle)
 
         var parts = db.parts(job.id).map { PartState(it.idx, it.start, it.end, it.done) }
         if (parts.isEmpty()) {
@@ -514,12 +519,16 @@ class DownloadService : Service() {
                                     job.id,
                                     Urls.encodedRequest(job.url),
                                     code,
-                                    bodyStart(connection)
+                                    bodyStart(connection),
+                                    RequestSummary.of(job.referer, Agents.effective(job.agent), job.cookie, "bytes=$from-${part.end}")
                                 )
                                 db.setJobStatus(job.id, Jobs.FAILED, "The server answered " + code)
                                 throw IllegalStateException("The server answered " + code)
                             }
-                            db.setJobRequest(job.id, Urls.encodedRequest(job.url), code, null)
+                            db.setJobRequest(
+                                job.id, Urls.encodedRequest(job.url), code, null,
+                                RequestSummary.of(job.referer, Agents.effective(job.agent), job.cookie, "bytes=$from-${part.end}")
+                            )
                             if (looksLikeAPage(connection.contentType)) {
                                 db.setJobStatus(
                                     job.id, Jobs.FAILED,
@@ -595,7 +604,7 @@ class DownloadService : Service() {
             connections[job.id] = 1
             db.saveParts(job.id, emptyList())
             temp.delete()
-            return downloadWhole(job, temp)
+            return downloadWhole(job, temp, retry = !allowSingle)
         }
         if (refused && allowSingle && (connections[job.id] ?: 1) > 1) {
             // The server may refuse many ranges at once. One stream, from the
@@ -621,7 +630,7 @@ class DownloadService : Service() {
     }
 
     /** A file whose size the server will not tell us: one stream, no resume. */
-    private fun downloadWhole(job: Job, temp: File): Boolean {
+    private fun downloadWhole(job: Job, temp: File, retry: Boolean = false): Boolean {
         var connection: HttpURLConnection? = null
         return try {
             connection = open(job)
@@ -629,11 +638,17 @@ class DownloadService : Service() {
             connection.connect()
             val wholeCode = connection.responseCode
             if (wholeCode !in 200..299) {
-                db.setJobRequest(job.id, Urls.encodedRequest(job.url), wholeCode, bodyStart(connection))
+                db.setJobRequest(
+                    job.id, Urls.encodedRequest(job.url), wholeCode, bodyStart(connection),
+                    RequestSummary.of(job.referer, Agents.effective(job.agent), job.cookie, null, attempt(retry))
+                )
                 db.setJobStatus(job.id, Jobs.FAILED, "The server answered " + wholeCode)
                 return false
             }
-            db.setJobRequest(job.id, Urls.encodedRequest(job.url), wholeCode, null)
+            db.setJobRequest(
+                job.id, Urls.encodedRequest(job.url), wholeCode, null,
+                RequestSummary.of(job.referer, Agents.effective(job.agent), job.cookie, null, attempt(retry))
+            )
             if (looksLikeAPage(connection.contentType)) {
                 db.setJobStatus(
                     job.id, Jobs.FAILED,
@@ -670,6 +685,10 @@ class DownloadService : Service() {
             }
         }
     }
+
+    /** Which try this was, so the card says whether it was the pieces or the one stream. */
+    private fun attempt(retry: Boolean): String =
+        if (retry) "one connection, after the server refused the pieces" else "first try"
 
     // ----------------------------------------------------------------- a stream
 
@@ -789,6 +808,7 @@ class DownloadService : Service() {
                 connectTimeout = 15000
                 readTimeout = 20000
                 instanceFollowRedirects = true
+                setRequestProperty("User-Agent", Agents.effective(null))
             }
             connection.connect()
             if (connection.responseCode !in 200..299) null else connection.inputStream.bufferedReader().readText()
@@ -1011,13 +1031,13 @@ class DownloadService : Service() {
             instanceFollowRedirects = true
         }
         if (range != null) connection.setRequestProperty("Range", range)
-        job.agent?.takeIf { it.isNotBlank() }?.let { connection.setRequestProperty("User-Agent", it) }
-        // The page he came from when there is one; otherwise the site's own
-        // address, because a server that only checks that the request came from
-        // somewhere on the site is satisfied by that and refuses without it.
-        val referer = job.referer?.takeIf { it.isNotBlank() }
-            ?: originOf(target)
-        referer?.let { connection.setRequestProperty("Referer", it) }
+        // Always the browser's own name: a host that serves browsers and refuses
+        // anything else reads this string, and no name at all is refused too.
+        connection.setRequestProperty("User-Agent", Agents.effective(job.agent))
+        // Only the page he actually came from. A made-up referer is worse than
+        // none: this CDN refuses a foreign one where another host did not care,
+        // and a plain request with no referer is what answered 200 elsewhere.
+        job.referer?.takeIf { it.isNotBlank() }?.let { connection.setRequestProperty("Referer", it) }
         job.cookie?.takeIf { it.isNotBlank() }?.let { connection.setRequestProperty("Cookie", it) }
         connection.setRequestProperty("Accept", "*/*")
         return connection

@@ -164,7 +164,7 @@ object LinkSniffer {
             connection.connectTimeout = 8000
             connection.readTimeout = 8000
             connection.instanceFollowRedirects = true
-            if (!userAgent.isNullOrEmpty()) connection.setRequestProperty("User-Agent", userAgent)
+            connection.setRequestProperty("User-Agent", Agents.effective(userAgent))
             if (!cookie.isNullOrEmpty()) connection.setRequestProperty("Cookie", cookie)
             connection.connect()
             if (connection.responseCode !in 200..299) null
@@ -194,7 +194,7 @@ object LinkSniffer {
             connection.connectTimeout = 4000
             connection.readTimeout = 4000
             connection.instanceFollowRedirects = true
-            if (!userAgent.isNullOrEmpty()) connection.setRequestProperty("User-Agent", userAgent)
+            connection.setRequestProperty("User-Agent", Agents.effective(userAgent))
             if (!cookie.isNullOrEmpty()) connection.setRequestProperty("Cookie", cookie)
             if (ranged) {
                 connection.setRequestProperty("Range", "bytes=0-0")

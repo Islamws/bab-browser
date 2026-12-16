@@ -198,6 +198,13 @@ class DownloadsActivity : AppCompatActivity() {
                 else -> "No answer was recorded"
             }
         ) {}
+        val headers = job.reqHeaders
+        if (!headers.isNullOrBlank()) {
+            sheet.title("How it asked")
+            headers.split("\n").forEach { line ->
+                sheet.row(line, sub = null) { copy(line) }
+            }
+        }
         val body = job.bodySnippet
         if (!body.isNullOrBlank()) {
             sheet.title("What the server said")

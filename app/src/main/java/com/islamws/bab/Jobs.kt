@@ -28,7 +28,9 @@ data class Job(
     /** The address as it went on the wire, and what came back. */
     val sentUrl: String? = null,
     val statusCode: Int = 0,
-    val bodySnippet: String? = null
+    val bodySnippet: String? = null,
+    /** How it was asked: method, referer, agent, whether a cookie was sent, range. */
+    val reqHeaders: String? = null
 )
 
 data class Part(val idx: Int, val start: Long, val end: Long, val done: Long)

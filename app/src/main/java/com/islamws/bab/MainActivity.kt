@@ -213,6 +213,9 @@ class MainActivity : AppCompatActivity() {
 
         mobileUa = WebSettings.getDefaultUserAgent(this)
         desktopUa = UserAgents.desktop(mobileUa)
+        // Every file Bab fetches knocks with this same string; some hosts refuse
+        // anything that is not a browser.
+        Agents.remember(mobileUa)
         applyInsets()
         wirePill()
         wireTabsDrag()
