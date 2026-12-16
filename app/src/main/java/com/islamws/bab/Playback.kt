@@ -34,6 +34,39 @@ object Playback {
 
     fun last(): Seen? = last
 
+    @Volatile
+    private var popupUrl: String? = null
+
+    @Volatile
+    private var popupAt: Long = 0L
+
+    @Volatile
+    private var pageError: String? = null
+
+    /**
+     * A window the page tried to open. A player that opens its advertisement in a
+     * popup and finds the popup refused often reloads the whole page instead of
+     * playing, so this is worth knowing about.
+     */
+    fun popup(url: String?, gesture: Boolean) {
+        popupUrl = (if (gesture) "his tap opened " else "the page opened ") + (url ?: "a blank window")
+        popupAt = System.currentTimeMillis()
+    }
+
+    fun lastPopup(): String? = popupUrl
+
+    /** The page's own complaint, when it makes one. */
+    fun console(text: String?) {
+        val clean = text?.trim().orEmpty()
+        if (clean.isEmpty()) return
+        if (!clean.contains("error", true) && !clean.contains("fail", true) &&
+            !clean.contains("denied", true) && !clean.contains("refused", true)
+        ) return
+        pageError = clean.take(300)
+    }
+
+    fun lastPageError(): String? = pageError
+
     /** One line for Settings, or null when nothing has played yet. */
     fun line(): String? {
         val seen = last ?: return null

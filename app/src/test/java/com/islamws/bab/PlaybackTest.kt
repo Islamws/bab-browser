@@ -32,6 +32,25 @@ class PlaybackTest {
     }
 
     @Test
+    fun aPopupIsRememberedWithWhoAskedForIt() {
+        Playback.popup("https://ads.example/x", false)
+        assertTrue(Playback.lastPopup()!!.contains("the page opened"))
+        assertTrue(Playback.lastPopup()!!.contains("ads.example"))
+        Playback.popup("https://site.example/page", true)
+        assertTrue(Playback.lastPopup()!!.contains("his tap"))
+    }
+
+    @Test
+    fun onlyRealComplaintsAreKept() {
+        Playback.console("all good here")
+        val before = Playback.lastPageError()
+        Playback.console("Uncaught TypeError: player is not a function")
+        assertTrue(Playback.lastPageError() != null)
+        assertTrue(Playback.lastPageError()!!.contains("TypeError"))
+        assertTrue(before == null || before != Playback.lastPageError())
+    }
+
+    @Test
     fun onlyPlaybackRequestsAreRemembered() {
         Playback.note("https://cdn.example/ads.js", "script", true)
         assertNull(Playback.last())

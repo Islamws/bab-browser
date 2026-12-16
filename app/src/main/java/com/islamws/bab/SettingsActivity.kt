@@ -119,6 +119,8 @@ class SettingsActivity : AppCompatActivity() {
         // A video that will not start leaves nothing to look at; this says what
         // the player asked for and whether Bab stood in its way.
         Playback.line()?.let { seen -> row("Last video request", seen) }
+        Playback.lastPopup()?.let { seen -> row("Last popup the page asked for", seen) }
+        Playback.lastPageError()?.let { seen -> row("Last page error", seen) }
         backgroundRow()
 
         section("Shield")

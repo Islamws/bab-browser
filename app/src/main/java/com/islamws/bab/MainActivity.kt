@@ -562,7 +562,10 @@ class MainActivity : AppCompatActivity() {
         // said. A browser plays it, so this one does too.
         s.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         s.javaScriptCanOpenWindowsAutomatically = false
-        s.setSupportMultipleWindows(false)
+        // A player that opens its advertisement in a popup and is refused may
+        // reload the page instead of playing. The window is answered below, so
+        // the page gets its window and no tab opens behind his back.
+        s.setSupportMultipleWindows(true)
         s.cacheMode = WebSettings.LOAD_DEFAULT
         s.textZoom = Prefs.textZoom
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
@@ -2178,6 +2181,47 @@ class MainActivity : AppCompatActivity() {
     }
 
     private inner class BrowserChrome : WebChromeClient() {
+
+        /**
+         * A popup is answered rather than dropped. A real link he tapped opens in
+         * a tab; anything else is a window the page wanted and he did not, so it
+         * is recorded and left unseen.
+         */
+        override fun onCreateWindow(
+            view: WebView,
+            isDialog: Boolean,
+            isUserGesture: Boolean,
+            resultMsg: Message
+        ): Boolean {
+            try {
+                val probe = WebView(this@MainActivity)
+                probe.settings.javaScriptEnabled = false
+                probe.webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(
+                        seen: WebView,
+                        request: WebResourceRequest
+                    ): Boolean {
+                        val target = request.url.toString()
+                        Playback.popup(target, isUserGesture)
+                        if (isUserGesture && target.startsWith("http")) newTab(target)
+                        seen.destroy()
+                        return true
+                    }
+                }
+                val transport = resultMsg.obj as? WebView.WebViewTransport ?: return false
+                transport.webView = probe
+                resultMsg.sendToTarget()
+                return true
+            } catch (e: Throwable) {
+                CrashLog.record(this@MainActivity, "answering a popup", e)
+                return false
+            }
+        }
+
+        override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+            Playback.console(message.message())
+            return false
+        }
 
         override fun onProgressChanged(view: WebView, newProgress: Int) {
             if (view === currentTab()?.web) {
