@@ -1,5 +1,6 @@
 package com.islamws.bab
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -30,5 +31,18 @@ class UserAgentsTest {
     fun theTwoAgentsAreToldApart() {
         assertTrue(UserAgents.isDesktop(UserAgents.desktop(android)))
         assertFalse(UserAgents.isDesktop(android))
+    }
+
+    @Test
+    fun thePlainNameIsChromesOwnWithoutTheWebViewMarks() {
+        val webView = "Mozilla/5.0 (Linux; Android 17; MTN-NX1 Build/HONORMTN-NXX; wv) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Version/4.0 Chrome/159.0.8154.58 Mobile Safari/537.36"
+        assertEquals(
+            "Mozilla/5.0 (Linux; Android 17; MTN-NX1 Build/HONORMTN-NXX) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/159.0.8154.58 Mobile Safari/537.36",
+            UserAgents.plainBrowser(webView)
+        )
+        val chrome = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
+        assertEquals(chrome, UserAgents.plainBrowser(chrome))
     }
 }

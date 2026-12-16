@@ -463,6 +463,11 @@ class DownloadService : Service() {
 
         clearSoundless()
         
+        // A retry reuses the row: it starts the page's way again, unless this
+        // host is known to serve only the plain way.
+        plainJobs.remove(job.id)
+        plainTried.remove(job.id)
+        startPlainIfKnown(job)
         val ok = try {
             if (LinkSniffer.isStream(job.url)) downloadStream(job, temp) else downloadFile(job, temp)
         } catch (e: Exception) {
@@ -603,10 +608,7 @@ class DownloadService : Service() {
                                         Urls.encodedRequest(job.url),
                                         code,
                                         bodyStart(connection),
-                                        RequestSummary.of(
-                                            job.referer, Agents.effective(job.agent), job.cookie,
-                                            "bytes=$from-${piece.end}"
-                                        )
+                                        summary(job, "bytes=$from-${piece.end}")
                                     )
                                     // A refused or expired address is not a
                                     // failure while the page can hand out a new
@@ -615,11 +617,9 @@ class DownloadService : Service() {
                                 }
                                 db.setJobRequest(
                                     job.id, Urls.encodedRequest(job.url), code, null,
-                                    RequestSummary.of(
-                                        job.referer, Agents.effective(job.agent), job.cookie,
-                                        "bytes=$from-${piece.end}"
-                                    )
+                                    summary(job, "bytes=$from-${piece.end}")
                                 )
+                                rememberPlainWorked(job)
                                 if (looksLikeAPage(connection.contentType)) {
                                     db.setJobStatus(
                                         job.id, Jobs.FAILED,
@@ -771,6 +771,12 @@ class DownloadService : Service() {
             temp.delete()
             return downloadWhole(job, temp, retry = !allowSingle)
         }
+        if (refused && tryPlain(job)) {
+            // Another browser opens this very link: ask the way it does, from
+            // the bytes already written.
+            return downloadFile(job, temp, allowSingle, relinks)
+        }
+        if (refused && job.id in plainJobs) leavePlain(job)
         if (refused && allowSingle && (connections[job.id] ?: 1) > 1) {
             // The server may refuse many ranges at once. One stream, from the
             // top, is what a browser asks for, and it is worth one try.
@@ -852,8 +858,14 @@ class DownloadService : Service() {
             if (wholeCode !in 200..299) {
                 db.setJobRequest(
                     job.id, Urls.encodedRequest(job.url), wholeCode, bodyStart(connection),
-                    RequestSummary.of(job.referer, Agents.effective(job.agent), job.cookie, null, attempt(retry))
+                    summary(job, null, attempt(retry))
                 )
+                if (recoverable(wholeCode) && tryPlain(job)) {
+                    // Another browser opens this very link: ask the way it does.
+                    connection.disconnect()
+                    return downloadWhole(job, temp, retry, relinks)
+                }
+                if (recoverable(wholeCode) && job.id in plainJobs) leavePlain(job)
                 if (recoverable(wholeCode) && relinks < MAX_RELINKS) {
                     val fresh = freshAddress(job)
                     if (fresh != null) {
@@ -868,8 +880,9 @@ class DownloadService : Service() {
             }
             db.setJobRequest(
                 job.id, Urls.encodedRequest(job.url), wholeCode, null,
-                RequestSummary.of(job.referer, Agents.effective(job.agent), job.cookie, null, attempt(retry))
+                summary(job, null, attempt(retry))
             )
+            rememberPlainWorked(job)
             if (looksLikeAPage(connection.contentType)) {
                 db.setJobStatus(
                     job.id, Jobs.FAILED,
@@ -1402,16 +1415,74 @@ class DownloadService : Service() {
             instanceFollowRedirects = true
         }
         if (range != null) connection.setRequestProperty("Range", range)
-        // Always the browser's own name: a host that serves browsers and refuses
+        val (agent, referer, cookie) = asked(job)
+        // Always a browser's name: a host that serves browsers and refuses
         // anything else reads this string, and no name at all is refused too.
-        connection.setRequestProperty("User-Agent", Agents.effective(job.agent))
+        connection.setRequestProperty("User-Agent", agent)
         // Only the page he actually came from. A made-up referer is worse than
         // none: this CDN refuses a foreign one where another host did not care,
         // and a plain request with no referer is what answered 200 elsewhere.
-        job.referer?.takeIf { it.isNotBlank() }?.let { connection.setRequestProperty("Referer", it) }
-        job.cookie?.takeIf { it.isNotBlank() }?.let { connection.setRequestProperty("Cookie", it) }
+        referer?.let { connection.setRequestProperty("Referer", it) }
+        cookie?.let { connection.setRequestProperty("Cookie", it) }
         connection.setRequestProperty("Accept", "*/*")
         return connection
+    }
+
+    /**
+     * Jobs asking the way another browser does when the link is pasted into
+     * it: Chrome's own name, no page, no cookies. A server that refuses the
+     * page's WebView but serves that link to any browser gets this second try.
+     */
+    private val plainJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    private val plainTried = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+
+    /** The name, referer and cookie a request for this job goes out with. */
+    private fun asked(job: Job): Triple<String, String?, String?> {
+        val agent = Agents.effective(job.agent)
+        if (job.id in plainJobs) return Triple(UserAgents.plainBrowser(agent), null, null)
+        return Triple(
+            agent,
+            job.referer?.takeIf { it.isNotBlank() },
+            job.cookie?.takeIf { it.isNotBlank() }
+        )
+    }
+
+    private fun summary(job: Job, range: String?, attempt: String? = null): String {
+        val (agent, referer, cookie) = asked(job)
+        val how = if (job.id in plainJobs) {
+            listOfNotNull(attempt, "as a plain browser, the way a pasted link is opened").joinToString(" · ")
+        } else {
+            attempt
+        }
+        return RequestSummary.of(referer, agent, cookie, range, how)
+    }
+
+    /**
+     * After a refusal, whether to try once more as a plain browser. True the
+     * first time for a job; the host is then remembered if that works.
+     */
+    private fun tryPlain(job: Job): Boolean {
+        if (job.id in plainJobs || !plainTried.add(job.id)) return false
+        plainJobs.add(job.id)
+        return true
+    }
+
+    /** A plain request was refused too: go back to the page's own way for the relink. */
+    private fun leavePlain(job: Job) {
+        plainJobs.remove(job.id)
+        Prefs.setPlainHost(Urls.host(job.url), false)
+    }
+
+    /** A host that served the plain request is asked that way from the start next time. */
+    private fun startPlainIfKnown(job: Job) {
+        if (Prefs.plainHost(Urls.host(job.url))) {
+            plainJobs.add(job.id)
+            plainTried.add(job.id)
+        }
+    }
+
+    private fun rememberPlainWorked(job: Job) {
+        if (job.id in plainJobs) Prefs.setPlainHost(Urls.host(job.url), true)
     }
 
     /** The scheme and host of an address, with the trailing slash. */

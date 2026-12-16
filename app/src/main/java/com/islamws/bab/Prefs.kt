@@ -64,6 +64,19 @@ object Prefs {
         get() = sp.getBoolean("mixed_all", false)
         set(value) = sp.edit().putBoolean("mixed_all", value).apply()
 
+    /**
+     * Download hosts that refuse the page's WebView but serve a plain browser,
+     * so their files are asked for that way from the start.
+     */
+    fun plainHost(host: String): Boolean =
+        host.isNotEmpty() && sp.getStringSet("plain_hosts", emptySet())?.contains(host) == true
+
+    fun setPlainHost(host: String, on: Boolean) {
+        if (host.isEmpty()) return
+        val now = HashSet(sp.getStringSet("plain_hosts", emptySet()) ?: emptySet())
+        if (if (on) now.add(host) else now.remove(host)) sp.edit().putStringSet("plain_hosts", now).apply()
+    }
+
     /** When the ad lists were last fetched; 0 when never. */
     var adsUpdatedAt: Long
         get() = sp.getLong("ads_updated", 0L)
