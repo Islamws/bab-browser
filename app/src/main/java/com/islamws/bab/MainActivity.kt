@@ -2393,13 +2393,22 @@ class MainActivity : AppCompatActivity() {
                     } catch (e: Throwable) {
                         null
                     }
-                    val probe = LinkSniffer.probe(url, agent, cookies)
-                    if (probe.ok && FileNav.isFileResponse(probe.mime, null)) {
+                    // One request, as a browser makes it: the answer that says
+                    // "file" is held open and the downloader reads its bytes,
+                    // because some links answer only the first time they are
+                    // asked for.
+                    val referer = request.requestHeaders?.entries
+                        ?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
+                    val live = Handoff.open(url, agent, cookies, referer)
+                    if (live != null && FileNav.isFileResponse(live.mime, live.disposition)) {
+                        Handoff.keep(live)
                         runOnUiThread {
-                            askDownload(url, agent, null, probe.mime, probe.size, startedByTap = true)
+                            askDownload(url, agent, live.disposition, live.mime, live.size, startedByTap = true)
                         }
                         return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
                     }
+                    // A page after all: the WebView asks for it itself.
+                    live?.connection?.disconnect()
                 }
             } catch (e: Throwable) {
                 // Sniffing must never get in the way of a page loading.
