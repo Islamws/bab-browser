@@ -34,10 +34,20 @@ import java.util.Locale
  */
 class DownloadsActivity : AppCompatActivity() {
 
+    private companion object {
+        const val FILTER_ALL = 0
+        const val FILTER_DOWNLOADING = 1
+        const val FILTER_FINISHED = 2
+        const val FILTER_ERROR = 3
+        const val FILTER_PAUSED = 4
+    }
+
     private var db: Db? = null
     private var list: ListView? = null
     private var empty: TextView? = null
     private var adapter: JobAdapter? = null
+    private var filters: LinearLayout? = null
+    private var filter = FILTER_ALL
     private var broken = false
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -63,6 +73,7 @@ class DownloadsActivity : AppCompatActivity() {
             empty?.text = "Nothing downloaded yet. Files Bab saves go to Downloads/Bab on the phone."
             findViewById<ImageView>(R.id.back)?.setOnClickListener { finish() }
             findViewById<TextView>(R.id.folder)?.setOnClickListener { openFolderApp() }
+            filters = findViewById(R.id.filters)
             adapter = JobAdapter(ArrayList())
             list?.adapter = adapter
             list?.setOnItemClickListener { _, _, position, _ ->
@@ -114,8 +125,66 @@ class DownloadsActivity : AppCompatActivity() {
 
     private fun reload() {
         val rows = db?.jobs() ?: emptyList()
-        adapter?.setRows(rows)
-        empty?.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
+        val shown = rows.filter { matches(it) }
+        adapter?.setRows(shown)
+        drawFilters(rows)
+        empty?.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
+        empty?.text = if (rows.isEmpty()) {
+            "Nothing downloaded yet. Files Bab saves go to Downloads/Bab on the phone."
+        } else {
+            "Nothing in this filter."
+        }
+    }
+
+    private fun matches(job: Job): Boolean = when (filter) {
+        FILTER_DOWNLOADING -> job.status == Jobs.RUNNING || job.status == Jobs.QUEUED
+        FILTER_FINISHED -> job.status == Jobs.DONE
+        FILTER_ERROR -> job.status == Jobs.FAILED
+        FILTER_PAUSED -> job.status == Jobs.PAUSED
+        else -> true
+    }
+
+    /** The filters across the top, each with how many rows are in it. */
+    private fun drawFilters(all: List<Job>) {
+        val bar = filters ?: return
+        bar.removeAllViews()
+        val options = listOf(
+            Triple(FILTER_ALL, "All", all.size),
+            Triple(FILTER_DOWNLOADING, "Downloading", all.count { it.status == Jobs.RUNNING || it.status == Jobs.QUEUED }),
+            Triple(FILTER_FINISHED, "Finished", all.count { it.status == Jobs.DONE }),
+            Triple(FILTER_ERROR, "Error", all.count { it.status == Jobs.FAILED }),
+            Triple(FILTER_PAUSED, "Paused", all.count { it.status == Jobs.PAUSED })
+        )
+        options.forEach { option ->
+            val chip = TextView(this)
+            chip.text = option.second + " (" + option.third + ")"
+            chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+            chip.isClickable = true
+            chip.gravity = Gravity.CENTER
+            chip.setPadding(dp(14), dp(8), dp(14), dp(8))
+            if (filter == option.first) {
+                chip.setBackgroundResource(R.drawable.bg_filter_on)
+                chip.setTextColor(getColor(R.color.bg_default))
+            } else {
+                chip.setBackgroundResource(R.drawable.bg_filter_off)
+                chip.setTextColor(getColor(R.color.text_primary))
+            }
+            val params = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            params.marginEnd = dp(8)
+            chip.layoutParams = params
+            chip.setOnClickListener {
+                filter = option.first
+                try {
+                    reload()
+                } catch (e: Throwable) {
+                    fail(e, "changing the filter")
+                }
+            }
+            bar.addView(chip)
+        }
     }
 
     /** A failure stays on this screen instead of closing the app. */
@@ -398,6 +467,33 @@ class DownloadsActivity : AppCompatActivity() {
                 row.findViewById<TextView>(R.id.rowSubtitle)?.text =
                     JobText.state(job, DownloadService.connectionsFor(job.id))
                 row.findViewById<ImageView>(R.id.rowMore)?.setOnClickListener { showRowMenu(job) }
+                row.findViewById<ImageView>(R.id.rowType)?.setImageResource(JobText.iconFor(job))
+                row.findViewById<TextView>(R.id.rowState)?.text = JobText.stateWord(job)
+                row.findViewById<TextView>(R.id.rowTime)?.text = JobText.timeText(job)
+                val action = row.findViewById<ImageView>(R.id.rowAction)
+                if (action != null) {
+                    when (job.status) {
+                        Jobs.RUNNING -> {
+                            action.visibility = View.VISIBLE
+                            action.setImageResource(R.drawable.ic_pause)
+                            action.contentDescription = "Pause"
+                            action.setOnClickListener {
+                                DownloadService.pause(this@DownloadsActivity, job.id)
+                                reload()
+                            }
+                        }
+                        Jobs.PAUSED, Jobs.FAILED, Jobs.QUEUED -> {
+                            action.visibility = View.VISIBLE
+                            action.setImageResource(R.drawable.ic_play)
+                            action.contentDescription = "Resume"
+                            action.setOnClickListener {
+                                DownloadService.resume(this@DownloadsActivity, job.id)
+                                reload()
+                            }
+                        }
+                        else -> action.visibility = View.GONE
+                    }
+                }
                 val bar = row.findViewById<ProgressBar>(R.id.rowProgress)
                 if (bar != null) {
                     if (job.status == Jobs.RUNNING && job.total > 0) {

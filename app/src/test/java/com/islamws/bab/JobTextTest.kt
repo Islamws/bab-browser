@@ -63,4 +63,46 @@ class JobTextTest {
         assertEquals("Downloads/Bab/مشاهدة.mp4", JobText.location(encoded))
         assertEquals("Not saved yet", JobText.location(job(Jobs.QUEUED)))
     }
+
+    @Test
+    fun aRowSaysWhatItIsDoingInOneWord() {
+        assertEquals("Downloading", JobText.stateWord(job(Jobs.RUNNING)))
+        assertEquals("Paused", JobText.stateWord(job(Jobs.PAUSED)))
+        assertEquals("Finished", JobText.stateWord(job(Jobs.DONE)))
+        assertEquals("Error", JobText.stateWord(job(Jobs.FAILED)))
+        assertEquals("Queued", JobText.stateWord(job(Jobs.QUEUED)))
+    }
+
+    @Test
+    fun aRunningRowCountsTheTimeAndAFinishedOneSaysHowLongAgo() {
+        val started = 1_000_000L
+        val running = Job(1L, "https://a/b.mp4", "b.mp4", "video/mp4", 100, 10, Jobs.RUNNING, null, null, started)
+        assertEquals("1:05", JobText.timeText(running, started + 65_000))
+        val done = Job(2L, "https://a/b.mp4", "b.mp4", "video/mp4", 100, 100, Jobs.DONE, null, "content://x", started)
+        assertEquals("just now", JobText.timeText(done, started + 60_000))
+        assertEquals("3h ago", JobText.timeText(done, started + 3 * 3_600_000))
+        assertEquals("2d ago", JobText.timeText(done, started + 50 * 3_600_000))
+    }
+
+    private fun named(name: String, mime: String?) =
+        Job(9L, "https://a/" + name, name, mime, 1, 1, Jobs.DONE, null, null, 0L)
+
+    @Test
+    fun theRowKnowsWhatKindOfFileItIs() {
+        val video = JobText.iconFor(named("episode.mp4", null))
+        val audio = JobText.iconFor(named("song.mp3", null))
+        val image = JobText.iconFor(named("poster.jpg", null))
+        val archive = JobText.iconFor(named("pack.zip", null))
+        val document = JobText.iconFor(named("paper.pdf", null))
+        val other = JobText.iconFor(named("unknown", null))
+        val kinds = listOf(video, audio, image, archive, document)
+        assertEquals("two kinds share a picture", kinds.size, kinds.toSet().size)
+        assertTrue("an unknown file should fall back to the plain one", other != video && other != audio)
+        assertEquals("a name with no extension falls back too", other, JobText.iconFor(named("noextension", null)))
+        assertEquals(
+            "the mime type counts even when the name says nothing",
+            video,
+            JobText.iconFor(named("stream", "video/mp4"))
+        )
+    }
 }

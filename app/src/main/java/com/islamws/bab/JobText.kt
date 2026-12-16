@@ -57,6 +57,62 @@ object JobText {
         return parts.filter { it.isNotEmpty() }.joinToString("   ·   ")
     }
 
+    /** One word for what the row is doing, for the right-hand column. */
+    fun stateWord(job: Job): String = when (job.status) {
+        Jobs.RUNNING -> "Downloading"
+        Jobs.QUEUED -> "Queued"
+        Jobs.PAUSED -> "Paused"
+        Jobs.DONE -> "Finished"
+        else -> "Error"
+    }
+
+    /** How long it has been going, or how long ago it was saved. */
+    fun timeText(job: Job, now: Long = System.currentTimeMillis()): String {
+        val span = (now - job.created).coerceAtLeast(0)
+        return when (job.status) {
+            Jobs.RUNNING, Jobs.PAUSED -> clock(span)
+            Jobs.QUEUED -> "waiting"
+            else -> age(span)
+        }
+    }
+
+    private fun clock(millis: Long): String {
+        val seconds = millis / 1000
+        val minutes = seconds / 60
+        val hours = minutes / 60
+        return when {
+            hours > 0 -> String.format(Locale.US, "%d:%02d:%02d", hours, minutes % 60, seconds % 60)
+            minutes > 0 -> String.format(Locale.US, "%d:%02d", minutes, seconds % 60)
+            else -> "0:" + String.format(Locale.US, "%02d", seconds)
+        }
+    }
+
+    private fun age(millis: Long): String {
+        val hours = millis / 3_600_000
+        return when {
+            hours < 1 -> "just now"
+            hours < 24 -> hours.toString() + "h ago"
+            else -> (hours / 24).toString() + "d ago"
+        }
+    }
+
+    /** The little picture that says what kind of file a row is. */
+    fun iconFor(job: Job): Int {
+        val mime = job.mime?.lowercase().orEmpty()
+        val ext = job.name.substringAfterLast('.', "").lowercase()
+        return when {
+            mime.startsWith("video/") ||
+                ext in setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "ts", "flv") -> R.drawable.ic_video
+            mime.startsWith("audio/") ||
+                ext in setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac") -> R.drawable.ic_audio
+            mime.startsWith("image/") ||
+                ext in setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic") -> R.drawable.ic_image
+            ext in setOf("zip", "rar", "7z", "tar", "gz", "apk") -> R.drawable.ic_archive
+            ext in setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt") -> R.drawable.ic_doc
+            else -> R.drawable.ic_file
+        }
+    }
+
     /** Where the file is, in words he can act on. */
     fun location(job: Job): String {
         val target = job.target
