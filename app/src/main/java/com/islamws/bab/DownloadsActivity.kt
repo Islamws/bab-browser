@@ -48,6 +48,9 @@ class DownloadsActivity : AppCompatActivity() {
     private var adapter: JobAdapter? = null
     private var filters: LinearLayout? = null
     private var filter = FILTER_ALL
+
+    /** The kind of file he is looking at, empty for all kinds. */
+    private var category = ""
     private var query = ""
     private var allJobs: List<Job> = emptyList()
     private var broken = false
@@ -79,6 +82,7 @@ class DownloadsActivity : AppCompatActivity() {
             filters = findViewById(R.id.filters)
             findViewById<TextView>(R.id.pauseAll)?.setOnClickListener { toggleAll() }
             findViewById<TextView>(R.id.search)?.setOnClickListener { askForSearch() }
+            findViewById<TextView>(R.id.later)?.setOnClickListener { scheduleSheet(null) }
             adapter = JobAdapter(ArrayList())
             list?.adapter = adapter
             list?.setOnItemClickListener { _, _, position, _ ->
@@ -159,6 +163,26 @@ class DownloadsActivity : AppCompatActivity() {
         }
     }
 
+    /** Every time he set, in one list, each one taken back with a tap. */
+    private fun showScheduled() {
+        val sheet = Panel.sheet(this)
+        sheet.title("Set to start later")
+        val items = Schedules.all(this)
+        if (items.isEmpty()) {
+            sheet.row("Nothing set", sub = "Use Later to pick a time") {}
+        }
+        items.forEach { item ->
+            val what = if (item.kind == Schedules.KIND_QUEUE) "The whole queue" else Urls.displayName(item.label, null)
+            sheet.row(what, sub = atText(item.at) + "   ·   tap to clear") {
+                Schedules.remove(this, item.kind, item.jobId)
+                Scheduler.reschedule(this)
+                reload()
+                toast("Cleared")
+            }
+        }
+        sheet.show()
+    }
+
     /** A search over the names and the sites, on top of the filter. */
     private fun askForSearch() {
         try {
@@ -188,6 +212,7 @@ class DownloadsActivity : AppCompatActivity() {
 
     private fun matches(job: Job): Boolean {
         if (!matchesQuery(job)) return false
+        if (category.isNotEmpty() && JobText.category(job) != category) return false
         return when (filter) {
             FILTER_DOWNLOADING -> job.status == Jobs.RUNNING || job.status == Jobs.QUEUED
             FILTER_FINISHED -> job.status == Jobs.DONE
@@ -236,6 +261,61 @@ class DownloadsActivity : AppCompatActivity() {
                     fail(e, "changing the filter")
                 }
             }
+            bar.addView(chip)
+        }
+
+        // Then the kinds, with how many of each, so a long list can be narrowed
+        // to the videos or the archives in one tap.
+        val kinds = all.groupBy { JobText.category(it) }
+            .mapValues { it.value.size }
+            .toList()
+            .sortedByDescending { it.second }
+        kinds.forEach { (name, count) ->
+            if (count == 0) return@forEach
+            val chip = TextView(this)
+            chip.text = name + " (" + count + ")"
+            chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+            chip.isClickable = true
+            chip.gravity = Gravity.CENTER
+            chip.setPadding(dp(14), dp(8), dp(14), dp(8))
+            if (category == name) {
+                chip.setBackgroundResource(R.drawable.bg_filter_on)
+                chip.setTextColor(getColor(R.color.bg_default))
+            } else {
+                chip.setBackgroundResource(R.drawable.bg_filter_off)
+                chip.setTextColor(getColor(R.color.text_primary))
+            }
+            val params = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            params.marginEnd = dp(8)
+            chip.layoutParams = params
+            chip.setOnClickListener {
+                category = if (category == name) "" else name
+                reload()
+            }
+            bar.addView(chip)
+        }
+
+        // And the times he set, so they can be seen and taken back from one place.
+        val scheduled = Schedules.all(this)
+        if (scheduled.isNotEmpty()) {
+            val chip = TextView(this)
+            chip.text = "Scheduled (" + scheduled.size + ")"
+            chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+            chip.isClickable = true
+            chip.gravity = Gravity.CENTER
+            chip.setPadding(dp(14), dp(8), dp(14), dp(8))
+            chip.setBackgroundResource(R.drawable.bg_filter_off)
+            chip.setTextColor(getColor(R.color.accent))
+            val params = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            params.marginEnd = dp(8)
+            chip.layoutParams = params
+            chip.setOnClickListener { showScheduled() }
             bar.addView(chip)
         }
     }
@@ -349,6 +429,62 @@ class DownloadsActivity : AppCompatActivity() {
      * icons. A finished row opens the file on a plain tap; this is where the
      * rest lives, from the three dots on the row or a long press on it.
      */
+    /**
+     * A time for this download, or for the whole queue, to start by itself. The
+     * list of what is already set is here too, with a way to take it back.
+     */
+    private fun scheduleSheet(job: Job?) {
+        try {
+            val kind = if (job == null) Schedules.KIND_QUEUE else Schedules.KIND_JOB
+            val id = job?.id ?: 0L
+            val sheet = Panel.sheet(this)
+            sheet.title(if (job == null) "Start the queue later" else "Start this later")
+            val now = System.currentTimeMillis()
+            val choices = listOf(
+                "In 15 minutes" to now + 15 * 60_000L,
+                "In 30 minutes" to now + 30 * 60_000L,
+                "In an hour" to now + 60 * 60_000L,
+                "In three hours" to now + 3 * 60 * 60_000L,
+                "Tomorrow morning at 7" to tomorrowAtSeven()
+            )
+            choices.forEach { (label, at) ->
+                sheet.row(label, sub = atText(at)) {
+                    Schedules.put(this, Schedules.Item(at, kind, id, job?.name ?: "the whole queue"))
+                    Scheduler.reschedule(this)
+                    toast("Set for " + atText(at))
+                }
+            }
+            val set = Schedules.all(this).filter { it.kind == kind && it.jobId == id }
+            if (set.isNotEmpty()) {
+                set.forEach { item ->
+                    sheet.row("Set for " + atText(item.at), sub = "Tap to clear it") {
+                        Schedules.remove(this, item.kind, item.jobId)
+                        Scheduler.reschedule(this)
+                        toast("Cleared")
+                    }
+                }
+            }
+            sheet.show()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "setting a start time", e)
+            toast("Bab could not set that time")
+        }
+    }
+
+    /** Tomorrow at seven in the morning, in his own time zone. */
+    private fun tomorrowAtSeven(): Long {
+        val calendar = java.util.Calendar.getInstance()
+        calendar.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        calendar.set(java.util.Calendar.HOUR_OF_DAY, 7)
+        calendar.set(java.util.Calendar.MINUTE, 0)
+        calendar.set(java.util.Calendar.SECOND, 0)
+        calendar.set(java.util.Calendar.MILLISECOND, 0)
+        return calendar.timeInMillis
+    }
+
+    private fun atText(at: Long): String =
+        java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(at))
+
     private fun showRowMenu(job: Job) {
         try {
             val sheet = Panel.sheet(this).title(Urls.displayName(job.name, Urls.host(job.url)))
@@ -359,6 +495,7 @@ class DownloadsActivity : AppCompatActivity() {
                 sheet.rowIcon("Share", null, R.drawable.ic_share) { share(job) }
                 // The only way to ask for a file he already has: Bab will not
                 // ask him about it again by itself.
+                sheet.rowIcon("Start it later", null, R.drawable.ic_history) { scheduleSheet(job) }
                 sheet.rowIcon("Download it again", "Saves a second copy", R.drawable.ic_download) {
                     DownloadService.enqueue(this, job.url, job.name, job.mime, 0)
                     toast("Added to downloads")
@@ -382,6 +519,9 @@ class DownloadsActivity : AppCompatActivity() {
                     reload()
                 }
                 else -> Unit
+            }
+            if (!done) {
+                sheet.rowIcon("Start it later", null, R.drawable.ic_history) { scheduleSheet(job) }
             }
             sheet.rowIcon("Where it went", JobText.location(job, PublicStorage.whereNow(this)), R.drawable.ic_folder) { showPath(job) }
             sheet.rowIcon("Copy the link", null, R.drawable.ic_copy) { copy(job.url) }

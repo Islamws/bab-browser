@@ -113,6 +113,22 @@ object JobText {
         }
     }
 
+    /** The kind of file, in the words the list groups them by. */
+    fun category(job: Job): String {
+        val name = Urls.readableName(job.name).lowercase()
+        val ext = if (name.contains('.')) name.substringAfterLast('.') else ""
+        val mime = (job.mime ?: "").lowercase()
+        return when {
+            mime.startsWith("video/") || ext in setOf("mp4", "mkv", "webm", "avi", "mov", "m4v", "ts", "flv") -> "Video"
+            mime.startsWith("audio/") || ext in setOf("mp3", "m4a", "aac", "ogg", "opus", "wav", "flac") -> "Audio"
+            mime.startsWith("image/") || ext in setOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic") -> "Pictures"
+            ext in setOf("zip", "rar", "7z", "tar", "gz") -> "Archives"
+            ext == "apk" -> "Apps"
+            mime.startsWith("text/") || ext in setOf("pdf", "doc", "docx", "xls", "xlsx", "ppt", "pptx", "txt", "srt") -> "Documents"
+            else -> "Other"
+        }
+    }
+
     /** Where the file is, in words he can act on. */
     fun location(job: Job, where: String = "Downloads/Bab"): String {
         val target = job.target

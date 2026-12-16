@@ -105,4 +105,19 @@ class JobTextTest {
             JobText.iconFor(named("stream", "video/mp4"))
         )
     }
+
+    @Test
+    fun everyFileLandsInTheKindHeWouldLookUnder() {
+        fun job(name: String, mime: String?) = Job(
+            1L, "https://host.example/" + name, name, mime, 100L, 100L, Jobs.DONE, null, "content://x", 0L
+        )
+        assertEquals("Video", JobText.category(job("مشاهدة مسلسل.mp4", null)))
+        assertEquals("Video", JobText.category(job("clip", "video/mp4")))
+        assertEquals("Audio", JobText.category(job("song.mp3", null)))
+        assertEquals("Pictures", JobText.category(job("photo.JPG", null)))
+        assertEquals("Archives", JobText.category(job("bab apk.zip", null)))
+        assertEquals("Apps", JobText.category(job("bab.apk", "application/vnd.android.package-archive")))
+        assertEquals("Documents", JobText.category(job("notes.pdf", null)))
+        assertEquals("Other", JobText.category(job("mystery", null)))
+    }
 }

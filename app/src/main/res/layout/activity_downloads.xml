@@ -53,6 +53,15 @@
             android:textSize="12sp" />
 
         <TextView
+            android:id="@+id/later"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:padding="8dp"
+            android:text="Later"
+            android:textColor="@color/accent"
+            android:textSize="12sp" />
+
+        <TextView
             android:id="@+id/search"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"

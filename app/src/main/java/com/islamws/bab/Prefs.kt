@@ -188,6 +188,11 @@ object Prefs {
         }
     }
 
+    /** Times he set for downloads to start by themselves, one line each. */
+    var schedules: String
+        get() = sp.getString("schedules", "") ?: ""
+        set(value) = sp.edit().putString("schedules", value).apply()
+
     /** Open tabs are remembered as a newline separated list of URLs. */
     var lastTabs: String
         get() = sp.getString("last_tabs", "") ?: ""

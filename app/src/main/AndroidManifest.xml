@@ -80,6 +80,10 @@
             android:foregroundServiceType="dataSync" />
 
         <receiver
+            android:name=".ScheduleReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".BootReceiver"
             android:exported="true"
             android:enabled="true">
