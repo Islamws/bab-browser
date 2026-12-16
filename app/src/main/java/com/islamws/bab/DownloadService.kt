@@ -519,6 +519,16 @@ class DownloadService : Service() {
         relinks: Int = 0
     ): Boolean {
         if (job.agent.isNullOrBlank()) return noNameToAskWith(job)
+        // The tap's own answer, still open: its bytes are this file. Nothing
+        // is asked again, not even to mint a fresh link first.
+        if (relinks == 0) {
+            Handoff.take(job.url)?.let { live ->
+                minted[job.id] = true
+                val total = if (live.size > 0) live.size else job.total
+                if (total != job.total) db.setJobProgress(job.id, 0L, total)
+                return downloadWhole(job.copy(total = total), temp, handoff = live)
+            }
+        }
         val ready = mintFirst(job)
         if (ready.url != job.url) {
             // A new address for the same file: the offsets already written stay,
@@ -840,21 +850,25 @@ class DownloadService : Service() {
         job: Job,
         temp: File,
         retry: Boolean = false,
-        relinks: Int = 0
+        relinks: Int = 0,
+        handoff: Handoff.Live? = null
     ): Boolean {
         if (job.agent.isNullOrBlank()) return noNameToAskWith(job)
-        val ready = mintFirst(job)
-        if (ready.url != job.url) return downloadWhole(ready, temp, retry, relinks)
+        if (handoff == null) {
+            val ready = mintFirst(job)
+            if (ready.url != job.url) return downloadWhole(ready, temp, retry, relinks)
+        }
         relinkCount[job.id] = relinks
         var connection: HttpURLConnection? = null
+        if (handoff != null && temp.exists()) temp.delete()
         // What is already on disk is kept: a link that expires mid-file must cost
         // the next request, not the whole file.
         val already = if (temp.exists()) temp.length() else 0L
         return try {
-            connection = open(job, if (already > 0) "bytes=$already-" else null)
+            connection = handoff?.connection ?: open(job, if (already > 0) "bytes=$already-" else null)
             track(connection)
-            connection.connect()
-            val wholeCode = connection.responseCode
+            if (handoff == null) connection.connect()
+            val wholeCode = handoff?.code ?: connection.responseCode
             if (wholeCode !in 200..299) {
                 db.setJobRequest(
                     job.id, Urls.encodedRequest(job.url), wholeCode, bodyStart(connection),
@@ -880,7 +894,7 @@ class DownloadService : Service() {
             }
             db.setJobRequest(
                 job.id, Urls.encodedRequest(job.url), wholeCode, null,
-                summary(job, null, attempt(retry))
+                summary(job, null, if (handoff != null) "the tap's own request, carried on" else attempt(retry))
             )
             rememberPlainWorked(job)
             if (looksLikeAPage(connection.contentType)) {
