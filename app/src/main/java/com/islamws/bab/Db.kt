@@ -42,7 +42,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
             "CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, " +
                 "name TEXT NOT NULL, mime TEXT, total INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, " +
                 "status TEXT NOT NULL, error TEXT, target TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL, " +
-                "referer TEXT, agent TEXT, cookie TEXT, sent_url TEXT, status_code INTEGER, body_snippet TEXT, req_headers TEXT)"
+                "referer TEXT, agent TEXT, cookie TEXT, sent_url TEXT, status_code INTEGER, body_snippet TEXT, req_headers TEXT, page_agent TEXT)"
         )
         // A database made before these columns existed gets them added here.
         listOf(
@@ -52,7 +52,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
             "sent_url" to "TEXT",
             "status_code" to "INTEGER",
             "body_snippet" to "TEXT",
-            "req_headers" to "TEXT"
+            "req_headers" to "TEXT",
+            "page_agent" to "TEXT"
         ).forEach { (name, type) ->
             try {
                 db.execSQL("ALTER TABLE jobs ADD COLUMN " + name + " " + type)
@@ -271,10 +272,37 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         total: Long,
         referer: String? = null,
         agent: String? = null,
-        cookie: String? = null
+        cookie: String? = null,
+        pageAgent: String? = null
     ): Long {
         val now = System.currentTimeMillis()
         ensureJobTables()
+        // Asking for a file that failed a minute ago is a retry, not a new
+        // download: the row is reused so his list does not fill with the same
+        // episode fourteen times.
+        val previous = jobs().firstOrNull { it.url == url && it.status == Jobs.FAILED }
+        if (previous != null) {
+            val again = ContentValues()
+            again.put("name", name)
+            again.put("mime", mime)
+            again.put("referer", referer)
+            again.put("agent", agent)
+            again.put("page_agent", pageAgent)
+            again.put("cookie", cookie)
+            again.put("total", total)
+            again.put("done", 0)
+            again.put("status", Jobs.QUEUED)
+            again.put("error", null as String?)
+            again.put("target", null as String?)
+            again.put("sent_url", null as String?)
+            again.put("status_code", 0)
+            again.put("body_snippet", null as String?)
+            again.put("req_headers", null as String?)
+            again.put("updated", now)
+            writableDatabase.update("jobs", again, "id = ?", arrayOf(previous.id.toString()))
+            saveParts(previous.id, emptyList())
+            return previous.id
+        }
         val cv = ContentValues()
         cv.put("url", url)
         cv.put("name", name)
@@ -282,6 +310,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         cv.put("referer", referer)
         cv.put("agent", agent)
         cv.put("cookie", cookie)
+        cv.put("page_agent", pageAgent)
         cv.put("total", total)
         cv.put("done", 0)
         cv.put("status", Jobs.QUEUED)
@@ -307,7 +336,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         try {
             readableDatabase.rawQuery(
                 "SELECT id, url, name, mime, total, done, status, error, target, created, " +
-                    "referer, agent, cookie, sent_url, status_code, body_snippet, req_headers FROM jobs " +
+                    "referer, agent, cookie, sent_url, status_code, body_snippet, req_headers, page_agent FROM jobs " +
                     "ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, created DESC",
                 null
             ).use { c ->
@@ -318,7 +347,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
                             c.getString(3), c.getLong(4), c.getLong(5), c.getString(6) ?: Jobs.QUEUED,
                             c.getString(7), c.getString(8), c.getLong(9),
                             c.getString(10), c.getString(11), c.getString(12),
-                            c.getString(13), c.getInt(14), c.getString(15), c.getString(16)
+                            c.getString(13), c.getInt(14), c.getString(15), c.getString(16), c.getString(17)
                         )
                     )
                 }
@@ -388,6 +417,17 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
     }
 
     fun nextQueued(): Job? = jobs().firstOrNull { it.status == Jobs.QUEUED }
+
+    /** The name the page itself was loaded with, which the address is bound to. */
+    fun setJobAgent(id: Long, agent: String) {
+        try {
+            val cv = ContentValues()
+            cv.put("agent", agent)
+            writableDatabase.update("jobs", cv, "id = ?", arrayOf(id.toString()))
+        } catch (e: Exception) {
+            // The old name still stands.
+        }
+    }
 
     /** A fresh address from the page, and the size that goes with it. */
     fun setJobUrl(id: Long, url: String, total: Long) {

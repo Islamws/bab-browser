@@ -60,7 +60,8 @@ class DownloadService : Service() {
             size: Long,
             referer: String? = null,
             agent: String? = null,
-            cookie: String? = null
+            cookie: String? = null,
+            pageAgent: String? = null
         ): String? {
             var id = -1L
             try {
@@ -69,7 +70,7 @@ class DownloadService : Service() {
                 // The name on disk is decided here, once, so a queued job can
                 // never carry an encoded name or a missing ending into the file.
                 val disk = Urls.diskName(name, url, mime)
-                id = db.addJob(url, disk, mime, size, referer, agent, cookie)
+                id = db.addJob(url, disk, mime, size, referer, agent, cookie, pageAgent)
             } catch (e: Throwable) {
                 CrashLog.record(ctx, "recording the download", e)
                 return "Bab could not record the download: " + (e.message ?: e.javaClass.simpleName)
@@ -509,6 +510,7 @@ class DownloadService : Service() {
         allowSingle: Boolean = true,
         relinks: Int = 0
     ): Boolean {
+        if (job.agent.isNullOrBlank()) return noNameToAskWith(job)
         relinkCount[job.id] = relinks
         // No second probe: the prompt already asked, and the address may live
         // only minutes. An unknown size is not a reason to wait - the transfer
@@ -786,7 +788,11 @@ class DownloadService : Service() {
                 }
                 connections[job.id] = 1
                 return downloadFile(
-                    job.copy(url = fresh.first, total = if (sameFile) total else fresh.second),
+                    job.copy(
+                        url = fresh.first,
+                        total = if (sameFile) total else fresh.second,
+                        agent = fresh.third
+                    ),
                     temp, allowSingle = false, relinks = relinks + 1
                 )
             }
@@ -817,6 +823,7 @@ class DownloadService : Service() {
         retry: Boolean = false,
         relinks: Int = 0
     ): Boolean {
+        if (job.agent.isNullOrBlank()) return noNameToAskWith(job)
         relinkCount[job.id] = relinks
         var connection: HttpURLConnection? = null
         // What is already on disk is kept: a link that expires mid-file must cost
@@ -835,7 +842,10 @@ class DownloadService : Service() {
                 if (recoverable(wholeCode) && relinks < MAX_RELINKS) {
                     val fresh = freshAddress(job)
                     if (fresh != null) {
-                        return downloadWhole(job.copy(url = fresh.first, total = fresh.second), temp, retry, relinks + 1)
+                        return downloadWhole(
+                            job.copy(url = fresh.first, total = fresh.second, agent = fresh.third),
+                            temp, retry, relinks + 1
+                        )
                     }
                 }
                 db.setJobStatus(job.id, Jobs.FAILED, "The server answered " + wholeCode)
@@ -876,7 +886,10 @@ class DownloadService : Service() {
                 if (relinks < MAX_RELINKS) {
                     val fresh = freshAddress(job)
                     if (fresh != null) {
-                        return downloadWhole(job.copy(url = fresh.first, total = total), temp, retry, relinks + 1)
+                        return downloadWhole(
+                            job.copy(url = fresh.first, total = total, agent = fresh.third),
+                            temp, retry, relinks + 1
+                        )
                     }
                 }
             }
@@ -890,7 +903,10 @@ class DownloadService : Service() {
             if (!paused() && !cancelled() && relinks < MAX_RELINKS && temp.exists() && temp.length() > 0) {
                 val fresh = freshAddress(job)
                 if (fresh != null) {
-                    return downloadWhole(job.copy(url = fresh.first, total = job.total), temp, retry, relinks + 1)
+                    return downloadWhole(
+                        job.copy(url = fresh.first, total = job.total, agent = fresh.third),
+                        temp, retry, relinks + 1
+                    )
                 }
             }
             false
@@ -943,6 +959,18 @@ class DownloadService : Service() {
         return parts.joinToString(", ")
     }
 
+    /**
+     * No guessing: an address is bound to the client that minted it, so a made up
+     * name guarantees a refusal. The job says why instead.
+     */
+    private fun noNameToAskWith(job: Job): Boolean {
+        db.setJobStatus(
+            job.id, Jobs.FAILED,
+            "Bab does not know the name the page was loaded with, so this link cannot be used"
+        )
+        return false
+    }
+
     /** An address that has expired or been refused, rather than a file that is gone. */
     private fun recoverable(code: Int): Boolean =
         code == 401 || code == 403 || code == 404 || code == 410
@@ -952,21 +980,32 @@ class DownloadService : Service() {
      * the job stays on Downloading while this happens, because an expiring link
      * is part of a normal download on this kind of host, not an error.
      */
-    private fun freshAddress(job: Job): Pair<String, Long>? {
+    private fun freshAddress(job: Job): Triple<String, Long, String>? {
+        val current = Agents.effective(job.agent)
+        // A desktop name is a name this phone's browser never sends, and some
+        // hosts serve only a phone. The fresh address is then minted and used by
+        // the browser's own mobile name, so the client that asks and the client
+        // that mints are the same one again.
+        val name = if (UserAgents.isDesktop(current)) {
+            Agents.browserAgent()?.takeIf { !UserAgents.isDesktop(it) } ?: current
+        } else {
+            current
+        }
         val fresh = try {
-            Relink.fresh(job.referer, job.url, Agents.effective(job.agent), job.cookie)
+            Relink.fresh(job.referer, job.url, name, job.cookie)
         } catch (e: Throwable) {
             null
         }
         if (fresh == null || fresh == job.url) return null
         val size = try {
-            LinkSniffer.probe(fresh, Agents.effective(job.agent), job.cookie).size
+            LinkSniffer.probe(fresh, name, job.cookie).size
         } catch (e: Throwable) {
             0L
         }
+        if (name != current) db.setJobAgent(job.id, name)
         db.setJobUrl(job.id, fresh, size)
         db.setJobStatus(job.id, Jobs.RUNNING, null)
-        return fresh to size
+        return Triple(fresh, size, name)
     }
 
     /** Which try this was, so the card says whether it was the pieces or the one stream. */

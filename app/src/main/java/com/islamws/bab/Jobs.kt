@@ -30,7 +30,9 @@ data class Job(
     val statusCode: Int = 0,
     val bodySnippet: String? = null,
     /** How it was asked: method, referer, agent, whether a cookie was sent, range. */
-    val reqHeaders: String? = null
+    val reqHeaders: String? = null,
+    /** The name the page itself was loaded with, for the card to compare. */
+    val pageAgent: String? = null
 )
 
 data class Part(val idx: Int, val start: Long, val end: Long, val done: Long)

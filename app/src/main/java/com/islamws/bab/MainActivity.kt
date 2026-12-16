@@ -1787,7 +1787,8 @@ class MainActivity : AppCompatActivity() {
                     this, url, name, mime, 0,
                     referer = pageReferer(url),
                     agent = userAgent ?: mobileUa,
-                    cookie = pageCookie(url)
+                    cookie = pageCookie(url),
+                    pageAgent = pageAgentNow()
                 )
                 toast("Added to downloads")
             }
@@ -1860,6 +1861,13 @@ class MainActivity : AppCompatActivity() {
         return page
     }
 
+    /** The name the page in front of him is really loaded with. */
+    private fun pageAgentNow(): String? = try {
+        currentTab()?.web?.settings?.userAgentString
+    } catch (e: Throwable) {
+        null
+    }
+
     private fun pageCookie(url: String): String? = try {
         val manager = CookieManager.getInstance()
         val page = currentTab()?.web?.url
@@ -1880,7 +1888,8 @@ class MainActivity : AppCompatActivity() {
                 this, url, name, mime, 0,
                 referer = pageReferer(url),
                 agent = userAgent ?: mobileUa,
-                cookie = pageCookie(url)
+                cookie = pageCookie(url),
+                pageAgent = pageAgentNow()
             )
         } catch (e: Throwable) {
             CrashLog.record(this, "starting a download", e)

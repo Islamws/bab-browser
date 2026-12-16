@@ -198,6 +198,13 @@ class DownloadsActivity : AppCompatActivity() {
                 else -> "No answer was recorded"
             }
         ) {}
+        val page = job.pageAgent
+        if (!page.isNullOrBlank()) {
+            sheet.row(
+                "The page was loaded with",
+                sub = page
+            ) { copy(page); toast("Copied") }
+        }
         val headers = job.reqHeaders
         if (!headers.isNullOrBlank()) {
             sheet.title("How it asked")
