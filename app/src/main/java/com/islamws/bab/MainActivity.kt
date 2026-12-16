@@ -67,6 +67,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var findCount: TextView
     private lateinit var fullscreenContainer: FrameLayout
     private lateinit var linkBadge: ImageView
+    private lateinit var siteIcon: ImageView
     private lateinit var pill: LinearLayout
     private lateinit var addressWrap: LinearLayout
     private lateinit var addressInput: EditText
@@ -95,6 +96,7 @@ class MainActivity : AppCompatActivity() {
         lateinit var web: WebView
         var title: String = ""
         var url: String = ""
+        var icon: android.graphics.Bitmap? = null
         val links: MutableSet<String> =
             java.util.Collections.synchronizedSet(LinkedHashSet<String>())
     }
@@ -123,6 +125,7 @@ class MainActivity : AppCompatActivity() {
         findCount = findViewById(R.id.findCount)
         fullscreenContainer = findViewById(R.id.fullscreenContainer)
         linkBadge = findViewById(R.id.linkBadge)
+        siteIcon = findViewById(R.id.siteIcon)
         pill = findViewById(R.id.pill)
         addressWrap = findViewById(R.id.addressWrap)
         addressInput = findViewById(R.id.addressInput)
@@ -238,6 +241,13 @@ class MainActivity : AppCompatActivity() {
         val host = Urls.host(url)
         pageHost = host
         pillTitle.text = if (host.isEmpty()) "Search" else host
+        val icon = tab.icon ?: Favicons.cached(this, host)
+        if (host.isEmpty()) {
+            siteIcon.visibility = View.GONE
+        } else {
+            siteIcon.visibility = View.VISIBLE
+            siteIcon.setImageBitmap(icon ?: Favicons.letter(host, 48))
+        }
         tabCount.text = tabs.size.toString()
         backButton.alpha = if (tab.web.canGoBack()) 1f else 0.35f
         linkBadge.visibility = if (tab.links.isEmpty()) View.GONE else View.VISIBLE
@@ -490,10 +500,12 @@ class MainActivity : AppCompatActivity() {
                 tab.title
             }
             val sub = Urls.pretty(tab.web.url).ifEmpty { "Empty tab" }
+            val siteHost = Urls.host(tab.web.url)
+            val icon = tab.icon ?: Favicons.cached(this, siteHost) ?: Favicons.letter(siteHost, 48)
             if (index == current) {
-                sheet.row(label, sub = sub, trailing = "Shown") {}
+                sheet.rowWithIcon(label, sub, icon) {}
             } else {
-                sheet.row(label, sub = sub) { selectTab(index) }
+                sheet.rowWithIcon(label, sub, icon) { selectTab(index) }
             }
         }
         sheet.action("New tab") { newTab(null) }
@@ -889,6 +901,24 @@ class MainActivity : AppCompatActivity() {
                 }, 1200)
             }
             collectLinks(view)
+            if (tab.icon == null) {
+                val siteHost = Urls.host(url)
+                if (siteHost.isNotEmpty()) {
+                    val known = Favicons.cached(this@MainActivity, siteHost)
+                    if (known != null) {
+                        tab.icon = known
+                        if (view === currentTab()?.web) updateChrome()
+                    } else {
+                        Thread {
+                            val fetched = Favicons.fetch(applicationContext, siteHost)
+                            if (fetched != null) {
+                                tab.icon = fetched
+                                runOnUiThread { if (view === currentTab()?.web) updateChrome() }
+                            }
+                        }.start()
+                    }
+                }
+            }
             } catch (e: Throwable) {
                 // Nothing on a finished page may crash the browser.
             }
@@ -947,6 +977,18 @@ class MainActivity : AppCompatActivity() {
             if (view === currentTab()?.web) {
                 progress.progress = newProgress
                 progress.visibility = if (newProgress in 1..99) View.VISIBLE else View.GONE
+            }
+        }
+
+        override fun onReceivedIcon(view: WebView, icon: android.graphics.Bitmap?) {
+            try {
+                val tab = tabOf(view) ?: return
+                if (icon == null) return
+                tab.icon = icon
+                Favicons.remember(this@MainActivity, Urls.host(view.url), icon)
+                if (view === currentTab()?.web) updateChrome()
+            } catch (e: Throwable) {
+                // An icon is not worth a crash.
             }
         }
 
@@ -1010,7 +1052,9 @@ class MainActivity : AppCompatActivity() {
         val url = message.data?.getString("url")
         if (url.isNullOrEmpty()) return false
         val sheet = Panel.sheet(this)
-        sheet.title(url.take(70))
+        val host = Urls.host(url)
+        val icon = Favicons.cached(this, host) ?: Favicons.letter(host, 48)
+        sheet.rowWithIcon(Urls.pretty(url).take(60), host, icon) {}
         sheet.row("Open in a new tab") { newTab(url) }
         sheet.row("Copy link") { copy(url) }
         sheet.row("Download") { askDownload(url, web.settings.userAgentString, null, null, -1) }

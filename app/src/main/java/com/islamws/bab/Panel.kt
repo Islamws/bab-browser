@@ -66,14 +66,23 @@ object Panel {
         fun action(label: String, onClick: () -> Unit): Sheet = addRow(label, null, null, false, onClick)
 
         fun row(label: String, sub: String? = null, trailing: String? = null, onClick: (() -> Unit)? = null): Sheet =
-            addRow(label, sub, trailing, true, onClick)
+            addRow(label, sub, trailing, true, onClick, null)
+
+        /** A row with a picture in front, used for site icons. */
+        fun rowWithIcon(
+            label: String,
+            sub: String?,
+            icon: android.graphics.Bitmap?,
+            onClick: (() -> Unit)? = null
+        ): Sheet = addRow(label, sub, null, true, onClick, icon)
 
         private fun addRow(
             label: String,
             sub: String?,
             trailing: String?,
             dismissFirst: Boolean,
-            onClick: (() -> Unit)?
+            onClick: (() -> Unit)?,
+            icon: android.graphics.Bitmap? = null
         ): Sheet {
             val row = LinearLayout(activity)
             row.orientation = LinearLayout.HORIZONTAL
@@ -82,6 +91,16 @@ object Panel {
             val tv = TypedValue()
             activity.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
             row.setBackgroundResource(tv.resourceId)
+
+            if (icon != null) {
+                val picture = android.widget.ImageView(activity)
+                picture.setImageBitmap(icon)
+                picture.scaleType = android.widget.ImageView.ScaleType.FIT_CENTER
+                val side = dp(22)
+                val params = LinearLayout.LayoutParams(side, side)
+                params.marginEnd = dp(12)
+                row.addView(picture, params)
+            }
 
             val texts = LinearLayout(activity)
             texts.orientation = LinearLayout.VERTICAL
