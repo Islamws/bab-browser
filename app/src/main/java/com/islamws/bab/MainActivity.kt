@@ -7,6 +7,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
@@ -32,11 +33,13 @@ import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.SslErrorHandler
 import android.webkit.WebChromeClient
+import android.webkit.WebChromeClient.FileChooserParams
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
+import android.webkit.ValueCallback
 import android.webkit.WebViewClient
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -47,11 +50,14 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
+import java.io.File
 import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
@@ -75,6 +81,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pill: LinearLayout
     private lateinit var addressWrap: LinearLayout
     private lateinit var addressInput: EditText
+    private lateinit var suggestions: LinearLayout
 
     private val tabs = java.util.concurrent.CopyOnWriteArrayList<Tab>()
 
@@ -105,6 +112,42 @@ class MainActivity : AppCompatActivity() {
             java.util.Collections.synchronizedSet(LinkedHashSet<String>())
     }
 
+    private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var cameraUri: Uri? = null
+    private var pendingPermission: ((Boolean) -> Unit)? = null
+
+    /** What the page asked for when it opened the file chooser. */
+    private val filePicker =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val callback = fileCallback
+            fileCallback = null
+            if (callback == null) return@registerForActivityResult
+            try {
+                val picked = ArrayList<Uri>()
+                val data = result.data
+                if (result.resultCode == RESULT_OK && data != null) {
+                    val clip = data.clipData
+                    if (clip != null) {
+                        for (index in 0 until clip.itemCount) picked.add(clip.getItemAt(index).uri)
+                    } else {
+                        data.data?.let { picked.add(it) }
+                    }
+                }
+                if (picked.isEmpty() && result.resultCode == RESULT_OK) cameraUri?.let { picked.add(it) }
+                callback.onReceiveValue(if (picked.isEmpty()) null else picked.toTypedArray())
+            } catch (e: Throwable) {
+                CrashLog.record(this, "handing a chosen file to the page", e)
+                callback.onReceiveValue(null)
+            }
+        }
+
+    private val permissionPrompt =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+            val next = pendingPermission
+            pendingPermission = null
+            next?.invoke(granted.isNotEmpty() && granted.values.all { it })
+        }
+
     private val libraryResult =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
             val url = result.data?.getStringExtra("url")
@@ -133,6 +176,7 @@ class MainActivity : AppCompatActivity() {
         pill = findViewById(R.id.pill)
         addressWrap = findViewById(R.id.addressWrap)
         addressInput = findViewById(R.id.addressInput)
+        suggestions = findViewById(R.id.suggestionList)
 
         mobileUa = WebSettings.getDefaultUserAgent(this)
         desktopUa = UserAgents.desktop(mobileUa)
@@ -143,6 +187,15 @@ class MainActivity : AppCompatActivity() {
         linkBadge.setOnClickListener { showLinks() }
         findViewById<View>(R.id.addressGo).setOnClickListener { submitAddress() }
         findViewById<View>(R.id.addressClose).setOnClickListener { closeAddress() }
+        addressInput.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(text: CharSequence?, start: Int, before: Int, count: Int) = Unit
+            override fun afterTextChanged(text: android.text.Editable?) {
+                val typed = text?.toString().orEmpty()
+                suggestions.removeCallbacks(askForSuggestions)
+                suggestions.postDelayed(askForSuggestions.apply { this.typed = typed }, 120)
+            }
+        })
         addressInput.setOnEditorActionListener { _, actionId, _ ->
             if (actionId == EditorInfo.IME_ACTION_GO || actionId == EditorInfo.IME_ACTION_DONE) {
                 submitAddress()
@@ -197,6 +250,139 @@ class MainActivity : AppCompatActivity() {
             backdrop.refresh()
         } catch (e: Throwable) {
             CrashLog.record(this, "changing night mode on the bars", e)
+        }
+    }
+
+    /** The last thing typed, so a slow suggestion cannot overwrite a newer one. */
+    private var typedForSuggestions = ""
+    private val askForSuggestions = object : Runnable {
+        var typed: String = ""
+        override fun run() {
+            typedForSuggestions = typed
+            showSuggestions(typed)
+        }
+    }
+
+    /**
+     * What he has been to before, under the address bar while he types. History
+     * and bookmarks first, then the search engine, because searching is always
+     * the fallback and it costs nothing to offer.
+     */
+    private fun showSuggestions(typed: String) {
+        try {
+            suggestions.removeAllViews()
+            val query = typed.trim()
+            if (query.length < 2) {
+                suggestions.visibility = View.GONE
+                return
+            }
+            val found = db.suggest(query, 6)
+            found.forEach { entry ->
+                val host = Urls.host(entry.url)
+                val title = Urls.displayName(entry.title, host).ifEmpty { Urls.prettyReadable(entry.url) }
+                suggestions.addView(suggestionRow(title, host, entry.url))
+            }
+            val looksLikeAddress = Urls.looksLikeUrl(query)
+            suggestions.addView(
+                suggestionRow(
+                    if (looksLikeAddress) query else "Search for \"" + query + "\"",
+                    if (looksLikeAddress) "" else "Search",
+                    if (looksLikeAddress) Urls.normalize(query, Prefs.engine) else Urls.searchUrl(query, Prefs.engine)
+                )
+            )
+            suggestions.visibility = View.VISIBLE
+        } catch (e: Throwable) {
+            CrashLog.record(this, "suggesting addresses", e)
+            suggestions.visibility = View.GONE
+        }
+    }
+
+    private fun suggestionRow(title: String, sub: String, url: String): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.gravity = Gravity.CENTER_VERTICAL
+        row.setPadding(dp(16), dp(10), dp(16), dp(10))
+        val texts = LinearLayout(this)
+        texts.orientation = LinearLayout.VERTICAL
+        val main = TextView(this)
+        main.text = title
+        main.setTextColor(getColor(R.color.text_primary))
+        main.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+        main.maxLines = 1
+        main.ellipsize = android.text.TextUtils.TruncateAt.END
+        texts.addView(main)
+        if (sub.isNotEmpty()) {
+            val under = TextView(this)
+            under.text = sub
+            under.setTextColor(getColor(R.color.text_secondary))
+            under.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
+            under.maxLines = 1
+            texts.addView(under)
+        }
+        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        row.setOnClickListener {
+            suggestions.visibility = View.GONE
+            addressInput.setText("")
+            closeAddress()
+            load(url)
+        }
+        return row
+    }
+
+    /** Asks Android for what a page wants, and answers the page when it knows. */
+    private fun askFor(wanted: List<String>, onAnswer: (Boolean) -> Unit) {
+        val missing = wanted.filter {
+            ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
+        }
+        if (missing.isEmpty()) {
+            onAnswer(true)
+            return
+        }
+        pendingPermission?.invoke(false)
+        pendingPermission = onAnswer
+        try {
+            permissionPrompt.launch(missing.toTypedArray())
+        } catch (e: Throwable) {
+            CrashLog.record(this, "asking for a permission", e)
+            pendingPermission = null
+            onAnswer(false)
+        }
+    }
+
+    private fun startFilePicker(params: FileChooserParams): Boolean {
+        return try {
+            val intent = params.createIntent()
+            if (params.mode == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                intent.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+            }
+            if (params.acceptTypes?.any { it.startsWith("image/") } == true) {
+                intent.putExtra(Intent.EXTRA_LOCAL_ONLY, false)
+            }
+            filePicker.launch(Intent.createChooser(intent, "Choose a file"))
+            true
+        } catch (e: Throwable) {
+            CrashLog.record(this, "opening the file chooser", e)
+            fileCallback = null
+            false
+        }
+    }
+
+    private fun startCamera() {
+        try {
+            val folder = File(cacheDir, "captures")
+            if (!folder.exists()) folder.mkdirs()
+            val file = File(folder, "photo-" + System.currentTimeMillis() + ".jpg")
+            val uri = FileProvider.getUriForFile(this, BuildConfig.APPLICATION_ID + ".files", file)
+            cameraUri = uri
+            val intent = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+            intent.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+            intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            filePicker.launch(intent)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "opening the camera for a page", e)
+            toast("No camera answered")
+            fileCallback?.onReceiveValue(null)
+            fileCallback = null
         }
     }
 
@@ -521,6 +707,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closeAddress() {
+        try {
+            suggestions.visibility = View.GONE
+        } catch (e: Throwable) {
+            // Nothing to hide.
+        }
         addressWrap.visibility = View.GONE
         pill.visibility = View.VISIBLE
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
@@ -1202,15 +1393,78 @@ class MainActivity : AppCompatActivity() {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
 
+        /** A page asking for the camera or the microphone: ask Android, then answer it. */
         override fun onPermissionRequest(request: PermissionRequest) {
-            request.deny()
+            try {
+                val wanted = ArrayList<String>()
+                request.resources?.forEach { resource ->
+                    when (resource) {
+                        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> wanted.add(android.Manifest.permission.CAMERA)
+                        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> wanted.add(android.Manifest.permission.RECORD_AUDIO)
+                    }
+                }
+                if (wanted.isEmpty()) {
+                    request.deny()
+                    return
+                }
+                askFor(wanted) { allowed ->
+                    try {
+                        if (allowed) request.grant(request.resources) else request.deny()
+                    } catch (e: Throwable) {
+                        CrashLog.record(this@MainActivity, "answering a page's permission request", e)
+                    }
+                }
+            } catch (e: Throwable) {
+                CrashLog.record(this@MainActivity, "reading a page's permission request", e)
+                try {
+                    request.deny()
+                } catch (ignored: Throwable) {
+                    // Nothing left to answer.
+                }
+            }
         }
 
+        /** A page asking where he is: ask Android, then answer it. */
         override fun onGeolocationPermissionsShowPrompt(
             origin: String,
             callback: GeolocationPermissions.Callback
         ) {
-            callback.invoke(origin, false, false)
+            val wanted = arrayListOf(
+                android.Manifest.permission.ACCESS_FINE_LOCATION,
+                android.Manifest.permission.ACCESS_COARSE_LOCATION
+            )
+            askFor(wanted) { allowed ->
+                try {
+                    callback.invoke(origin, allowed, allowed)
+                } catch (e: Throwable) {
+                    CrashLog.record(this@MainActivity, "answering a page's location request", e)
+                }
+            }
+        }
+
+        /** A page's file input, including several files and the camera. */
+        override fun onShowFileChooser(
+            view: WebView,
+            callback: ValueCallback<Array<Uri>>,
+            params: FileChooserParams
+        ): Boolean {
+            try {
+                fileCallback?.onReceiveValue(null)
+                fileCallback = callback
+                cameraUri = null
+                if (params.isCaptureEnabled) {
+                    val sheet = Panel.sheet(this@MainActivity).title("Send a file")
+                    sheet.rowIcon("Take a photo", null, R.drawable.ic_globe) { startCamera() }
+                    sheet.rowIcon("Choose a file", null, R.drawable.ic_folder) { startFilePicker(params) }
+                    sheet.show()
+                    return true
+                }
+                return startFilePicker(params)
+            } catch (e: Throwable) {
+                CrashLog.record(this@MainActivity, "opening the file chooser for a page", e)
+                fileCallback = null
+                return false
+            }
         }
     }
 

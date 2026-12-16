@@ -203,6 +203,34 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         }
     }
 
+    /**
+     * Addresses to offer while he types: what he visited and what he saved,
+     * newest first, one line per address.
+     */
+    fun suggest(query: String, limit: Int): List<Entry> {
+        val out = ArrayList<Entry>()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return out
+        val like = "%" + trimmed + "%"
+        try {
+            readableDatabase.rawQuery(
+                "SELECT url, title, MAX(seen) AS last FROM (" +
+                    "SELECT url, title, visited AS seen FROM history WHERE url LIKE ? OR title LIKE ? " +
+                    "UNION ALL " +
+                    "SELECT url, title, created AS seen FROM bookmarks WHERE url LIKE ? OR title LIKE ?" +
+                    ") GROUP BY url ORDER BY last DESC LIMIT ?",
+                arrayOf(like, like, like, like, limit.toString())
+            ).use { c ->
+                while (c.moveToNext()) {
+                    out.add(Entry(c.getString(0) ?: "", c.getString(1) ?: "", c.getLong(2)))
+                }
+            }
+        } catch (e: Exception) {
+            // A suggestion is never worth an error on screen.
+        }
+        return out
+    }
+
     // ------------------------------------------------------- download manager
 
     fun addJob(url: String, name: String, mime: String?, total: Long): Long {

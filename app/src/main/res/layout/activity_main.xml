@@ -83,6 +83,17 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/suggestionList"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="6dp"
+            android:background="@drawable/bg_panel"
+            android:orientation="vertical"
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp"
+            android:visibility="gone" />
+
+        <LinearLayout
             android:id="@+id/findWrap"
             android:layout_width="match_parent"
             android:layout_height="46dp"
