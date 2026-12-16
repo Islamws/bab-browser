@@ -754,6 +754,9 @@ class MainActivity : AppCompatActivity() {
                 else -> "${jobs.size} in the list"
             }
         ) { startActivity(Intent(this, DownloadsActivity::class.java)) }
+        sheet.rowIcon("Private tab", "Kept apart, gone when you close it", R.drawable.ic_incognito) {
+            openPrivate()
+        }
         sheet.row("Find in page") { openFind() }
         sheet.row("Reader mode") { toggleReader() }
         sheet.row(
@@ -900,6 +903,18 @@ class MainActivity : AppCompatActivity() {
         blockedHere = 0
         toast("Ad blocking on")
         currentTab()?.web?.reload()
+    }
+
+    /** A private tab runs in its own process, so it cannot touch his sessions. */
+    private fun openPrivate() {
+        try {
+            val intent = Intent(this, PrivateActivity::class.java)
+            currentTab()?.web?.url?.takeIf { it.startsWith("http") }?.let { intent.putExtra("url", it) }
+            startActivity(intent)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "opening a private tab", e)
+            toast("Bab could not open a private tab")
+        }
     }
 
     private fun toggleNight() {

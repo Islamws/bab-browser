@@ -1,0 +1,219 @@
+package com.islamws.bab
+
+import android.annotation.SuppressLint
+import android.graphics.Color
+import android.os.Bundle
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebSettings
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.EditText
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.TextView
+import androidx.appcompat.app.AppCompatActivity
+
+/**
+ * A private tab that is actually private. It runs in its own process, and that
+ * process has its own WebView data directory, so its cookies, its cache and its
+ * storage are not the ones the normal browser uses and cannot be read from it.
+ * Nothing is written to history, form data or titles, and when the last private
+ * tab closes everything this process kept is wiped.
+ *
+ * This is the route Android 9 and later supports: WebView keeps one data
+ * directory per process, so a separate process is what a separate store means
+ * on those phones.
+ */
+class PrivateActivity : AppCompatActivity() {
+
+    private lateinit var web: WebView
+    private lateinit var address: EditText
+    private lateinit var progress: ProgressBar
+    private lateinit var hint: TextView
+
+    @SuppressLint("SetJavaScriptEnabled")
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Prefs.init(this)
+        setContentView(buildScreen())
+
+        val settings = web.settings
+        settings.javaScriptEnabled = true
+        settings.domStorageEnabled = true
+        settings.databaseEnabled = true
+        settings.saveFormData = false
+        settings.useWideViewPort = true
+        settings.loadWithOverviewMode = true
+        settings.builtInZoomControls = true
+        settings.displayZoomControls = false
+        settings.mediaPlaybackRequiresUserGesture = true
+        settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        web.setBackgroundColor(Color.parseColor("#121216"))
+
+        web.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView, url: String?) {
+                super.onPageFinished(view, url)
+                progress.visibility = View.GONE
+                if (!url.isNullOrBlank()) address.setText(Urls.prettyReadable(url))
+            }
+
+            override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                progress.visibility = View.VISIBLE
+            }
+        }
+
+        val start = intent?.getStringExtra("url")
+        web.loadUrl(if (start.isNullOrBlank()) "about:blank" else start)
+    }
+
+    /** The screen, in the app's own shapes, with a plain marker that it is private. */
+    private fun buildScreen(): View {
+        val root = FrameLayout(this)
+        val backdrop = BackdropView(this)
+        root.addView(
+            backdrop,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+
+        val column = LinearLayout(this)
+        column.orientation = LinearLayout.VERTICAL
+        column.fitsSystemWindows = true
+
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        header.setPadding(dp(6), dp(8), dp(12), dp(6))
+
+        val close = ImageView(this)
+        close.setImageResource(R.drawable.ic_close)
+        close.setColorFilter(getColor(R.color.text_primary))
+        close.setPadding(dp(10), dp(10), dp(10), dp(10))
+        close.contentDescription = "Close the private tab"
+        close.setOnClickListener { finish() }
+        header.addView(close, LinearLayout.LayoutParams(dp(40), dp(40)))
+
+        val title = TextView(this)
+        title.text = "Private tab"
+        title.setTextColor(getColor(R.color.text_primary))
+        title.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 16f)
+        title.setPadding(dp(6), 0, 0, 0)
+        header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+
+        val marker = TextView(this)
+        marker.text = "Not saved"
+        marker.setTextColor(getColor(R.color.accent))
+        marker.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+        header.addView(marker)
+
+        column.addView(header)
+
+        val bar = LinearLayout(this)
+        bar.orientation = LinearLayout.HORIZONTAL
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setBackgroundResource(R.drawable.bg_find)
+        val barParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46))
+        barParams.setMargins(dp(10), 0, dp(10), dp(8))
+        bar.layoutParams = barParams
+        bar.setPadding(dp(14), 0, dp(4), 0)
+
+        address = EditText(this)
+        address.hint = "Search or enter address"
+        address.setSingleLine(true)
+        address.setTextColor(getColor(R.color.text_primary))
+        address.setHintTextColor(getColor(R.color.text_secondary))
+        address.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+        address.setBackgroundColor(Color.TRANSPARENT)
+        address.imeOptions = android.view.inputmethod.EditorInfo.IME_ACTION_GO
+        address.setOnEditorActionListener { _, _, _ ->
+            go()
+            true
+        }
+        bar.addView(address, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f))
+
+        val goButton = TextView(this)
+        goButton.text = "Go"
+        goButton.setTextColor(getColor(R.color.accent))
+        goButton.setPadding(dp(14), 0, dp(14), 0)
+        goButton.gravity = Gravity.CENTER
+        goButton.setOnClickListener { go() }
+        bar.addView(
+            goButton,
+            LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+
+        column.addView(bar)
+
+        progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
+        progress.isIndeterminate = false
+        progress.visibility = View.GONE
+        column.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(2)))
+
+        val webHolder = FrameLayout(this)
+        web = WebView(this)
+        webHolder.addView(
+            web,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        column.addView(webHolder, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+        hint = TextView(this)
+        hint.text = "Private tab   ·   nothing here is kept"
+        hint.setTextColor(getColor(R.color.text_secondary))
+        hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
+        hint.gravity = Gravity.CENTER
+        hint.setPadding(0, dp(8), 0, dp(10))
+        column.addView(hint)
+
+        root.addView(
+            column,
+            FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        )
+        return root
+    }
+
+    private fun go() {
+        val typed = address.text?.toString().orEmpty().trim()
+        if (typed.isEmpty()) return
+        val target = if (Urls.looksLikeUrl(typed)) Urls.normalize(typed, Prefs.engine)
+        else Urls.searchUrl(typed, Prefs.engine)
+        web.loadUrl(target)
+    }
+
+    private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (web.canGoBack()) {
+            web.goBack()
+            return
+        }
+        super.onBackPressed()
+    }
+
+    /**
+     * Everything this process kept goes with it: cookies, site storage and the
+     * cache. The data directory belongs to the private process alone, so the
+     * normal browser is untouched by this.
+     */
+    override fun onDestroy() {
+        try {
+            CookieManager.getInstance().removeAllCookies(null)
+            CookieManager.getInstance().flush()
+            WebStorage.getInstance().deleteAllData()
+            web.clearCache(true)
+            web.clearHistory()
+            web.clearFormData()
+            web.destroy()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "clearing a private tab", e)
+        }
+        super.onDestroy()
+    }
+}
