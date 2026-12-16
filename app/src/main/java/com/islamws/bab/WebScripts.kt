@@ -43,6 +43,69 @@ object WebScripts {
     """.trimIndent()
 
     /**
+     * Fills a login form from the saved entry for this site, and offers to save
+     * one when a form with a password in it is submitted. The site is decided by
+     * the app from the address the page is actually on, never from the page's own
+     * claim, so a page cannot ask for another site's password.
+     */
+    val PASSWORDS_JS: String = """
+        (function () {
+          if (window.__babPasswords) { return; }
+          window.__babPasswords = true;
+          function passwordFields() {
+            return document.querySelectorAll('input[type=password]');
+          }
+          function userField(form) {
+            return form.querySelector('input[type=email]') ||
+                   form.querySelector('input[type=text]') ||
+                   form.querySelector('input[name*=user]') ||
+                   form.querySelector('input[name*=email]') ||
+                   form.querySelector('input[name*=login]');
+          }
+          function fill() {
+            var fields = passwordFields();
+            if (!fields.length) { return; }
+            var raw = '';
+            try { raw = BabPass.creds(); } catch (e) { return; }
+            if (!raw) { return; }
+            var data = null;
+            try { data = JSON.parse(raw); } catch (e) { return; }
+            if (!data || !data.password) { return; }
+            var pass = fields[0];
+            var form = pass.form || document;
+            var user = userField(form);
+            if (user && !user.value && data.user) {
+              user.value = data.user;
+              user.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+            if (!pass.value) {
+              pass.value = data.password;
+              pass.dispatchEvent(new Event('input', { bubbles: true }));
+            }
+          }
+          function offer() {
+            var fields = passwordFields();
+            if (!fields.length) { return; }
+            var pass = fields[0];
+            if (!pass.value) { return; }
+            var form = pass.form || document;
+            var user = userField(form);
+            try { BabPass.offer(user ? user.value : '', pass.value); } catch (e) {}
+          }
+          document.addEventListener('submit', function () { setTimeout(offer, 60); }, true);
+          document.addEventListener('click', function (event) {
+            var target = event.target;
+            if (!target) { return; }
+            var label = (target.textContent || '') + ' ' + (target.value || '');
+            if (/log ?in|sign ?in|دخول|تسجيل/i.test(label)) { setTimeout(offer, 400); }
+          }, true);
+          fill();
+          document.addEventListener('DOMContentLoaded', fill);
+          setTimeout(fill, 900);
+        })();
+    """.trimIndent()
+
+    /**
      * Reports a long press on a link back to the app. A page owns its own touch
      * handling, so the app cannot see the press from outside; this listens
      * inside the page, waits for a finger that stays put, and then hands the

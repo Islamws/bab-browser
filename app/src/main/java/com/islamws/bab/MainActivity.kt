@@ -524,8 +524,9 @@ class MainActivity : AppCompatActivity() {
         // below stay as the second route for pages that skip the script.
         try {
             web.addJavascriptInterface(LinkBridge(), "BabLink")
+            web.addJavascriptInterface(PassBridge(web), "BabPass")
         } catch (e: Throwable) {
-            CrashLog.record(this, "wiring the link menu", e)
+            CrashLog.record(this, "wiring the page bridges", e)
         }
         web.setDownloadListener(DownloadListener { u, ua, cd, mime, len ->
             try {
@@ -850,6 +851,10 @@ class MainActivity : AppCompatActivity() {
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         title.maxLines = if (style == TabStyles.CARD) 2 else 1
         title.ellipsize = android.text.TextUtils.TruncateAt.END
+        // A mixed Arabic and Latin title must keep each run in its own
+        // direction, or the Latin part comes out mirrored.
+        title.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        title.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
         texts.addView(title)
         if (style != TabStyles.ICON) {
             val under = TextView(this)
@@ -1204,6 +1209,61 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * What the script inside a page calls for a login form. The site is read
+     * from the address the WebView is actually on, so a page can only ever get
+     * the entry for itself.
+     */
+    private inner class PassBridge(private val web: WebView) {
+
+        @JavascriptInterface
+        fun creds(): String {
+            return try {
+                val url = web.url ?: return ""
+                val entry = Passwords.find(this@MainActivity, Urls.host(url)) ?: return ""
+                JSONObject()
+                    .put("user", entry.user)
+                    .put("password", entry.password)
+                    .toString()
+            } catch (e: Throwable) {
+                ""
+            }
+        }
+
+        @JavascriptInterface
+        fun offer(user: String?, password: String?) {
+            if (password.isNullOrEmpty()) return
+            val url = web.url ?: return
+            if (!url.startsWith("https://")) return
+            val host = Urls.host(url)
+            if (host.isEmpty()) return
+            runOnUiThread {
+                try {
+                    askToSavePassword(host, user.orEmpty(), password)
+                } catch (e: Throwable) {
+                    CrashLog.record(this@MainActivity, "offering to save a password", e)
+                }
+            }
+        }
+    }
+
+    /** The save prompt, on the app's own panel, with the site named. */
+    private fun askToSavePassword(host: String, user: String, password: String) {
+        val known = Passwords.find(this, host)
+        if (known != null && known.password == password && known.user == user) return
+        val sheet = Panel.sheet(this)
+        sheet.title("Save this login?")
+        sheet.row(
+            Passwords.site(host),
+            sub = if (user.isBlank()) "Password only" else user
+        ) {
+            val saved = Passwords.save(this, host, user, password)
+            toast(if (saved) "Saved for " + Passwords.site(host) else "Bab could not save it")
+        }
+        sheet.row("Not now") {}
+        sheet.show()
+    }
+
     /** What the script inside a page calls when a link is held down. */
     private inner class LinkBridge {
         private var lastAt = 0L
@@ -1259,6 +1319,7 @@ class MainActivity : AppCompatActivity() {
                 if (desktopHere(url)) view.evaluateJavascript(WebScripts.DESKTOP_JS, null)
                 view.evaluateJavascript(LinkSniffer.SNIFFER_JS, null)
                 view.evaluateJavascript(WebScripts.LONGPRESS_JS, null)
+                view.evaluateJavascript(WebScripts.PASSWORDS_JS, null)
                 if (view === currentTab()?.web) {
                     progress.progress = 0
                     progress.visibility = View.VISIBLE
@@ -1289,6 +1350,7 @@ class MainActivity : AppCompatActivity() {
                 }, 1200)
             }
             view.evaluateJavascript(WebScripts.LONGPRESS_JS, null)
+            view.evaluateJavascript(WebScripts.PASSWORDS_JS, null)
             collectLinks(view)
             if (tab.icon == null) {
                 val siteHost = Urls.host(url)

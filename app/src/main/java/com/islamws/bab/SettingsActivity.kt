@@ -3,6 +3,7 @@ package com.islamws.bab
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
@@ -23,6 +24,11 @@ class SettingsActivity : AppCompatActivity() {
 
     private lateinit var db: Db
     private lateinit var container: LinearLayout
+
+    private val pickBackup =
+        registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri != null) importBackup(uri)
+        }
 
     private val pickPicture =
         registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
@@ -93,6 +99,14 @@ class SettingsActivity : AppCompatActivity() {
         }
         row("Update ad lists", "Fetched now, not shipped with the app") { updateLists() }
         row("Which lists Bab uses", "Third-party lists, their own licence lines") { showLists() }
+        row(
+            "Saved passwords",
+            savedPasswordsSummary()
+        ) { showPasswords() }
+        row("Export bookmarks and history", "One file you can keep or move") { exportBackup() }
+        row("Import a backup", "Adds what is in the file to this phone") {
+            pickBackup.launch(arrayOf("application/json", "text/plain", "*/*"))
+        }
         row("Clear history", "Removes the pages you visited") {
             db.clearHistory()
             toast("History cleared")
@@ -116,6 +130,92 @@ class SettingsActivity : AppCompatActivity() {
             else -> lines.firstOrNull() ?: "Something went wrong"
         }
         return line.take(80)
+    }
+
+    private fun savedPasswordsSummary(): String {
+        return try {
+            val count = Passwords.list(this).size
+            when (count) {
+                0 -> "None saved"
+                1 -> "1 saved"
+                else -> count.toString() + " saved"
+            }
+        } catch (e: Throwable) {
+            "None saved"
+        }
+    }
+
+    /** What is saved, with the site and user name, and a way to delete each one. */
+    private fun showPasswords() {
+        val sheet = Panel.sheet(this).title("Saved passwords")
+        val saved = Passwords.list(this)
+        if (saved.isEmpty()) {
+            sheet.row("None saved", sub = "Bab offers to save one when you log in") {}
+            sheet.show()
+            return
+        }
+        saved.forEach { entry ->
+            sheet.row(
+                Passwords.site(entry.host),
+                sub = if (entry.user.isBlank()) "Password only" else entry.user
+            ) {
+                val ask = Panel.sheet(this).title("Delete this login?")
+                ask.row(Passwords.site(entry.host), sub = entry.user) {
+                    Passwords.delete(this, entry)
+                    build()
+                    toast("Deleted")
+                }
+                ask.row("Keep it") {}
+                ask.show()
+            }
+        }
+        sheet.row("Delete all saved logins") {
+            Passwords.clear(this)
+            build()
+            toast("All saved logins deleted")
+        }
+        sheet.show()
+    }
+
+    /** Writes the file to the cache and hands it to whatever he picks. */
+    private fun exportBackup() {
+        try {
+            val folder = File(cacheDir, "backups")
+            if (!folder.exists()) folder.mkdirs()
+            val file = File(folder, Backup.fileName())
+            file.writeText(Backup.export(db))
+            val uri = androidx.core.content.FileProvider.getUriForFile(
+                this,
+                BuildConfig.APPLICATION_ID + ".files",
+                file
+            )
+            val intent = Intent(Intent.ACTION_SEND)
+            intent.type = "application/json"
+            intent.putExtra(Intent.EXTRA_STREAM, uri)
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(intent, "Keep the backup"))
+        } catch (e: Throwable) {
+            CrashLog.record(this, "exporting the backup", e)
+            toast("Bab could not make the file")
+        }
+    }
+
+    private fun importBackup(uri: Uri) {
+        try {
+            val text = contentResolver.openInputStream(uri)?.use { input ->
+                input.readBytes().toString(Charsets.UTF_8)
+            }
+            if (text.isNullOrBlank()) {
+                toast("That file is empty")
+                return
+            }
+            val (bookmarks, history) = Backup.import(db, text)
+            build()
+            toast("Added " + bookmarks + " bookmarks and " + history + " pages")
+        } catch (e: Throwable) {
+            CrashLog.record(this, "importing a backup", e)
+            toast("That file is not a Bab backup")
+        }
     }
 
     private fun showCrash(crash: String?) {

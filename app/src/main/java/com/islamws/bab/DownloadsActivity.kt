@@ -462,8 +462,11 @@ class DownloadsActivity : AppCompatActivity() {
             }
             try {
                 val job = rows.getOrNull(position) ?: return row
-                row.findViewById<TextView>(R.id.rowTitle)?.text =
-                    Urls.displayName(job.name, Urls.host(job.url))
+                row.findViewById<TextView>(R.id.rowTitle)?.apply {
+                    text = Urls.displayName(job.name, Urls.host(job.url))
+                    textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+                    textAlignment = View.TEXT_ALIGNMENT_VIEW_START
+                }
                 row.findViewById<TextView>(R.id.rowSubtitle)?.text =
                     JobText.state(job, DownloadService.connectionsFor(job.id))
                 row.findViewById<ImageView>(R.id.rowMore)?.setOnClickListener { showRowMenu(job) }
