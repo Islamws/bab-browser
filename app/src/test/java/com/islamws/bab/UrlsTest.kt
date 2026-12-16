@@ -141,4 +141,24 @@ class UrlsTest {
         assertEquals("file.zip", Urls.readableName("file.zip"))
         assertEquals("", Urls.readableName(null))
     }
+
+    @Test
+    fun aSlugReadsLikeATitleOnScreen() {
+        val slug = "%D9%85%D8%B4%D8%A7%D9%87%D8%AF%D8%A9-%D9%85%D8%B3%D9%84%D8%B3%D9%84-%D8%B9%D8%A7%D9%84%D9%85-%D8%A7%D9%81%D8%AA%D8%B1%D8%A7%D8%B6%D9%89-%D8%A7%D9%84%D8%AD%D9%84%D9%82%D8%A9-15-%D9%85%D8%AA%D8%B1%D8%AC%D9%85%D8%A9-mycima.cx.mp4"
+        val shown = Urls.displayName(slug, "mycima.cx")
+        assertEquals("مشاهدة مسلسل عالم افتراضى الحلقة 15 مترجمة.mp4", shown)
+    }
+
+    @Test
+    fun aCleanNameIsLeftAsItIs() {
+        assertEquals("file.zip", Urls.displayName("file.zip", "example.com"))
+        assertEquals("Episode 15.mp4", Urls.displayName("Episode-15.mp4", "example.com"))
+    }
+
+    @Test
+    fun theSiteNameIsDroppedEvenWhenItIsGluedTogether() {
+        val shown = Urls.displayName("episode-15-myciimacx.mp4", "myciima.cx")
+        assertTrue(shown, !shown.contains("myciima"))
+        assertTrue(shown, shown.contains("episode 15"))
+    }
 }

@@ -74,6 +74,11 @@ object Prefs {
         get() = sp.getInt("connections", 0)
         set(value) = sp.edit().putInt("connections", value).apply()
 
+    /** How a tab is drawn, one of TabStyles. */
+    var tabStyle: Int
+        get() = sp.getInt("tab_style", TabStyles.CHIP)
+        set(value) = sp.edit().putInt("tab_style", value).apply()
+
     var readerSize: Int
         get() = sp.getInt("reader_size", 18)
         set(value) = sp.edit().putInt("reader_size", value).apply()

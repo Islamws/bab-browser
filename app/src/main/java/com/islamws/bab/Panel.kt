@@ -83,6 +83,12 @@ object Panel {
             return this
         }
 
+        /** A row built by the screen itself, for a preview or anything else. */
+        fun add(view: View): Sheet {
+            list.addView(view)
+            return this
+        }
+
         fun title(text: String): Sheet {
             val tv = TextView(activity)
             tv.text = text

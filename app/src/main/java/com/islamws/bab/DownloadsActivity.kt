@@ -220,7 +220,7 @@ class DownloadsActivity : AppCompatActivity() {
      */
     private fun showRowMenu(job: Job) {
         try {
-            val sheet = Panel.sheet(this).title(Urls.readableName(job.name))
+            val sheet = Panel.sheet(this).title(Urls.displayName(job.name, Urls.host(job.url)))
             val done = job.status == Jobs.DONE
             if (done) {
                 sheet.rowIcon("Open", null, R.drawable.ic_forward) { open(job) }
@@ -393,7 +393,8 @@ class DownloadsActivity : AppCompatActivity() {
             }
             try {
                 val job = rows.getOrNull(position) ?: return row
-                row.findViewById<TextView>(R.id.rowTitle)?.text = Urls.readableName(job.name)
+                row.findViewById<TextView>(R.id.rowTitle)?.text =
+                    Urls.displayName(job.name, Urls.host(job.url))
                 row.findViewById<TextView>(R.id.rowSubtitle)?.text =
                     JobText.state(job, DownloadService.connectionsFor(job.id))
                 row.findViewById<ImageView>(R.id.rowMore)?.setOnClickListener { showRowMenu(job) }

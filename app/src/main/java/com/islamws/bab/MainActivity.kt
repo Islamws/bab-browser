@@ -16,7 +16,9 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.Message
 import android.util.Rational
+import android.util.TypedValue
 import android.view.GestureDetector
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -284,7 +286,17 @@ class MainActivity : AppCompatActivity() {
             siteIcon.visibility = View.VISIBLE
             siteIcon.setImageBitmap(icon ?: Favicons.letter(host, 48))
         }
-        tabCount.text = tabs.size.toString()
+        val style = TabStyles.clamp(Prefs.tabStyle)
+        tabCount.background = TabStyles.background(this, style)
+        if (style == TabStyles.ICON) {
+            val host = Urls.host(currentTab()?.web?.url)
+            val letter = if (host.isEmpty()) "?" else host.take(1).uppercase()
+            tabCount.text = letter
+            tabCount.contentDescription = tabs.size.toString() + " tabs"
+        } else {
+            tabCount.text = tabs.size.toString()
+            tabCount.contentDescription = tabs.size.toString() + " tabs"
+        }
         backButton.alpha = if (tab.web.canGoBack()) 1f else 0.35f
         linkBadge.visibility = if (tab.links.isEmpty()) View.GONE else View.VISIBLE
         pillTitle.contentDescription = if (tab.title.isEmpty()) host else tab.title
@@ -583,25 +595,84 @@ class MainActivity : AppCompatActivity() {
     private fun showTabs() {
         val sheet = Panel.sheet(this)
         sheet.title("Tabs")
+        val style = TabStyles.clamp(Prefs.tabStyle)
         tabs.forEachIndexed { index, tab ->
-            val label = if (tab.title.isBlank()) {
-                val host = Urls.host(tab.web.url)
-                if (host.isEmpty()) "New tab" else host
-            } else {
-                tab.title
-            }
-            val sub = Urls.pretty(tab.web.url).ifEmpty { "Empty tab" }
-            val siteHost = Urls.host(tab.web.url)
-            val icon = tab.icon ?: Favicons.cached(this, siteHost) ?: Favicons.letter(siteHost, 48)
-            if (index == current) {
-                sheet.rowWithIcon(label, sub, icon) {}
-            } else {
-                sheet.rowWithIcon(label, sub, icon) { selectTab(index) }
-            }
+            val host = Urls.host(tab.web.url)
+            val raw = tab.title.ifBlank { host.ifEmpty { "New tab" } }
+            val label = Urls.displayName(raw, host).ifEmpty { "New tab" }
+            val sub = Urls.prettyReadable(tab.web.url).ifEmpty { "Empty tab" }
+            val icon = tab.icon ?: Favicons.cached(this, host) ?: Favicons.letter(host, 48)
+            val row = tabRow(label, sub, icon, style, index == current)
+            row.setOnClickListener { if (index != current) selectTab(index) }
+            sheet.add(row)
         }
         sheet.action("New tab") { newTab(null) }
         sheet.row("Close this tab") { closeTab(current) }
         sheet.show()
+    }
+
+    /**
+     * One tab in the shape he chose. The title is allowed two lines in the card
+     * shape and one everywhere else, always cut with an ellipsis so a long title
+     * never pushes the row apart.
+     */
+    private fun tabRow(
+        label: String,
+        sub: String,
+        icon: android.graphics.Bitmap?,
+        style: Int,
+        isCurrent: Boolean
+    ): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = if (style == TabStyles.CARD) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
+        row.gravity = if (style == TabStyles.CARD) Gravity.START else Gravity.CENTER_VERTICAL
+        row.setBackground(TabStyles.background(this, style))
+        val pad = if (style == TabStyles.CARD) dp(12) else dp(10)
+        row.setPadding(pad, dp(9), pad, dp(9))
+        val params = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        params.bottomMargin = dp(8)
+        row.layoutParams = params
+        row.isClickable = true
+
+        val picture = ImageView(this)
+        val side = if (style == TabStyles.CARD) dp(34) else dp(22)
+        picture.layoutParams = LinearLayout.LayoutParams(side, side)
+        if (icon != null) picture.setImageBitmap(icon) else picture.setImageResource(R.drawable.ic_globe)
+        if (style == TabStyles.CARD) {
+            picture.layoutParams = LinearLayout.LayoutParams(side, side).apply { bottomMargin = dp(8) }
+        } else {
+            picture.layoutParams = LinearLayout.LayoutParams(side, side).apply { marginEnd = dp(10) }
+        }
+        row.addView(picture)
+
+        val texts = LinearLayout(this)
+        texts.orientation = LinearLayout.VERTICAL
+        val title = TextView(this)
+        title.text = label
+        title.setTextColor(getColor(R.color.text_primary))
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        title.maxLines = if (style == TabStyles.CARD) 2 else 1
+        title.ellipsize = android.text.TextUtils.TruncateAt.END
+        texts.addView(title)
+        if (style != TabStyles.ICON) {
+            val under = TextView(this)
+            under.text = if (isCurrent) "Now   ·   $sub" else sub
+            under.setTextColor(getColor(R.color.text_secondary))
+            under.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            under.maxLines = 1
+            under.ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+            texts.addView(under)
+        }
+        if (style == TabStyles.CARD) {
+            row.addView(texts, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        } else {
+            row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        }
+        row.contentDescription = label + ", " + sub
+        return row
     }
 
     private fun openFind() {
@@ -894,11 +965,13 @@ class MainActivity : AppCompatActivity() {
             sheet.show()
             return
         }
-        val sheet = Panel.sheet(this)
-        sheet.title("Download")
-        sheet.row("Save $name", sub = sizeLabel(length)) { startDownload(url, userAgent, mime, name) }
-        sheet.row("Copy link") { copy(url) }
-        sheet.show()
+        DownloadPrompt.ask(
+            this,
+            name = Urls.displayName(name, Urls.host(url)),
+            subtitle = "Download this file?",
+            size = sizeLabel(length),
+            onCopy = { copy(url) }
+        ) { startDownload(url, userAgent, mime, name) }
     }
 
     private fun startDownload(url: String, userAgent: String?, mime: String?, name: String) {

@@ -78,6 +78,7 @@ class SettingsActivity : AppCompatActivity() {
             Prefs.desktopDefault = on
         }
         backgroundRow()
+        row("Tab appearance", TabStyles.name(Prefs.tabStyle)) { chooseTabStyle() }
         row(
             "Connections per download",
             if (Prefs.connections == 0) "Bab decides, up to 16" else "Fixed at ${Prefs.connections}"
@@ -247,6 +248,47 @@ class SettingsActivity : AppCompatActivity() {
         } catch (e: Throwable) {
             CrashLog.record(this, "showing the background preview", e)
         }
+    }
+
+    /**
+     * The tab shapes, each with a small live preview beside it so the choice is
+     * made by looking rather than by guessing and going back to the browser.
+     */
+    private fun chooseTabStyle() {
+        val sheet = Panel.sheet(this).title("Tab appearance")
+        TabStyles.names.forEachIndexed { index, name ->
+            val row = LinearLayout(this)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(dp(16), dp(10), dp(16), dp(10))
+            val tv = TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+            row.setBackgroundResource(tv.resourceId)
+            row.addView(TabStyles.preview(this, index, "tab"))
+            val texts = LinearLayout(this)
+            texts.orientation = LinearLayout.VERTICAL
+            texts.setPadding(dp(14), 0, 0, 0)
+            val main = TextView(this)
+            main.text = name
+            main.setTextColor(getColor(R.color.text_primary))
+            main.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            texts.addView(main)
+            if (Prefs.tabStyle == index) {
+                val used = TextView(this)
+                used.text = "Used"
+                used.setTextColor(getColor(R.color.text_secondary))
+                used.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                texts.addView(used)
+            }
+            row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            row.setOnClickListener {
+                Prefs.tabStyle = index
+                build()
+                toast("Tabs: " + name)
+            }
+            sheet.add(row)
+        }
+        sheet.show()
     }
 
     private fun chooseBackground() {

@@ -69,6 +69,12 @@ object Urls {
         }
     }
 
+    /** The readable address, with any percent-encoded part decoded. */
+    fun prettyReadable(url: String?): String {
+        val shown = pretty(url)
+        return if (shown.contains('%')) readableName(shown) else shown
+    }
+
     fun extensionFor(mime: String?): String? = when {
         mime == null -> null
         mime.lowercase().contains("mpegurl") -> ".m3u8"
@@ -145,6 +151,42 @@ object Urls {
         } catch (e: Exception) {
             raw
         }
+    }
+
+    /**
+     * What a name should read like on screen. Servers hand over slugs: dashes
+     * where the spaces were, the site's own name glued on the end, the
+     * extension attached to the lot. The file on disk keeps the real name; this
+     * is only what he reads in the prompt and in the list.
+     */
+    fun displayName(raw: String?, host: String? = null): String {
+        var name = readableName(raw).trim()
+        if (name.isEmpty()) return ""
+        var ext = ""
+        val dot = name.lastIndexOf('.')
+        if (dot > 0) {
+            val tail = name.substring(dot + 1)
+            if (tail.length in 1..5 && tail.all { it.isLetterOrDigit() }) {
+                ext = name.substring(dot)
+                name = name.substring(0, dot)
+            }
+        }
+        name = name.replace('-', ' ').replace('_', ' ').replace('+', ' ')
+        val site = (host ?: "").lowercase()
+            .split('.', '-', '_', '/')
+            .filter { it.length > 2 && it !in setOf("www", "com", "net", "org", "cdn", "space", "site") }
+        val words = name.split(Regex("\\s+")).filter { it.isNotBlank() }
+        val kept = ArrayList<String>()
+        for (word in words) {
+            val bare = word.lowercase().trim('.', ',', '(', ')', '[', ']')
+            val isSite = site.any { token -> bare == token || (token.length > 3 && bare.startsWith(token)) }
+            if (isSite) continue
+            if (kept.isNotEmpty() && kept.last().equals(word, true)) continue
+            kept.add(word)
+        }
+        var text = kept.joinToString(" ").replace(Regex("\\s+"), " ").trim().trim('-', '_', '.', ' ')
+        if (text.isEmpty()) text = name.trim()
+        return if (ext.isEmpty()) text else text + ext
     }
 
     private fun cleanName(raw: String): String? {
