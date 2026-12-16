@@ -68,6 +68,10 @@ object Panel {
         fun row(label: String, sub: String? = null, trailing: String? = null, onClick: (() -> Unit)? = null): Sheet =
             addRow(label, sub, trailing, true, onClick, null)
 
+        /** A row with one of the app's own icons in front. */
+        fun rowIcon(label: String, sub: String?, iconRes: Int, onClick: (() -> Unit)? = null): Sheet =
+            addRow(label, sub, null, true, onClick, null, iconRes)
+
         /** A row with a picture in front, used for site icons. */
         fun rowWithIcon(
             label: String,
@@ -82,7 +86,8 @@ object Panel {
             trailing: String?,
             dismissFirst: Boolean,
             onClick: (() -> Unit)?,
-            icon: android.graphics.Bitmap? = null
+            icon: android.graphics.Bitmap? = null,
+            iconRes: Int = 0
         ): Sheet {
             val row = LinearLayout(activity)
             row.orientation = LinearLayout.HORIZONTAL
@@ -91,6 +96,19 @@ object Panel {
             val tv = TypedValue()
             activity.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
             row.setBackgroundResource(tv.resourceId)
+
+            if (iconRes != 0) {
+                val picture = android.widget.ImageView(activity)
+                picture.setImageResource(iconRes)
+                androidx.core.widget.ImageViewCompat.setImageTintList(
+                    picture,
+                    android.content.res.ColorStateList.valueOf(colour(R.color.text_secondary))
+                )
+                val side = dp(20)
+                val params = LinearLayout.LayoutParams(side, side)
+                params.marginEnd = dp(14)
+                row.addView(picture, params)
+            }
 
             if (icon != null) {
                 val picture = android.widget.ImageView(activity)

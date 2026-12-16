@@ -1051,16 +1051,28 @@ class MainActivity : AppCompatActivity() {
         web.requestFocusNodeHref(message)
         val url = message.data?.getString("url")
         if (url.isNullOrEmpty()) return false
+        showLinkMenuFor(url, message.data?.getString("title"))
+        return true
+    }
+
+    /** The link menu, whether it came from a long press or from a tap. */
+    private fun showLinkMenuFor(url: String, text: String?) {
         val sheet = Panel.sheet(this)
         val host = Urls.host(url)
         val icon = Favicons.cached(this, host) ?: Favicons.letter(host, 48)
         sheet.rowWithIcon(Urls.pretty(url).take(60), host, icon) {}
-        sheet.row("Open in a new tab") { newTab(url) }
-        sheet.row("Copy link") { copy(url) }
-        sheet.row("Download") { askDownload(url, web.settings.userAgentString, null, null, -1) }
-        sheet.row("Share link") { share(url) }
+        sheet.rowIcon("Open in this tab", null, R.drawable.ic_forward) { load(url) }
+        sheet.rowIcon("Open in a new tab", null, R.drawable.ic_open_tab) { newTab(url) }
+        sheet.rowIcon("Copy link address", null, R.drawable.ic_copy) { copy(url) }
+        sheet.rowIcon("Download link", null, R.drawable.ic_download) {
+            askDownload(url, currentTab()?.web?.settings?.userAgentString, null, null, -1)
+        }
+        if (!text.isNullOrBlank()) {
+            sheet.rowIcon("Copy link text", null, R.drawable.ic_text) { copy(text) }
+        }
+        sheet.rowIcon("Share link", null, R.drawable.ic_share) { share(url) }
+        sheet.rowIcon("Open in another app", null, R.drawable.ic_external) { openExternal(url) }
         sheet.show()
-        return true
     }
 
     private fun clipboard(): String {
