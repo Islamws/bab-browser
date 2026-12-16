@@ -351,6 +351,7 @@ class DownloadService : Service() {
             Jobs.DONE,
             if (soundless) "Saved without sound: " + (soundlessReason ?: "the sound track could not be joined") else null
         )
+        Prefs.rememberFinished(job.url)
         notifyFinished(job)
     }
 

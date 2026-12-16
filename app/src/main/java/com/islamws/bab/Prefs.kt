@@ -149,6 +149,45 @@ object Prefs {
         }
     }
 
+    /** Whether Bab asks before saving a file. On unless he turns it off. */
+    var askBeforeDownload: Boolean
+        get() = sp.getBoolean("ask_before_download", true)
+        set(value) = sp.edit().putBoolean("ask_before_download", value).apply()
+
+    /**
+     * Addresses Bab has finished a download from. Kept beside the download list
+     * so the question is never asked twice for the same file, even after the
+     * rows have been cleared.
+     */
+    fun rememberFinished(url: String) {
+        val key = SavedFile.comparable(url)
+        if (key.isEmpty()) return
+        try {
+            val known = LinkedHashSet(sp.getStringSet("finished_urls", emptySet()) ?: emptySet())
+            known.remove(key)
+            known.add(key)
+            // Only the recent ones matter, and a set that grows for ever is a leak.
+            val trimmed = if (known.size > 300) {
+                LinkedHashSet(known.toList().takeLast(300))
+            } else {
+                known
+            }
+            sp.edit().putStringSet("finished_urls", trimmed).apply()
+        } catch (e: Throwable) {
+            // Remembering is a convenience; never fail a download over it.
+        }
+    }
+
+    fun finishedBefore(url: String): Boolean {
+        val key = SavedFile.comparable(url)
+        if (key.isEmpty()) return false
+        return try {
+            (sp.getStringSet("finished_urls", emptySet()) ?: emptySet()).contains(key)
+        } catch (e: Throwable) {
+            false
+        }
+    }
+
     /** Open tabs are remembered as a newline separated list of URLs. */
     var lastTabs: String
         get() = sp.getString("last_tabs", "") ?: ""

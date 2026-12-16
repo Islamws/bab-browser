@@ -108,6 +108,11 @@ class SettingsActivity : AppCompatActivity() {
         switchRow("Desktop site everywhere", "Off by default; you can set it per site", Prefs.desktopDefault) { on ->
             Prefs.desktopDefault = on
         }
+        switchRow(
+            "Ask before downloading",
+            "Off saves a file the moment you tap its link",
+            Prefs.askBeforeDownload
+        ) { on -> Prefs.askBeforeDownload = on }
         row("Page text size", Prefs.textZoom.toString() + "% on every page") { chooseTextSize() }
         row("Reader text size", Prefs.readerSize.toString() + "pt when reader mode is on") { chooseReaderSize() }
         row("Tab appearance", TabStyles.name(Prefs.tabStyle)) { chooseTabStyle() }

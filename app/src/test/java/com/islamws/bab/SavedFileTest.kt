@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,5 +76,41 @@ class SavedFileTest {
         Prefs.clearStoredPrompt(app)
         assertNull(sp.getString("pending_download", null))
         assertNull(sp.getString("prompt_url", null))
+    }
+
+    @Test
+    fun theQuestionIsNeverAskedForAFileHeAlreadyHas() {
+        // Already downloaded, question on, he tapped it: still nothing to ask.
+        assertEquals(DownloadAsk.Choice.SKIP, DownloadAsk.decide(true, true, true))
+        assertEquals(DownloadAsk.Choice.SKIP, DownloadAsk.decide(true, true, false))
+        assertEquals(DownloadAsk.Choice.SKIP, DownloadAsk.decide(true, false, true))
+    }
+
+    @Test
+    fun aDownloadThePageStartedByItselfIsNotHis() {
+        assertEquals(DownloadAsk.Choice.SKIP, DownloadAsk.decide(false, true, false))
+    }
+
+    @Test
+    fun turningTheQuestionOffStartsTheFile() {
+        assertEquals(DownloadAsk.Choice.START, DownloadAsk.decide(false, false, true))
+        assertEquals(DownloadAsk.Choice.START, DownloadAsk.decide(false, false, false))
+    }
+
+    @Test
+    fun onlyHisTapOnANewFileAsks() {
+        assertEquals(DownloadAsk.Choice.ASK, DownloadAsk.decide(false, true, true))
+    }
+
+    @Test
+    fun aFinishedAddressIsRememberedAcrossRestarts() {
+        val app: Application = ApplicationProvider.getApplicationContext()
+        Prefs.init(app)
+        Prefs.rememberFinished("https://host.example/bab.apk.zip#top")
+        assertTrue(Prefs.finishedBefore("https://host.example/bab.apk.zip"))
+        assertTrue(Prefs.finishedBefore("https://host.example/bab.apk.zip?again=1") == false)
+        assertFalse(Prefs.finishedBefore("https://host.example/other.zip"))
+        assertFalse(Prefs.finishedBefore(""))
+        Prefs.rememberFinished("")
     }
 }

@@ -357,6 +357,12 @@ class DownloadsActivity : AppCompatActivity() {
                 sheet.rowIcon("Open", null, R.drawable.ic_forward) { open(job) }
                 sheet.rowIcon("Open in another app", null, R.drawable.ic_external) { openExternal(job) }
                 sheet.rowIcon("Share", null, R.drawable.ic_share) { share(job) }
+                // The only way to ask for a file he already has: Bab will not
+                // ask him about it again by itself.
+                sheet.rowIcon("Download it again", "Saves a second copy", R.drawable.ic_download) {
+                    DownloadService.enqueue(this, job.url, job.name, job.mime, 0)
+                    toast("Added to downloads")
+                }
             }
             when (job.status) {
                 Jobs.RUNNING -> sheet.rowIcon("Pause", null, R.drawable.ic_pause) {

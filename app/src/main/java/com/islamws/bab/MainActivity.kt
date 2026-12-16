@@ -93,6 +93,9 @@ class MainActivity : AppCompatActivity() {
      */
     private var prompt: Dialog? = null
 
+    /** When a finger was last on the page: a download right after is his. */
+    private var lastTouchAt = 0L
+
     /** The tabs screen rises once, however the pull ends. */
     private var tabsAnimating = false
 
@@ -571,9 +574,19 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Throwable) {
             CrashLog.record(this, "wiring the page bridges", e)
         }
+        // A tap on the page is what makes a download his. The page can start one
+        // by itself on every load, and that must not put a card in front of him.
+        web.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN ||
+                event.actionMasked == MotionEvent.ACTION_UP
+            ) {
+                lastTouchAt = System.currentTimeMillis()
+            }
+            false
+        }
         web.setDownloadListener(DownloadListener { u, ua, cd, mime, len ->
             try {
-                askDownload(u, ua, cd, mime, len)
+                askDownload(u, ua, cd, mime, len, startedByTap = tappedRecently())
             } catch (e: Throwable) {
                 toast("Bab could not take that link.")
             }
@@ -1690,7 +1703,10 @@ class MainActivity : AppCompatActivity() {
                 val sheet = Panel.sheet(this).title("On this page")
                 offers.take(20).forEach { offer ->
                     sheet.row(offer.label, sub = offer.detail) {
-                        askDownload(offer.url, agent, null, offer.mime, offer.size)
+                        askDownload(
+                            offer.url, agent, null, offer.mime, offer.size,
+                            startedByTap = true, explicit = true
+                        )
                     }
                 }
                 if (rejected > 0) {
@@ -1724,12 +1740,17 @@ class MainActivity : AppCompatActivity() {
         findWrap.visibility = View.GONE
     }
 
+    /** A tap in the last few seconds: the download is his, not the page's. */
+    private fun tappedRecently(): Boolean = System.currentTimeMillis() - lastTouchAt < 4000L
+
     private fun askDownload(
         url: String,
         userAgent: String?,
         contentDisposition: String?,
         mime: String?,
-        length: Long
+        length: Long,
+        startedByTap: Boolean = false,
+        explicit: Boolean = false
     ) {
         if (mime != null && mime.contains("text/html")) {
             toast("That link is a page, not a file.")
@@ -1747,20 +1768,21 @@ class MainActivity : AppCompatActivity() {
             sheet.show()
             return
         }
-        // He may have this file already: say so, and offer to open it instead of
-        // asking him to download it a second time.
-        val finished = SavedFile.finishedFor(db.jobs(), url)
-        if (finished != null) {
-            showPrompt(
-                DownloadPrompt.ask(
-                    this,
-                    name = Urls.displayName(finished.name, Urls.host(finished.url)),
-                    subtitle = "Already downloaded",
-                    size = sizeLabel(if (finished.total > 0) finished.total else length),
-                    primaryLabel = "Open"
-                ) { SavedFile.open(this, finished) }
-            )
+        // He picked this from a menu of his own: no question, no skipping.
+        if (explicit) {
+            startDownload(url, userAgent, mime, name)
             return
+        }
+        // A file he already has is not a question. A page that starts a download
+        // by itself is not one either. And he can turn the question off.
+        val already = SavedFile.finishedFor(db.jobs(), url) != null || Prefs.finishedBefore(url)
+        when (DownloadAsk.decide(already, Prefs.askBeforeDownload, startedByTap)) {
+            DownloadAsk.Choice.SKIP -> return
+            DownloadAsk.Choice.START -> {
+                startDownload(url, userAgent, mime, name)
+                return
+            }
+            DownloadAsk.Choice.ASK -> Unit
         }
         showPrompt(
             DownloadPrompt.ask(
@@ -2191,7 +2213,10 @@ class MainActivity : AppCompatActivity() {
         sheet.rowIcon("Open in a new tab", null, R.drawable.ic_open_tab) { newTab(url) }
         sheet.rowIcon("Copy link address", null, R.drawable.ic_copy) { copy(url) }
         sheet.rowIcon("Download link", null, R.drawable.ic_download) {
-            askDownload(url, currentTab()?.web?.settings?.userAgentString, null, null, -1)
+            askDownload(
+                url, currentTab()?.web?.settings?.userAgentString, null, null, -1,
+                startedByTap = true, explicit = true
+            )
         }
         if (!text.isNullOrBlank()) {
             sheet.rowIcon("Copy link text", null, R.drawable.ic_text) { copy(text) }
@@ -2270,6 +2295,11 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putStringArrayList("tabs", ArrayList(tabs.map { it.web.url ?: it.url }))
+    }
+
+    override fun onStop() {
+        super.onStop()
+        dismissPrompt()
     }
 
     override fun onDestroy() {
