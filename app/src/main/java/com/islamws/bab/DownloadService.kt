@@ -592,41 +592,17 @@ class DownloadService : Service() {
 
     // ------------------------------------------------------------- the finish
 
+    /**
+     * A finished file goes to the phone's own Downloads folder, under Bab, where
+     * every other app can see it. If that cannot be done the file stays in the
+     * app's folder and the row says so, rather than pretending it was saved
+     * somewhere he can find.
+     */
     private fun publish(job: Job, temp: File): String? {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
-            return try {
-                val target = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), job.name)
-                temp.copyTo(target, overwrite = true)
-                temp.delete()
-                target.absolutePath
-            } catch (e: Exception) {
-                temp.absolutePath
-            }
-        }
-        return try {
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, job.name)
-                put(MediaStore.Downloads.MIME_TYPE, job.mime ?: LinkSniffer.mimeFor(job.url) ?: "application/octet-stream")
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/Bab")
-                put(MediaStore.Downloads.IS_PENDING, 1)
-            }
-            val resolver = contentResolver
-            val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-            if (uri == null) {
-                temp.absolutePath
-            } else {
-                resolver.openOutputStream(uri)?.use { output ->
-                    temp.inputStream().use { input -> input.copyTo(output, CHUNK) }
-                }
-                val done = ContentValues()
-                done.put(MediaStore.Downloads.IS_PENDING, 0)
-                resolver.update(uri, done, null, null)
-                temp.delete()
-                uri.toString()
-            }
-        } catch (e: Exception) {
-            temp.absolutePath
-        }
+        val mime = job.mime ?: LinkSniffer.mimeFor(job.url)
+        val published = PublicStorage.save(this, temp, job.name, mime)
+        if (published != null) return published
+        return temp.absolutePath
     }
 
     // ------------------------------------------------------------- the chrome

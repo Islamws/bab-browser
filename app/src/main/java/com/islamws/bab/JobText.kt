@@ -119,6 +119,7 @@ object JobText {
         return when {
             target == null -> "Not saved yet"
             target.startsWith("content://") -> "Downloads/Bab/" + Urls.readableName(job.name)
+            target.contains("/Android/data/") -> "Bab's own folder, other apps cannot see it: " + target
             else -> target
         }
     }

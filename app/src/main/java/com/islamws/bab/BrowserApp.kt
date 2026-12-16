@@ -23,6 +23,7 @@ class BrowserApp : Application() {
         Night.init(this)
         DownloadService.resumeAnythingPending(this)
         applyNight()
+        moveOldDownloads()
     }
 
     private fun isPrivateProcess(): Boolean {
@@ -37,6 +38,23 @@ class BrowserApp : Application() {
         } catch (e: Throwable) {
             false
         }
+    }
+
+    /**
+     * Files downloaded by an older build landed in the app's own folder, where
+     * nothing else could see them. On the way in they are moved to the phone's
+     * Downloads folder and the rows are pointed at the new place.
+     */
+    private fun moveOldDownloads() {
+        Thread {
+            try {
+                // Nothing to report on screen: the rows themselves now point at
+                // the new place, which is where he will look.
+                PublicStorage.migrate(this, Db.get(this))
+            } catch (e: Throwable) {
+                CrashLog.record(this, "moving old downloads", e)
+            }
+        }.start()
     }
 
     fun applyNight() {
