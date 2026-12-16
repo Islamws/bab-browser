@@ -1780,7 +1780,12 @@ class MainActivity : AppCompatActivity() {
             val sheet = Panel.sheet(this)
             sheet.title("Stream")
             sheet.row("Save $name", sub = "Bab joins the parts into one file") {
-                DownloadService.enqueue(this, url, name, mime, 0)
+                DownloadService.enqueue(
+                    this, url, name, mime, 0,
+                    referer = pageReferer(url),
+                    agent = userAgent ?: mobileUa,
+                    cookie = pageCookie(url)
+                )
                 toast("Added to downloads")
             }
             sheet.row("Copy the stream link") { copy(url) }
@@ -1845,9 +1850,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** The page he is on, as the server needs to see it for the file to be served. */
+    private fun pageReferer(url: String): String? {
+        val page = currentTab()?.web?.url ?: return null
+        if (page.isEmpty() || page == "about:blank" || page == url) return null
+        return page
+    }
+
+    private fun pageCookie(url: String): String? = try {
+        CookieManager.getInstance().getCookie(url)
+    } catch (e: Throwable) {
+        null
+    }
+
     private fun startDownload(url: String, userAgent: String?, mime: String?, name: String) {
         val problem = try {
-            DownloadService.enqueue(this, url, name, mime, 0)
+            DownloadService.enqueue(
+                this, url, name, mime, 0,
+                referer = pageReferer(url),
+                agent = userAgent ?: mobileUa,
+                cookie = pageCookie(url)
+            )
         } catch (e: Throwable) {
             CrashLog.record(this, "starting a download", e)
             e.message ?: e.javaClass.simpleName

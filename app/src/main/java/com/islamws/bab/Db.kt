@@ -41,8 +41,21 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, " +
                 "name TEXT NOT NULL, mime TEXT, total INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, " +
-                "status TEXT NOT NULL, error TEXT, target TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL)"
+                "status TEXT NOT NULL, error TEXT, target TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL, " +
+                "referer TEXT, agent TEXT, cookie TEXT)"
         )
+        // A database made before these columns existed gets them added here.
+        listOf(
+            "referer" to "TEXT",
+            "agent" to "TEXT",
+            "cookie" to "TEXT"
+        ).forEach { (name, type) ->
+            try {
+                db.execSQL("ALTER TABLE jobs ADD COLUMN " + name + " " + type)
+            } catch (e: Exception) {
+                // It is already there.
+            }
+        }
         db.execSQL(
             "CREATE TABLE IF NOT EXISTS parts (job_id INTEGER NOT NULL, idx INTEGER NOT NULL, " +
                 "start INTEGER NOT NULL, end INTEGER NOT NULL, done INTEGER NOT NULL DEFAULT 0, " +
@@ -247,13 +260,24 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
 
     // ------------------------------------------------------- download manager
 
-    fun addJob(url: String, name: String, mime: String?, total: Long): Long {
+    fun addJob(
+        url: String,
+        name: String,
+        mime: String?,
+        total: Long,
+        referer: String? = null,
+        agent: String? = null,
+        cookie: String? = null
+    ): Long {
         val now = System.currentTimeMillis()
         ensureJobTables()
         val cv = ContentValues()
         cv.put("url", url)
         cv.put("name", name)
         cv.put("mime", mime)
+        cv.put("referer", referer)
+        cv.put("agent", agent)
+        cv.put("cookie", cookie)
         cv.put("total", total)
         cv.put("done", 0)
         cv.put("status", Jobs.QUEUED)
@@ -278,7 +302,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         val out = ArrayList<Job>()
         try {
             readableDatabase.rawQuery(
-                "SELECT id, url, name, mime, total, done, status, error, target, created FROM jobs " +
+                "SELECT id, url, name, mime, total, done, status, error, target, created, " +
+                    "referer, agent, cookie FROM jobs " +
                     "ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, created DESC",
                 null
             ).use { c ->
@@ -287,7 +312,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
                         Job(
                             c.getLong(0), c.getString(1) ?: "", c.getString(2) ?: "",
                             c.getString(3), c.getLong(4), c.getLong(5), c.getString(6) ?: Jobs.QUEUED,
-                            c.getString(7), c.getString(8), c.getLong(9)
+                            c.getString(7), c.getString(8), c.getLong(9),
+                            c.getString(10), c.getString(11), c.getString(12)
                         )
                     )
                 }

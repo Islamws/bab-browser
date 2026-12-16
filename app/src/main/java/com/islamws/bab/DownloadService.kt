@@ -48,7 +48,16 @@ class DownloadService : Service() {
 
         /** Returns null when the download was handed to the service, or the
          *  reason it was not, so the caller can tell him instead of dying. */
-        fun enqueue(ctx: Context, url: String, name: String, mime: String?, size: Long): String? {
+        fun enqueue(
+            ctx: Context,
+            url: String,
+            name: String,
+            mime: String?,
+            size: Long,
+            referer: String? = null,
+            agent: String? = null,
+            cookie: String? = null
+        ): String? {
             var id = -1L
             try {
                 val db = Db.get(ctx)
@@ -56,7 +65,7 @@ class DownloadService : Service() {
                 // The name on disk is decided here, once, so a queued job can
                 // never carry an encoded name or a missing ending into the file.
                 val disk = Urls.diskName(name, url, mime)
-                id = db.addJob(url, disk, mime, size)
+                id = db.addJob(url, disk, mime, size, referer, agent, cookie)
             } catch (e: Throwable) {
                 CrashLog.record(ctx, "recording the download", e)
                 return "Bab could not record the download: " + (e.message ?: e.javaClass.simpleName)
@@ -432,7 +441,7 @@ class DownloadService : Service() {
     // ------------------------------------------------------------- a plain file
 
     private fun downloadFile(job: Job, temp: File): Boolean {
-        val probe = LinkSniffer.probe(job.url, null)
+        val probe = LinkSniffer.probe(job.url, job.agent, job.cookie)
         val total = if (job.total > 0) job.total else probe.size
         if (total <= 0) return downloadWhole(job, temp)
 
@@ -467,12 +476,7 @@ class DownloadService : Service() {
                         val from = part.start + part.done
                         var connection: HttpURLConnection? = null
                         try {
-                            connection = (URL(job.url).openConnection() as HttpURLConnection).apply {
-                                setRequestProperty("Range", "bytes=$from-${part.end}")
-                                connectTimeout = 15000
-                                readTimeout = 20000
-                                instanceFollowRedirects = true
-                            }
+                            connection = open(job, "bytes=$from-${part.end}")
                             track(connection)
                             connection.connect()
                             val code = connection.responseCode
@@ -485,7 +489,17 @@ class DownloadService : Service() {
                                 // from the beginning: ranges are not supported.
                                 throw NoRangesException()
                             }
-                            if (code !in 200..299) throw IllegalStateException("Server answered $code")
+                            if (code !in 200..299) {
+                                db.setJobStatus(job.id, Jobs.FAILED, "The server answered " + code)
+                                throw IllegalStateException("The server answered " + code)
+                            }
+                            if (looksLikeAPage(connection.contentType)) {
+                                db.setJobStatus(
+                                    job.id, Jobs.FAILED,
+                                    "The server sent a page instead of the file, so Bab did not save it"
+                                )
+                                throw IllegalStateException("The server sent a page instead of the file")
+                            }
                             connection.inputStream.use { input ->
                                 val buffer = ByteArray(CHUNK)
                                 while (!paused() && !cancelled()) {
@@ -571,14 +585,21 @@ class DownloadService : Service() {
     private fun downloadWhole(job: Job, temp: File): Boolean {
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(job.url).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 15000
-                readTimeout = 20000
-                instanceFollowRedirects = true
-            }
+            connection = open(job)
             track(connection)
             connection.connect()
-            if (connection.responseCode !in 200..299) return false
+            val wholeCode = connection.responseCode
+            if (wholeCode !in 200..299) {
+                db.setJobStatus(job.id, Jobs.FAILED, "The server answered " + wholeCode)
+                return false
+            }
+            if (looksLikeAPage(connection.contentType)) {
+                db.setJobStatus(
+                    job.id, Jobs.FAILED,
+                    "The server sent a page instead of the file, so Bab did not save it"
+                )
+                return false
+            }
             var written = 0L
             temp.outputStream().use { out ->
                 connection.inputStream.use { input ->
@@ -679,11 +700,7 @@ class DownloadService : Service() {
         target.outputStream().use { out ->
             segments.forEachIndexed { index, segment ->
                 if (paused() || cancelled()) return false
-                val connection = (URL(resolve(base, segment)).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 15000
-                    readTimeout = 20000
-                    instanceFollowRedirects = true
-                }
+                val connection = open(job, null, resolve(base, segment))
                 track(connection)
                 try {
                     connection.connect()
@@ -921,6 +938,50 @@ class DownloadService : Service() {
             @Suppress("DEPRECATION")
             stopForeground(true)
         }
+    }
+
+    /**
+     * A connection that looks like it came from the page: the same agent, the
+     * page as the referer, and the site's cookies. A hotlink-protected server
+     * answers 403 without them, which is what "the server did not send the file"
+     * was hiding.
+     */
+    private fun open(job: Job, range: String? = null, target: String = job.url): HttpURLConnection {
+        val connection = (URL(target).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15000
+            readTimeout = 20000
+            instanceFollowRedirects = true
+        }
+        if (range != null) connection.setRequestProperty("Range", range)
+        job.agent?.takeIf { it.isNotBlank() }?.let { connection.setRequestProperty("User-Agent", it) }
+        // The page he came from when there is one; otherwise the site's own
+        // address, because a server that only checks that the request came from
+        // somewhere on the site is satisfied by that and refuses without it.
+        val referer = job.referer?.takeIf { it.isNotBlank() }
+            ?: originOf(target)
+        referer?.let { connection.setRequestProperty("Referer", it) }
+        job.cookie?.takeIf { it.isNotBlank() }?.let { connection.setRequestProperty("Cookie", it) }
+        connection.setRequestProperty("Accept", "*/*")
+        return connection
+    }
+
+    /** The scheme and host of an address, with the trailing slash. */
+    private fun originOf(url: String): String? {
+        return try {
+            val uri = java.net.URI(url)
+            val scheme = uri.scheme ?: return null
+            val host = uri.host ?: return null
+            scheme + "://" + host + "/"
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    /** A page where the file should be: not the file, and worth saying so. */
+    private fun looksLikeAPage(type: String?): Boolean {
+        val said = (type ?: "").lowercase()
+        return said.startsWith("text/html") || said.startsWith("application/xhtml") ||
+            said.startsWith("application/json")
     }
 
     /** Remembers a connection under the job that opened it. */

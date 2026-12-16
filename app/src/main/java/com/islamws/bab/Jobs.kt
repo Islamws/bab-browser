@@ -20,7 +20,11 @@ data class Job(
     val status: String,
     val error: String?,
     val target: String?,
-    val created: Long
+    val created: Long,
+    /** The page he started it from: a hotlink-protected server wants these. */
+    val referer: String? = null,
+    val agent: String? = null,
+    val cookie: String? = null
 )
 
 data class Part(val idx: Int, val start: Long, val end: Long, val done: Long)

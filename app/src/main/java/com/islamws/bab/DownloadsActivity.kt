@@ -497,7 +497,11 @@ class DownloadsActivity : AppCompatActivity() {
                 // ask him about it again by itself.
                 sheet.rowIcon("Start it later", null, R.drawable.ic_history) { scheduleSheet(job) }
                 sheet.rowIcon("Download it again", "Saves a second copy", R.drawable.ic_download) {
-                    DownloadService.enqueue(this, job.url, job.name, job.mime, 0)
+                    // The same page context the first attempt had.
+                    DownloadService.enqueue(
+                        this, job.url, job.name, job.mime, 0,
+                        referer = job.referer, agent = job.agent, cookie = job.cookie
+                    )
                     toast("Added to downloads")
                 }
             }
