@@ -56,6 +56,14 @@ object Prefs {
         get() = sp.getFloat("bg_dim", 0.45f)
         set(value) = sp.edit().putFloat("bg_dim", value).apply()
 
+    /**
+     * Off: a secure page may still load pictures, sound and video over plain
+     * http, but not scripts or frames. On: everything, as older builds did.
+     */
+    var mixedContentAll: Boolean
+        get() = sp.getBoolean("mixed_all", false)
+        set(value) = sp.edit().putBoolean("mixed_all", value).apply()
+
     var adsEnabled: Boolean
         get() = sp.getBoolean("ads", false)
         set(value) = sp.edit().putBoolean("ads", value).apply()

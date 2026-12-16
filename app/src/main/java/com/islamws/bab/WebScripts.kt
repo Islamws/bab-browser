@@ -44,14 +44,18 @@ object WebScripts {
 
     /**
      * Fills a login form from the saved entry for this site, and offers to save
-     * one when a form with a password in it is submitted. The site is decided by
-     * the app from the address the page is actually on, never from the page's own
-     * claim, so a page cannot ask for another site's password.
+     * one when a form with a password in it is submitted. It talks to the app
+     * over the BabPass message channel; the app answers only the top page of
+     * the https site the tab is on, judged from the sender the WebView reports,
+     * never from anything the page says about itself.
      */
     val PASSWORDS_JS: String = """
         (function () {
           if (window.__babPasswords) { return; }
+          if (typeof BabPass === 'undefined' || !BabPass.postMessage) { return; }
+          if (location.protocol !== 'https:') { return; }
           window.__babPasswords = true;
+          var saved = null;
           function passwordFields() {
             return document.querySelectorAll('input[type=password]');
           }
@@ -62,15 +66,9 @@ object WebScripts {
                    form.querySelector('input[name*=email]') ||
                    form.querySelector('input[name*=login]');
           }
-          function fill() {
+          function put(data) {
             var fields = passwordFields();
-            if (!fields.length) { return; }
-            var raw = '';
-            try { raw = BabPass.creds(); } catch (e) { return; }
-            if (!raw) { return; }
-            var data = null;
-            try { data = JSON.parse(raw); } catch (e) { return; }
-            if (!data || !data.password) { return; }
+            if (!fields.length || !data || !data.password) { return; }
             var pass = fields[0];
             var form = pass.form || document;
             var user = userField(form);
@@ -83,6 +81,15 @@ object WebScripts {
               pass.dispatchEvent(new Event('input', { bubbles: true }));
             }
           }
+          BabPass.onmessage = function (event) {
+            try { saved = JSON.parse(event.data); } catch (e) { return; }
+            put(saved);
+          };
+          function fill() {
+            if (!passwordFields().length) { return; }
+            if (saved) { put(saved); return; }
+            try { BabPass.postMessage(JSON.stringify({ t: 'creds' })); } catch (e) {}
+          }
           function offer() {
             var fields = passwordFields();
             if (!fields.length) { return; }
@@ -90,7 +97,9 @@ object WebScripts {
             if (!pass.value) { return; }
             var form = pass.form || document;
             var user = userField(form);
-            try { BabPass.offer(user ? user.value : '', pass.value); } catch (e) {}
+            try {
+              BabPass.postMessage(JSON.stringify({ t: 'offer', user: user ? user.value : '', password: pass.value }));
+            } catch (e) {}
           }
           document.addEventListener('submit', function () { setTimeout(offer, 60); }, true);
           document.addEventListener('click', function (event) {

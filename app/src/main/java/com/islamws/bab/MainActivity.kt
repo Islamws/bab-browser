@@ -58,7 +58,9 @@ import androidx.core.content.FileProvider
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.WindowInsetsCompat
+import androidx.webkit.ScriptHandler
 import androidx.webkit.WebSettingsCompat
+import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import java.io.File
 import org.json.JSONArray
@@ -143,6 +145,9 @@ class MainActivity : AppCompatActivity() {
         var icon: android.graphics.Bitmap? = null
         val links: MutableSet<String> =
             java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+        /** The extensions added at the very start of every page in this tab. */
+        var startScript: ScriptHandler? = null
+        var extensionsRevision: Int = -1
     }
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
@@ -559,8 +564,10 @@ class MainActivity : AppCompatActivity() {
         s.mediaPlaybackRequiresUserGesture = false
         // A page on https whose video comes from an http address is refused
         // silently by the strict policy: the player sits at 00:00 with nothing
-        // said. A browser plays it, so this one does too.
-        s.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        // said. Compatibility mode lets pictures, sound and video through the
+        // way a desktop browser does, but not scripts or frames, which could
+        // rewrite a secure page. He can allow everything in Settings.
+        s.mixedContentMode = mixedContentMode()
         s.javaScriptCanOpenWindowsAutomatically = false
         // A player that opens its advertisement in a popup and is refused may
         // reload the page instead of playing. The window is answered below, so
@@ -581,10 +588,12 @@ class MainActivity : AppCompatActivity() {
         // below stay as the second route for pages that skip the script.
         try {
             web.addJavascriptInterface(LinkBridge(), "BabLink")
-            web.addJavascriptInterface(PassBridge(web), "BabPass")
         } catch (e: Throwable) {
             CrashLog.record(this, "wiring the page bridges", e)
         }
+        wirePasswords(web)
+        tab.web = web
+        refreshStartScript(tab)
         // A tap on the page is what makes a download his. The page can start one
         // by itself on every load, and that must not put a card in front of him.
         web.setOnTouchListener { _, event ->
@@ -923,6 +932,7 @@ class MainActivity : AppCompatActivity() {
             QuickPanel.PASSWORDS -> openSettingsSection("passwords")
             QuickPanel.EDIT -> openAddress()
             QuickPanel.OPEN_APP -> if (url.isEmpty()) toast("Nothing to open yet.") else openExternal(url)
+            QuickPanel.EXTENSIONS -> showPageExtensions()
         }
     }
 
@@ -1782,6 +1792,12 @@ class MainActivity : AppCompatActivity() {
         startedByTap: Boolean = false,
         explicit: Boolean = false
     ) {
+        // A user script he tapped is something to install, not a file to keep.
+        // "Download link" from the link menu still saves it as a file.
+        if (!explicit && startedByTap && Extensions.looksLikeScript(url)) {
+            ExtensionPrompt.offerFromUrl(this, url, userAgent) { onExtensionsChanged() }
+            return
+        }
         if (mime != null && mime.contains("text/html")) {
             toast("That link is a page, not a file.")
             return
@@ -1921,41 +1937,121 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * What the script inside a page calls for a login form. The site is read
-     * from the address the WebView is actually on, so a page can only ever get
-     * the entry for itself.
+     * The route between the password script in a page and the saved logins.
+     *
+     * It is a message channel, not a Java object on the page: every message
+     * comes with the origin and the frame that sent it, checked on the main
+     * thread. Only the top page of an https site that is the very site the tab
+     * is on gets an answer, so an advert or any other frame inside a page can
+     * never read the login saved for the page around it, and nothing is ever
+     * filled into a page that travels unencrypted.
      */
-    private inner class PassBridge(private val web: WebView) {
-
-        @JavascriptInterface
-        fun creds(): String {
-            return try {
-                val url = web.url ?: return ""
-                val entry = Passwords.find(this@MainActivity, Urls.host(url)) ?: return ""
-                JSONObject()
-                    .put("user", entry.user)
-                    .put("password", entry.password)
-                    .toString()
-            } catch (e: Throwable) {
-                ""
-            }
-        }
-
-        @JavascriptInterface
-        fun offer(user: String?, password: String?) {
-            if (password.isNullOrEmpty()) return
-            val url = web.url ?: return
-            if (!url.startsWith("https://")) return
-            val host = Urls.host(url)
-            if (host.isEmpty()) return
-            runOnUiThread {
+    private fun wirePasswords(web: WebView) {
+        try {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+            WebViewCompat.addWebMessageListener(web, "BabPass", setOf("*")) { view, message, origin, isMainFrame, reply ->
                 try {
-                    askToSavePassword(host, user.orEmpty(), password)
+                    if (!isMainFrame) return@addWebMessageListener
+                    if (!"https".equals(origin.scheme, ignoreCase = true)) return@addWebMessageListener
+                    val pageUrl = view.url ?: return@addWebMessageListener
+                    val host = Urls.host(pageUrl)
+                    if (host.isEmpty() || !pageUrl.startsWith("https://")) return@addWebMessageListener
+                    if (!Passwords.matches(host, origin.host)) return@addWebMessageListener
+                    val data = JSONObject(message.data ?: return@addWebMessageListener)
+                    when (data.optString("t")) {
+                        "creds" -> {
+                            val entry = Passwords.find(this@MainActivity, host) ?: return@addWebMessageListener
+                            reply.postMessage(
+                                JSONObject()
+                                    .put("user", entry.user)
+                                    .put("password", entry.password)
+                                    .toString()
+                            )
+                        }
+                        "offer" -> {
+                            val password = data.optString("password")
+                            if (password.isEmpty()) return@addWebMessageListener
+                            askToSavePassword(host, data.optString("user"), password)
+                        }
+                    }
                 } catch (e: Throwable) {
-                    CrashLog.record(this@MainActivity, "offering to save a password", e)
+                    CrashLog.record(this@MainActivity, "answering the password script", e)
+                }
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "wiring the password channel", e)
+        }
+    }
+
+    private fun mixedContentMode(): Int =
+        if (Prefs.mixedContentAll) WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
+        else WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+
+    /**
+     * Puts this tab's start-of-page extensions in step with the list. The
+     * WebView runs them before any script of the page's own, on every page
+     * the tab opens from now on.
+     */
+    private fun refreshStartScript(tab: Tab) {
+        val revision = Extensions.revision
+        if (tab.extensionsRevision == revision) return
+        tab.extensionsRevision = revision
+        try {
+            tab.startScript?.remove()
+            tab.startScript = null
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+            val code = Extensions.documentStartScript(Extensions.list(this)) ?: return
+            tab.startScript = WebViewCompat.addDocumentStartJavaScript(tab.web, code, setOf("*"))
+        } catch (e: Throwable) {
+            CrashLog.record(this, "adding the extensions to a tab", e)
+        }
+    }
+
+    /** Runs the extensions that belong on this page at this moment. */
+    private fun runExtensions(view: WebView, url: String?, atStart: Boolean) {
+        try {
+            // Where the WebView can add them before the page itself, the start
+            // ones are already in; the old way is only for older WebViews.
+            if (atStart && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+            val code = Extensions.scriptFor(Extensions.list(this), url, atStart) ?: return
+            view.evaluateJavascript(code, null)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "running the extensions", e)
+        }
+    }
+
+    /** The extensions that run on the page in front of him, each with its switch. */
+    private fun showPageExtensions() {
+        val tab = currentTab()
+        val url = tab?.web?.url
+        val all = Extensions.list(this)
+        val here = all.filter { Extensions.runsOn(it.meta, url) }
+        val sheet = Panel.sheet(this)
+        sheet.title("Extensions")
+        if (all.isEmpty()) {
+            sheet.row("None installed", sub = "Add one from a link, a file or the ready-made ones") {
+                startActivity(Intent(this, ExtensionsActivity::class.java))
+            }
+        } else if (here.isEmpty()) {
+            sheet.row("None for this page", sub = all.size.toString() + " installed for other sites") {}
+        } else {
+            here.forEach { ext ->
+                sheet.row(
+                    ext.meta.name,
+                    sub = if (ext.enabled) "On here" else "Off",
+                    trailing = if (ext.enabled) "On" else "Off"
+                ) {
+                    Extensions.setEnabled(this, ext.id, !ext.enabled)
+                    tabs.forEach { refreshStartScript(it) }
+                    tab?.web?.reload()
+                    toast(ext.meta.name + if (ext.enabled) " off" else " on")
                 }
             }
         }
+        sheet.row("Manage extensions", sub = "Add, update, edit or remove") {
+            startActivity(Intent(this, ExtensionsActivity::class.java))
+        }
+        sheet.show()
     }
 
     /** The save prompt, on the app's own panel, with the site named. */
@@ -2000,6 +2096,12 @@ class MainActivity : AppCompatActivity() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             return try {
                 val url = request.url.toString()
+                if (request.isForMainFrame && Extensions.looksLikeScript(url)) {
+                    ExtensionPrompt.offerFromUrl(this@MainActivity, url, view.settings.userAgentString) {
+                        onExtensionsChanged()
+                    }
+                    return true
+                }
                 if (FileNav.looksLikeFile(url)) {
                     // An address that names a file is not a page: asking is the
                     // whole job, and letting it navigate is what did nothing.
@@ -2022,6 +2124,12 @@ class MainActivity : AppCompatActivity() {
         @Deprecated("Kept for older WebViews")
         override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
             return try {
+                if (Extensions.looksLikeScript(url)) {
+                    ExtensionPrompt.offerFromUrl(this@MainActivity, url, view.settings.userAgentString) {
+                        onExtensionsChanged()
+                    }
+                    return true
+                }
                 if (FileNav.looksLikeFile(url)) {
                     askDownload(url, view.settings.userAgentString, null, null, -1, startedByTap = true)
                     return true
@@ -2049,6 +2157,7 @@ class MainActivity : AppCompatActivity() {
                 view.evaluateJavascript(LinkSniffer.SNIFFER_JS, null)
                 view.evaluateJavascript(WebScripts.LONGPRESS_JS, null)
                 view.evaluateJavascript(WebScripts.PASSWORDS_JS, null)
+                runExtensions(view, url, atStart = true)
                 if (view === currentTab()?.web) {
                     progress.progress = 0
                     progress.visibility = View.VISIBLE
@@ -2082,6 +2191,7 @@ class MainActivity : AppCompatActivity() {
             }
             view.evaluateJavascript(WebScripts.LONGPRESS_JS, null)
             view.evaluateJavascript(WebScripts.PASSWORDS_JS, null)
+            runExtensions(view, url, atStart = false)
             collectLinks(view)
             if (tab.icon == null) {
                 val siteHost = Urls.host(url)
@@ -2483,7 +2593,20 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         backdrop.refresh()
+        // Settings and the extension list are their own screens; whatever
+        // changed there reaches the open tabs here.
+        val mode = mixedContentMode()
+        tabs.forEach { tab ->
+            if (tab.web.settings.mixedContentMode != mode) tab.web.settings.mixedContentMode = mode
+            refreshStartScript(tab)
+        }
         if (currentTab() != null) updateChrome()
+    }
+
+    /** An extension was added or changed from inside the browser. */
+    private fun onExtensionsChanged() {
+        tabs.forEach { refreshStartScript(it) }
+        currentTab()?.web?.reload()
     }
 
     override fun onPause() {
