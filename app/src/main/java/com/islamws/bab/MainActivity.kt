@@ -1925,6 +1925,15 @@ class MainActivity : AppCompatActivity() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             return try {
                 val url = request.url.toString()
+                if (FileNav.looksLikeFile(url)) {
+                    // An address that names a file is not a page: asking is the
+                    // whole job, and letting it navigate is what did nothing.
+                    askDownload(
+                        url, view.settings.userAgentString, null, null, -1,
+                        startedByTap = true
+                    )
+                    return true
+                }
                 // A link into another site must leave with that site's own
                 // identity, not the one the page we are leaving was using.
                 if (request.isForMainFrame) applyUserAgent(view, url)
@@ -1938,6 +1947,10 @@ class MainActivity : AppCompatActivity() {
         @Deprecated("Kept for older WebViews")
         override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
             return try {
+                if (FileNav.looksLikeFile(url)) {
+                    askDownload(url, view.settings.userAgentString, null, null, -1, startedByTap = true)
+                    return true
+                }
                 applyUserAgent(view, url)
                 handleUrl(url)
             } catch (e: Throwable) {
@@ -2036,6 +2049,27 @@ class MainActivity : AppCompatActivity() {
                 if (LinkSniffer.isDownloadable(url)) {
                     val tab = tabOf(view)
                     if (tab != null && tab.links.add(url)) refreshChromeSoon()
+                }
+                // A tap on a release asset redirects to another host and comes
+                // back as a file with no ending in its address. The response is
+                // the only thing that says so, so it is asked before the page
+                // swallows the tap.
+                if (request.isForMainFrame && FileNav.suspicious(url, host)) {
+                    // Nothing here may touch the WebView: the agent is the one
+                    // this page was loaded with, kept when it was chosen.
+                    val agent = mobileUa
+                    val cookies = try {
+                        CookieManager.getInstance().getCookie(url)
+                    } catch (e: Throwable) {
+                        null
+                    }
+                    val probe = LinkSniffer.probe(url, agent, cookies)
+                    if (probe.ok && FileNav.isFileResponse(probe.mime, null)) {
+                        runOnUiThread {
+                            askDownload(url, agent, null, probe.mime, probe.size, startedByTap = true)
+                        }
+                        return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
+                    }
                 }
             } catch (e: Throwable) {
                 // Sniffing must never get in the way of a page loading.
