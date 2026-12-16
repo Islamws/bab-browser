@@ -133,6 +133,10 @@ class SettingsActivity : AppCompatActivity() {
 
         section("Downloads")
         row(
+            "Downloads at once",
+            Prefs.maxConcurrent.toString() + " at the same time, the rest wait in the queue"
+        ) { chooseConcurrent() }
+        row(
             "Connections per download",
             if (Prefs.connections == 0) "Bab decides, up to 16" else "Fixed at ${Prefs.connections}"
         ) { chooseConnections() }
@@ -557,6 +561,28 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     /** The ceiling for all downloads together, or none. */
+    /** How many downloads run together, from one to four. */
+    private fun chooseConcurrent() {
+        val sheet = Panel.sheet(this)
+        sheet.title("Downloads at once")
+        for (count in 1..4) {
+            sheet.row(
+                count.toString() + (if (count == 1) " at a time" else " at a time"),
+                sub = when (count) {
+                    1 -> "One after another, easiest on a slow connection"
+                    4 -> "Four together, fastest, uses the most data at once"
+                    else -> null
+                },
+                trailing = if (Prefs.maxConcurrent == count) "Used" else null
+            ) {
+                Prefs.maxConcurrent = count
+                build()
+                toast(count.toString() + " at a time")
+            }
+        }
+        sheet.show()
+    }
+
     private fun chooseSpeed() {
         val sheet = Panel.sheet(this).title("Maximum speed")
         val options = listOf(0 to "No limit", 512 to "512 KB/s", 1024 to "1 MB/s", 2048 to "2 MB/s", 5120 to "5 MB/s")

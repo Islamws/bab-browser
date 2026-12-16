@@ -129,14 +129,32 @@ class DownloadService : Service() {
 
     private lateinit var db: Db
     private val connections = java.util.concurrent.ConcurrentHashMap<Long, Int>()
-    private var worker: Thread? = null
-    private val live = java.util.Collections.synchronizedList(ArrayList<HttpURLConnection>())
 
-    @Volatile
-    private var paused = false
+    /**
+     * More than one download can run at once, so nothing may live on the service
+     * itself: which job this thread is running, whether that job was paused or
+     * cancelled, and the connections it opened are all per job.
+     */
+    private val jobIdThread = ThreadLocal<Long>()
 
-    @Volatile
-    private var cancelled = false
+    /** The job this thread is running, or -1 when it is running none. */
+    private var runningJob: Long
+        get() = jobIdThread.get() ?: -1L
+        set(value) {
+            if (value < 0) jobIdThread.remove() else jobIdThread.set(value)
+        }
+    private val pausedJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    private val cancelledJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+    private val live = java.util.concurrent.ConcurrentHashMap<Long, MutableList<HttpURLConnection>>()
+    private val workers = java.util.concurrent.CopyOnWriteArrayList<Thread>()
+    private val aliveWorkers = java.util.concurrent.atomic.AtomicInteger(0)
+    private val offsets = java.util.concurrent.ConcurrentHashMap<Long, () -> Unit>()
+
+    /** Whether the job this thread is running has been paused. */
+    private fun paused(): Boolean = pausedJobs.contains(runningJob)
+
+    /** Whether the job this thread is running has been cancelled. */
+    private fun cancelled(): Boolean = cancelledJobs.contains(runningJob)
 
     /** How many connections the running job settled on, for the list to show. */
     private fun connectionsFor(jobId: Long, total: Long): Int {
@@ -154,15 +172,36 @@ class DownloadService : Service() {
     }
 
     /** Set when a stream's sound could not be joined to its picture. */
-    @Volatile
-    private var soundless = false
+    private val soundlessThread = ThreadLocal<Boolean>()
 
     /** Why a join did not happen, in his words, for the row. */
-    private var soundlessReason: String? = null
+    private val soundlessReason = ThreadLocal<String?>()
 
-    /** Writes the current offsets to disk; used by the monitor and on the way out. */
-    @Volatile
-    private var saveOffsets: (() -> Unit)? = null
+    private fun isSoundless(): Boolean = soundlessThread.get() ?: false
+
+    private fun markSoundless(reason: String?) {
+        soundlessThread.set(true)
+        if (reason == null)  else soundlessReason.set(reason)
+    }
+
+    private fun clearSoundless() {
+        soundlessThread.remove()
+        
+    }
+
+    /** Writes this job's offsets to disk; used by the monitor and on the way out. */
+    private fun saveOffsets(block: (() -> Unit)?) {
+        val id = runningJob
+        if (block == null) offsets.remove(id) else offsets[id] = block
+    }
+
+    private fun saveOffsetsNow() {
+        try {
+            offsets[runningJob]?.invoke()
+        } catch (e: Throwable) {
+            // It will be saved again a moment later.
+        }
+    }
 
     private class ThrottledException(val waitSeconds: Long) : Exception("The server asked Bab to slow down")
 
@@ -196,12 +235,13 @@ class DownloadService : Service() {
     override fun onDestroy() {
         // Keep the offsets of whatever was in flight, so the next start carries
         // on instead of beginning the file again.
+        // Every job that was in flight, not just one.
         try {
-            saveOffsets?.invoke()
+            offsets.values.toList().forEach { save -> save() }
         } catch (e: Throwable) {
             // ignore
         }
-        saveOffsets = null
+        offsets.clear()
         if (running === this) running = null
         super.onDestroy()
     }
@@ -221,33 +261,38 @@ class DownloadService : Service() {
         when (action) {
             ACTION_PAUSE -> {
                 if (id > 0) {
-                    paused = true
+                    pausedJobs.add(id)
                     db.setJobStatus(id, Jobs.PAUSED)
-                    dropConnections()
+                    dropConnections(id)
                 }
             }
 
             ACTION_RESUME -> {
                 if (id > 0) {
+                    pausedJobs.remove(id)
+                    cancelledJobs.remove(id)
                     db.setJobStatus(id, Jobs.QUEUED)
                     ensureRunning()
                 }
             }
 
             ACTION_PAUSE_ALL -> {
+                // Everything that is going stops, and nothing new starts.
+                db.jobs().filter { it.status == Jobs.RUNNING }.forEach { pausedJobs.add(it.id) }
                 db.pauseAll()
-                dropConnections()
+                dropConnections(-1L)
             }
 
             ACTION_RESUME_ALL -> {
+                pausedJobs.clear()
                 db.requeuePaused()
                 ensureRunning()
             }
 
             ACTION_CANCEL -> {
                 if (id > 0) {
-                    cancelled = true
-                    dropConnections()
+                    cancelledJobs.add(id)
+                    dropConnections(id)
                     db.deleteJob(id)
                 }
             }
@@ -257,28 +302,57 @@ class DownloadService : Service() {
         return START_NOT_STICKY
     }
 
+    /**
+     * Starts as many download threads as he allows, up to the number of jobs
+     * waiting. A thread takes one job at a time and stops when the queue is
+     * empty; the service stops itself when the last one is done.
+     */
     private fun ensureRunning() {
-        if (worker?.isAlive == true) return
-        foreground(getString(R.string.app_name), "Starting")
-        worker = Thread {
-            try {
-                while (true) {
-                    val job = db.nextQueued() ?: break
-                    paused = false
-                    cancelled = false
-                    runJob(job)
+        val allowed = Prefs.maxConcurrent.coerceIn(1, 4)
+        synchronized(workers) {
+            workers.removeAll { !it.isAlive }
+            val room = allowed - workers.size
+            if (room <= 0) return
+            foreground(getString(R.string.app_name), "Starting")
+            repeat(room) {
+                val thread = Thread {
+                    aliveWorkers.incrementAndGet()
+                    try {
+                        while (true) {
+                            val job = claim() ?: break
+                            runningJob = job.id
+                            pausedJobs.remove(job.id)
+                            cancelledJobs.remove(job.id)
+                            try {
+                                runJob(job)
+                            } finally {
+                                runningJob = -1L
+                                connections.remove(job.id)
+                            }
+                        }
+                    } catch (e: Throwable) {
+                        // A download thread that dies takes the whole app with it,
+                        // so it is caught here and the reason is kept for Settings.
+                        CrashLog.record(this, "the download queue", e)
+                    } finally {
+                        runningJob = -1L
+                        if (aliveWorkers.decrementAndGet() <= 0) {
+                            stopForegroundCompat()
+                            stopSelf()
+                        }
+                    }
                 }
-            } catch (e: Throwable) {
-                // A download thread that dies takes the whole app with it, so
-                // it is caught here and the reason is kept for Settings.
-                CrashLog.record(this, "the download queue", e)
-            } finally {
-                stopForegroundCompat()
-                stopSelf()
+                workers.add(thread)
+                thread.start()
             }
         }
-        worker?.start()
     }
+
+    /**
+     * One job, taken by one thread only. Reading the next queued job and marking
+     * it running happen together, so two threads cannot take the same file.
+     */
+    private fun claim(): Job? = DownloadQueue.claim(db)
 
     /**
      * Runs one job, and tries again a capped number of times when the failure
@@ -320,8 +394,8 @@ class DownloadService : Service() {
         if (!folder.exists()) folder.mkdirs()
         val temp = File(folder, "${job.id}-${job.name}")
 
-        soundless = false
-        soundlessReason = null
+        clearSoundless()
+        
         val ok = try {
             if (LinkSniffer.isStream(job.url)) downloadStream(job, temp) else downloadFile(job, temp)
         } catch (e: Exception) {
@@ -329,11 +403,11 @@ class DownloadService : Service() {
             false
         }
 
-        if (cancelled) {
+        if (cancelled()) {
             temp.delete()
             return
         }
-        if (paused) {
+        if (paused()) {
             db.setJobStatus(job.id, Jobs.PAUSED)
             return
         }
@@ -349,7 +423,7 @@ class DownloadService : Service() {
         db.setJobStatus(
             job.id,
             Jobs.DONE,
-            if (soundless) "Saved without sound: " + (soundlessReason ?: "the sound track could not be joined") else null
+            if (isSoundless()) "Saved without sound: " + (soundlessReason.get() ?: "the sound track could not be joined") else null
         )
         Prefs.rememberFinished(job.url)
         notifyFinished(job)
@@ -382,14 +456,14 @@ class DownloadService : Service() {
         val latch = CountDownLatch(parts.size)
         var failed = false
         var noRanges = false
-        saveOffsets = { db.saveParts(job.id, parts.map { it.toPart() }) }
+        saveOffsets { db.saveParts(job.id, parts.map { it.toPart() }) }
         val monitor = startMonitor(job, done, total)
 
         parts.forEach { part ->
             Thread {
                 try {
                     var attempts = 0
-                    while (part.done < part.end - part.start + 1 && !paused && !cancelled) {
+                    while (part.done < part.end - part.start + 1 && !paused() && !cancelled()) {
                         val from = part.start + part.done
                         var connection: HttpURLConnection? = null
                         try {
@@ -399,7 +473,7 @@ class DownloadService : Service() {
                                 readTimeout = 20000
                                 instanceFollowRedirects = true
                             }
-                            live.add(connection)
+                            track(connection)
                             connection.connect()
                             val code = connection.responseCode
                             if (code == 429) {
@@ -414,7 +488,7 @@ class DownloadService : Service() {
                             if (code !in 200..299) throw IllegalStateException("Server answered $code")
                             connection.inputStream.use { input ->
                                 val buffer = ByteArray(CHUNK)
-                                while (!paused && !cancelled) {
+                                while (!paused() && !cancelled()) {
                                     val read = input.read(buffer)
                                     if (read > 0) SpeedLimit.account(read)
                                     if (read <= 0) break
@@ -427,7 +501,7 @@ class DownloadService : Service() {
                                 }
                             }
                         } catch (e: ThrottledException) {
-                            if (paused || cancelled) break
+                            if (paused() || cancelled()) break
                             try {
                                 Thread.sleep(e.waitSeconds * 1000L)
                             } catch (ignored: InterruptedException) {
@@ -437,7 +511,7 @@ class DownloadService : Service() {
                             noRanges = true
                             break
                         } catch (e: Exception) {
-                            if (paused || cancelled) break
+                            if (paused() || cancelled()) break
                             attempts++
                             if (attempts > 2) {
                                 failed = true
@@ -450,7 +524,7 @@ class DownloadService : Service() {
                             }
                         } finally {
                             connection?.let {
-                                live.remove(it)
+                                untrack(it)
                                 try {
                                     it.disconnect()
                                 } catch (ignored: Exception) {
@@ -467,14 +541,14 @@ class DownloadService : Service() {
 
         latch.await()
         monitor.interrupt()
-        saveOffsets = null
+        saveOffsets(null)
         try {
             file.close()
         } catch (e: Exception) {
             // already closed
         }
         db.saveParts(job.id, parts.map { it.toPart() })
-        if (paused || cancelled) return false
+        if (paused() || cancelled()) return false
         if (noRanges) {
             // This server will not serve pieces: one connection, from the top.
             connections[job.id] = 1
@@ -502,14 +576,14 @@ class DownloadService : Service() {
                 readTimeout = 20000
                 instanceFollowRedirects = true
             }
-            live.add(connection)
+            track(connection)
             connection.connect()
             if (connection.responseCode !in 200..299) return false
             var written = 0L
             temp.outputStream().use { out ->
                 connection.inputStream.use { input ->
                     val buffer = ByteArray(CHUNK)
-                    while (!paused && !cancelled) {
+                    while (!paused() && !cancelled()) {
                         val read = input.read(buffer)
                         if (read <= 0) break
                         SpeedLimit.account(read)
@@ -520,12 +594,12 @@ class DownloadService : Service() {
                     }
                 }
             }
-            !paused && !cancelled
+            !paused() && !cancelled()
         } catch (e: Exception) {
             false
         } finally {
             connection?.let {
-                live.remove(it)
+                untrack(it)
                 try {
                     it.disconnect()
                 } catch (ignored: Exception) {
@@ -577,21 +651,21 @@ class DownloadService : Service() {
             sound.delete()
             if (join.joined) {
                 picture.delete()
-                return !paused && !cancelled
+                return !paused() && !cancelled()
             }
             // Better the picture without its sound than losing the download, and
             // the row says which of the two happened and why.
-            soundless = true
-            soundlessReason = join.reason
+            markSoundless(null)
+            markSoundless(join.reason)
             try {
                 temp.delete()
             } catch (ignored: Throwable) {
                 // A half written file is no use to anyone.
             }
-            return picture.renameTo(temp) && !paused && !cancelled
+            return picture.renameTo(temp) && !paused() && !cancelled()
         }
 
-        return picture.renameTo(temp) && !paused && !cancelled
+        return picture.renameTo(temp) && !paused() && !cancelled()
     }
 
     /** Downloads one playlist's parts into a single file. */
@@ -604,19 +678,19 @@ class DownloadService : Service() {
     ): Boolean {
         target.outputStream().use { out ->
             segments.forEachIndexed { index, segment ->
-                if (paused || cancelled) return false
+                if (paused() || cancelled()) return false
                 val connection = (URL(resolve(base, segment)).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15000
                     readTimeout = 20000
                     instanceFollowRedirects = true
                 }
-                live.add(connection)
+                track(connection)
                 try {
                     connection.connect()
                     if (connection.responseCode !in 200..299) return false
                     connection.inputStream.use { input ->
                         val buffer = ByteArray(CHUNK)
-                        while (!paused && !cancelled) {
+                        while (!paused() && !cancelled()) {
                             val read = input.read(buffer)
                             if (read <= 0) break
                             SpeedLimit.account(read)
@@ -624,7 +698,7 @@ class DownloadService : Service() {
                         }
                     }
                 } finally {
-                    live.remove(connection)
+                    untrack(connection)
                     try {
                         connection.disconnect()
                     } catch (ignored: Exception) {
@@ -635,7 +709,7 @@ class DownloadService : Service() {
                 foreground(job.name, label + "  ·  " + (index + 1) + " of " + segments.size)
             }
         }
-        return !paused && !cancelled
+        return !paused() && !cancelled()
     }
 
     private fun resolve(base: String, relative: String): String {
@@ -780,7 +854,7 @@ class DownloadService : Service() {
                     lastTime = time
                     db.setJobProgress(job.id, now, total)
                     try {
-                        saveOffsets?.invoke()
+                        saveOffsetsNow()
                     } catch (e: Throwable) {
                         // The offsets are saved again a second later.
                     }
@@ -849,14 +923,38 @@ class DownloadService : Service() {
         }
     }
 
-    private fun dropConnections() {
-        synchronized(live) {
-            live.forEach {
-                try {
-                    it.disconnect()
-                } catch (ignored: Exception) {
-                    // already gone
+    /** Remembers a connection under the job that opened it. */
+    private fun track(connection: HttpURLConnection) {
+        val id = runningJob
+        val list = live.computeIfAbsent(id) { java.util.Collections.synchronizedList(ArrayList()) }
+        list.add(connection)
+    }
+
+    private fun untrack(connection: HttpURLConnection) {
+        val id = runningJob
+        live[id]?.remove(connection)
+    }
+
+    /**
+     * Cuts the connections of one job, or of every job when the id is -1. Pausing
+     * one download must not stop the others.
+     */
+    private fun dropConnections(jobId: Long) {
+        val targets = if (jobId < 0) {
+            live.values.toList()
+        } else {
+            listOfNotNull(live[jobId])
+        }
+        targets.forEach { list ->
+            synchronized(list) {
+                list.forEach {
+                    try {
+                        it.disconnect()
+                    } catch (ignored: Exception) {
+                        // already gone
+                    }
                 }
+                list.clear()
             }
         }
     }
