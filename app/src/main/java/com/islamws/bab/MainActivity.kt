@@ -74,6 +74,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tabCount: TextView
     private var tabsOverlay: FrameLayout? = null
     private var tabsCards: LinearLayout? = null
+
+    /** The list the cards live in: it owns the touch before the sheet can. */
+    private var tabsScroll: ScrollView? = null
     private var tabsCountLine: TextView? = null
     private var tabsOpen = false
     private var pillHidden = false
@@ -1115,6 +1118,12 @@ class MainActivity : AppCompatActivity() {
                 val scroll = ScrollView(this)
                 tabsCards = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 scroll.addView(tabsCards)
+                // A touch that starts on the list never reaches the sheet above
+                // it: the list scrolls, so it takes the gesture first. The pull
+                // down therefore listens on the list itself.
+                scroll.setOnTouchListener(pullDown)
+                tabsCards?.setOnTouchListener(pullDown)
+                tabsScroll = scroll
                 column.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
                 overlay.addView(
@@ -1195,6 +1204,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** The pull that closes the sheet, on the list and on every card. */
+    private val pullDown by lazy {
+        SheetPull(
+            sheet = { tabsOverlay },
+            listScroll = { tabsScroll?.scrollY ?: 0 },
+            thresholdPx = dp(160),
+            onDrag = { down ->
+                val overlay = tabsOverlay
+                if (overlay != null) {
+                    val height = overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+                    val shift = down.coerceIn(0f, height.toFloat())
+                    overlay.translationY = shift
+                    overlay.alpha = (1f - shift / height).coerceIn(0f, 1f)
+                    fanCards((1f - shift / height).coerceIn(0f, 1f))
+                }
+            },
+            onRelease = { close -> finishTabsSheet(close) }
+        )
+    }
+
     private val sheetDrag = object : View.OnTouchListener {
         private var startY = 0f
         private var moving = false
@@ -1255,12 +1284,13 @@ class MainActivity : AppCompatActivity() {
             val label = Urls.displayName(raw, host).ifEmpty { "New tab" }
             val sub = Urls.prettyReadable(tab.web.url).ifEmpty { "Empty tab" }
             val icon = tab.icon ?: Favicons.cached(this, host) ?: Favicons.letter(host, 48)
-            cards.addView(
-                tabCard(label, sub, host, icon, index == current, tab.pinned) {
-                    selectTab(index)
-                    closeTabsSheet()
-                }
-            )
+            val card = tabCard(label, sub, host, icon, index == current, tab.pinned) {
+                selectTab(index)
+                closeTabsSheet()
+            }
+            // A card is clickable, so it consumes the touch before the list does.
+            card.setOnTouchListener(pullDown)
+            cards.addView(card)
         }
         cards.addView(
             newTabCard {
