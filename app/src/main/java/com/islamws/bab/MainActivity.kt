@@ -586,7 +586,7 @@ class MainActivity : AppCompatActivity() {
         }
         web.setDownloadListener(DownloadListener { u, ua, cd, mime, len ->
             try {
-                askDownload(u, ua, cd, mime, len, startedByTap = tappedRecently())
+                askDownload(u, ua, cd, mime, len, startedByTap = touchedThisPage())
             } catch (e: Throwable) {
                 toast("Bab could not take that link.")
             }
@@ -1740,8 +1740,13 @@ class MainActivity : AppCompatActivity() {
         findWrap.visibility = View.GONE
     }
 
-    /** A tap in the last few seconds: the download is his, not the page's. */
-    private fun tappedRecently(): Boolean = System.currentTimeMillis() - lastTouchAt < 4000L
+    /**
+     * Whether he has touched this page at all. A download after a touch on the
+     * page is his; one that arrives on a page he has never touched is the
+     * page's own doing. Being generous here is the safe direction: a card he
+     * did not need is a nuisance, a tap that does nothing is a broken app.
+     */
+    private fun touchedThisPage(): Boolean = lastTouchAt > 0L
 
     private fun askDownload(
         url: String,
@@ -1788,7 +1793,7 @@ class MainActivity : AppCompatActivity() {
             DownloadPrompt.ask(
                 this,
                 name = Urls.displayName(name, Urls.host(url)),
-                subtitle = "Download this file?",
+                subtitle = if (already) "You already have this one. Download it again?" else "Download this file?",
                 size = sizeLabel(length),
                 onCopy = { copy(url) }
             ) { startDownload(url, userAgent, mime, name) }
@@ -1942,6 +1947,8 @@ class MainActivity : AppCompatActivity() {
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
             dismissPrompt()
+            // A new page starts with no touch of his on it.
+            lastTouchAt = 0L
             super.onPageStarted(view, url, favicon)
             try {
                 val tab = tabOf(view) ?: return

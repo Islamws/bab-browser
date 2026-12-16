@@ -79,27 +79,33 @@ class SavedFileTest {
     }
 
     @Test
-    fun theQuestionIsNeverAskedForAFileHeAlreadyHas() {
-        // Already downloaded, question on, he tapped it: still nothing to ask.
-        assertEquals(DownloadAsk.Choice.SKIP, DownloadAsk.decide(true, true, true))
-        assertEquals(DownloadAsk.Choice.SKIP, DownloadAsk.decide(true, true, false))
-        assertEquals(DownloadAsk.Choice.SKIP, DownloadAsk.decide(true, false, true))
-    }
-
-    @Test
-    fun aDownloadThePageStartedByItselfIsNotHis() {
-        assertEquals(DownloadAsk.Choice.SKIP, DownloadAsk.decide(false, true, false))
-    }
-
-    @Test
-    fun turningTheQuestionOffStartsTheFile() {
+    fun hisTapAlwaysDoesSomething() {
+        // Already downloaded or not, his tap asks, or starts when the question is off.
+        assertEquals(DownloadAsk.Choice.ASK, DownloadAsk.decide(true, true, true))
+        assertEquals(DownloadAsk.Choice.ASK, DownloadAsk.decide(false, true, true))
+        assertEquals(DownloadAsk.Choice.START, DownloadAsk.decide(true, false, true))
         assertEquals(DownloadAsk.Choice.START, DownloadAsk.decide(false, false, true))
+    }
+
+    @Test
+    fun aDownloadThePageStartedByItselfIsSilent() {
+        assertEquals(DownloadAsk.Choice.SKIP, DownloadAsk.decide(false, true, false))
+        assertEquals(DownloadAsk.Choice.SKIP, DownloadAsk.decide(true, true, false))
+        // Unless he turned the question off: then the page's own download runs.
         assertEquals(DownloadAsk.Choice.START, DownloadAsk.decide(false, false, false))
     }
 
     @Test
-    fun onlyHisTapOnANewFileAsks() {
-        assertEquals(DownloadAsk.Choice.ASK, DownloadAsk.decide(false, true, true))
+    fun aTapIsNeverSwallowed() {
+        // The rule that matters: no combination of the other two makes his tap silent.
+        listOf(true, false).forEach { already ->
+            listOf(true, false).forEach { ask ->
+                assertTrue(
+                    "his tap was swallowed: already=" + already + " ask=" + ask,
+                    DownloadAsk.decide(already, ask, true) != DownloadAsk.Choice.SKIP
+                )
+            }
+        }
     }
 
     @Test

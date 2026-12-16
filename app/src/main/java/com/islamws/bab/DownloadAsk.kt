@@ -20,10 +20,15 @@ object DownloadAsk {
         ASK
     }
 
+    /**
+     * A tap of his is never swallowed: it either asks or starts. Silence is
+     * only for what he did not ask for - a download the page started by itself,
+     * and only when it is a file he already has or when the question is on.
+     */
     fun decide(alreadyDownloaded: Boolean, askEnabled: Boolean, startedByTap: Boolean): Choice = when {
+        startedByTap -> if (askEnabled) Choice.ASK else Choice.START
         alreadyDownloaded -> Choice.SKIP
-        !askEnabled -> Choice.START
-        !startedByTap -> Choice.SKIP
-        else -> Choice.ASK
+        askEnabled -> Choice.SKIP
+        else -> Choice.START
     }
 }
