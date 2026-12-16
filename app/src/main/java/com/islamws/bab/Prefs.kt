@@ -64,6 +64,16 @@ object Prefs {
         get() = sp.getBoolean("mixed_all", false)
         set(value) = sp.edit().putBoolean("mixed_all", value).apply()
 
+    /** When the ad lists were last fetched; 0 when never. */
+    var adsUpdatedAt: Long
+        get() = sp.getLong("ads_updated", 0L)
+        set(value) = sp.edit().putLong("ads_updated", value).apply()
+
+    /** Stop popups and jumps to other sites unless he tapped a real link. */
+    var popupGuard: Boolean
+        get() = sp.getBoolean("popup_guard", true)
+        set(value) = sp.edit().putBoolean("popup_guard", value).apply()
+
     var adsEnabled: Boolean
         get() = sp.getBoolean("ads", false)
         set(value) = sp.edit().putBoolean("ads", value).apply()

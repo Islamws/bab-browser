@@ -134,7 +134,11 @@ class MainActivity : AppCompatActivity() {
     private var fullscreenView: View? = null
     private var desktopUa: String = ""
     private var mobileUa: String = ""
-    private var ads: Ads.Engine? = null
+    /** Popups and jumps to ad sites the shield stopped on this page. */
+    @Volatile private var popupsStopped = 0
+    @Volatile private var lastStoppedPopup: String? = null
+    private var shieldScriptKey: String? = null
+    private var shieldScriptCode: String? = null
     private var blockedHere = 0
 
     private inner class Tab(val id: Int) {
@@ -148,6 +152,12 @@ class MainActivity : AppCompatActivity() {
         /** The extensions added at the very start of every page in this tab. */
         var startScript: ScriptHandler? = null
         var extensionsRevision: Int = -1
+        /** The shield's hiding rules, added at the start of every page. */
+        var shieldScript: ScriptHandler? = null
+        var shieldKey: String? = null
+        /** Whether his last tap on this page was on a real link, and when. */
+        @Volatile var tapOnLink: Boolean = false
+        @Volatile var tapAt: Long = 0L
     }
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
@@ -197,6 +207,9 @@ class MainActivity : AppCompatActivity() {
         Prefs.init(this)
         db = Db.get(this)
         setContentView(R.layout.activity_main)
+        // The ad lists are read, and fetched when a week old, away from the
+        // screen; tabs pick them up when they are ready.
+        warmShield()
 
         backdrop = findViewById(R.id.backdrop)
         webContainer = findViewById(R.id.webContainer)
@@ -594,6 +607,7 @@ class MainActivity : AppCompatActivity() {
         wirePasswords(web)
         tab.web = web
         refreshStartScript(tab)
+        refreshShield(tab)
         // A tap on the page is what makes a download his. The page can start one
         // by itself on every load, and that must not put a card in front of him.
         web.setOnTouchListener { _, event ->
@@ -601,6 +615,19 @@ class MainActivity : AppCompatActivity() {
                 event.actionMasked == MotionEvent.ACTION_UP
             ) {
                 lastTouchAt = System.currentTimeMillis()
+            }
+            if (event.actionMasked == MotionEvent.ACTION_UP) {
+                // Whether the finger came up on a real link: a popup that
+                // follows a tap on a link is his, one that follows a tap on
+                // the video or on empty page is the page's.
+                val type = try {
+                    web.hitTestResult?.type ?: 0
+                } catch (e: Throwable) {
+                    0
+                }
+                tab.tapOnLink = type == WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                    type == WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE
+                tab.tapAt = System.currentTimeMillis()
             }
             false
         }
@@ -951,12 +978,32 @@ class MainActivity : AppCompatActivity() {
             "Stopped on this page",
             sub = if (blockedHere == 0) "Nothing yet" else blockedHere.toString() + " requests"
         ) {}
+        if (Prefs.adsEnabled) {
+            sheet.row(
+                "Popups and ad jumps stopped",
+                sub = if (popupsStopped == 0) "None yet" else popupsStopped.toString()
+            ) {}
+            lastStoppedPopup?.let { last ->
+                sheet.row("Open the last one anyway", sub = Urls.pretty(last).take(60)) {
+                    newTab(last)
+                }
+            }
+            sheet.row(
+                "Popup guard",
+                sub = if (Prefs.popupGuard) "On: a popup opens only after a tap on a link" else "Off: only listed ad sites are stopped"
+            ) {
+                Prefs.popupGuard = !Prefs.popupGuard
+                toast(if (Prefs.popupGuard) "Popup guard on" else "Popup guard off")
+                showShield(host)
+            }
+        }
         if (Prefs.adsEnabled && host.isNotEmpty()) {
             sheet.row(
                 "Ads on " + host,
                 sub = if (Prefs.adsOffFor(host)) "Off here" else "On here"
             ) {
                 Prefs.setAdsOffFor(host, !Prefs.adsOffFor(host))
+                tabs.forEach { refreshShield(it) }
                 currentTab()?.web?.reload()
             }
         }
@@ -1524,12 +1571,25 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val engine = adsEngine()
-        if (engine.size == 0) {
-            toast("Update the lists in Settings first")
-            return
-        }
         Prefs.adsEnabled = true
         blockedHere = 0
+        popupsStopped = 0
+        if (engine.size == 0) {
+            // The lists are fetched the first time, not left to him to find.
+            toast("Getting the ad lists…")
+            warmShield(forceFetch = true) {
+                val count = adsEngine().size
+                if (count == 0) {
+                    Prefs.adsEnabled = false
+                    toast("Bab could not fetch the ad lists. Check the connection and try again.")
+                } else {
+                    toast("Ad blocking on")
+                    currentTab()?.web?.reload()
+                }
+            }
+            return
+        }
+        tabs.forEach { refreshShield(it) }
         toast("Ad blocking on")
         currentTab()?.web?.reload()
     }
@@ -1623,14 +1683,88 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun adsEngine(): Ads.Engine {
-        ads?.let { return it }
-        synchronized(this) {
-            ads?.let { return it }
-            val engine = Ads.load(this)
-            ads = engine
-            return engine
+    private fun adsEngine(): Ads.Engine = Ads.engine(this)
+
+    /** True when the shield works on this site. */
+    private fun shieldOn(host: String): Boolean =
+        Prefs.adsEnabled && host.isNotEmpty() && !Prefs.adsOffFor(host)
+
+    /** Two hosts are the same site when one is the other or a subdomain of it. */
+    private fun sameSite(a: String, b: String): Boolean {
+        if (a.isEmpty() || b.isEmpty()) return false
+        return a == b || a.endsWith(".$b") || b.endsWith(".$a")
+    }
+
+    /**
+     * Puts this tab's page-start hiding rules in step with the shield: on or
+     * off, the sites it is off for, and the lists themselves.
+     */
+    private fun refreshShield(tab: Tab) {
+        val cosmetic = Ads.cosmeticIfLoaded()
+        val off = Prefs.adsOffForSet()
+        val key = Ads.revision.toString() + "|" + Prefs.adsEnabled + "|" + (cosmetic != null) + "|" +
+            off.sorted().joinToString(",")
+        if (tab.shieldKey == key) return
+        tab.shieldKey = key
+        try {
+            tab.shieldScript?.remove()
+            tab.shieldScript = null
+            if (!Prefs.adsEnabled || cosmetic == null) return
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+            if (shieldScriptKey != key) {
+                shieldScriptCode = cosmetic.documentStartScript(off)
+                shieldScriptKey = key
+            }
+            val code = shieldScriptCode ?: return
+            tab.shieldScript = WebViewCompat.addDocumentStartJavaScript(tab.web, code, setOf("*"))
+        } catch (e: Throwable) {
+            CrashLog.record(this, "adding the shield to a tab", e)
         }
+    }
+
+    /** The hiding rules for this one site, and the generic ones where the WebView is too old to add them early. */
+    private fun hideOnPage(view: WebView, url: String?) {
+        try {
+            val host = Urls.host(url)
+            if (!shieldOn(host)) return
+            val cosmetic = Ads.cosmeticIfLoaded() ?: return
+            val early = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)
+            val code = cosmetic.pageScript(host, withGeneric = !early) ?: return
+            view.evaluateJavascript(code, null)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "hiding ads on a page", e)
+        }
+    }
+
+    /**
+     * Reads the lists on a background thread, fetches them when they are
+     * missing or a week old, then brings every tab in step.
+     */
+    private fun warmShield(forceFetch: Boolean = false, then: (() -> Unit)? = null) {
+        val app = applicationContext
+        Thread {
+            try {
+                if (forceFetch || (Prefs.adsEnabled && (Ads.stale() || !Ads.rulesFile(app).exists()))) {
+                    Ads.update(app)
+                }
+                Ads.engine(app)
+                Ads.cosmetic(app)
+            } catch (e: Throwable) {
+                CrashLog.record(app, "getting the ad lists ready", e)
+            }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                tabs.forEach { refreshShield(it) }
+                then?.invoke()
+            }
+        }.start()
+    }
+
+    /** A popup or a jump the shield stopped, remembered so he can still open it. */
+    private fun notePopupStopped(target: String) {
+        popupsStopped++
+        lastStoppedPopup = target
+        refreshChromeSoon()
     }
 
     private fun kindOf(request: WebResourceRequest): String {
@@ -2096,6 +2230,7 @@ class MainActivity : AppCompatActivity() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             return try {
                 val url = request.url.toString()
+                if (request.isForMainFrame && stopAdJump(view, url)) return true
                 if (request.isForMainFrame && Extensions.looksLikeScript(url)) {
                     ExtensionPrompt.offerFromUrl(this@MainActivity, url, view.settings.userAgentString) {
                         onExtensionsChanged()
@@ -2158,6 +2293,7 @@ class MainActivity : AppCompatActivity() {
                 view.evaluateJavascript(WebScripts.LONGPRESS_JS, null)
                 view.evaluateJavascript(WebScripts.PASSWORDS_JS, null)
                 runExtensions(view, url, atStart = true)
+                hideOnPage(view, url)
                 if (view === currentTab()?.web) {
                     progress.progress = 0
                     progress.visibility = View.VISIBLE
@@ -2192,6 +2328,7 @@ class MainActivity : AppCompatActivity() {
             view.evaluateJavascript(WebScripts.LONGPRESS_JS, null)
             view.evaluateJavascript(WebScripts.PASSWORDS_JS, null)
             runExtensions(view, url, atStart = false)
+            hideOnPage(view, url)
             collectLinks(view)
             if (tab.icon == null) {
                 val siteHost = Urls.host(url)
@@ -2313,7 +2450,13 @@ class MainActivity : AppCompatActivity() {
                     ): Boolean {
                         val target = request.url.toString()
                         Playback.popup(target, isUserGesture)
-                        if (isUserGesture && target.startsWith("http")) newTab(target)
+                        if (isUserGesture && target.startsWith("http")) {
+                            if (popupIsAd(view, target)) {
+                                notePopupStopped(target)
+                            } else {
+                                newTab(target)
+                            }
+                        }
                         seen.destroy()
                         return true
                     }
@@ -2599,8 +2742,38 @@ class MainActivity : AppCompatActivity() {
         tabs.forEach { tab ->
             if (tab.web.settings.mixedContentMode != mode) tab.web.settings.mixedContentMode = mode
             refreshStartScript(tab)
+            refreshShield(tab)
         }
         if (currentTab() != null) updateChrome()
+    }
+
+    /**
+     * True when a window the page wants to open is an ad: the lists name its
+     * site, or, with the popup guard on, it goes to another site and his last
+     * tap was not on a link (the "tap anywhere" popups of streaming sites).
+     */
+    private fun popupIsAd(view: WebView, target: String): Boolean {
+        val tab = tabOf(view) ?: return false
+        val host = Urls.host(tab.web.url ?: tab.url)
+        if (!shieldOn(host)) return false
+        val targetHost = Urls.host(target)
+        if (sameSite(host, targetHost)) return false
+        if (adsEngine().blocksPopup(target, host)) return true
+        if (!Prefs.popupGuard) return false
+        val recentLinkTap = tab.tapOnLink && System.currentTimeMillis() - tab.tapAt < 3000
+        return !recentLinkTap
+    }
+
+    /** Stops the whole tab being sent to an advertising site. */
+    private fun stopAdJump(view: WebView, url: String): Boolean {
+        val host = Urls.host(view.url)
+        if (!shieldOn(host)) return false
+        val target = Urls.host(url)
+        if (sameSite(host, target)) return false
+        if (!adsEngine().blocksPopup(url, host)) return false
+        notePopupStopped(url)
+        toast("Bab stopped a jump to an ad site")
+        return true
     }
 
     /** An extension was added or changed from inside the browser. */

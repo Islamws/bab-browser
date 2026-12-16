@@ -24,11 +24,33 @@ object Ads {
         val types: Set<String>,
         val thirdParty: Boolean?,
         val domains: List<String>,
-        val excludedDomains: List<String>
+        val excludedDomains: List<String>,
+        /** A word the address must contain for this rule to match, if there is one. */
+        val token: String? = null,
+        /** Only for windows a page opens ($popup), never for what a page loads. */
+        val popupOnly: Boolean = false
     )
+
+    /** The words an address is made of, the same way a rule's token is cut. */
+    fun tokensOf(url: String): Set<String> {
+        val out = HashSet<String>()
+        val lower = url.lowercase()
+        var startAt = -1
+        for (i in 0..lower.length) {
+            val c = if (i < lower.length) lower[i] else ' '
+            val word = (c in 'a'..'z') || (c in '0'..'9') || c == '%'
+            if (word && startAt < 0) startAt = i
+            if (!word && startAt >= 0) {
+                out.add(lower.substring(startAt, i))
+                startAt = -1
+            }
+        }
+        return out
+    }
 
     class Engine {
         private val hostRules = HashMap<String, MutableList<Rule>>()
+        private val tokenRules = HashMap<String, MutableList<Rule>>()
         private val otherRules = ArrayList<Rule>()
 
         /** The lines this engine was built from, so it can be written back out. */
@@ -48,20 +70,43 @@ object Ads {
 
         fun add(rule: Rule) {
             val host = rule.hostOnly
-            if (host != null && rule.types.isEmpty() && rule.thirdParty == null &&
+            if (host != null && rule.types.isEmpty() && rule.thirdParty == null && !rule.popupOnly &&
                 rule.domains.isEmpty() && rule.excludedDomains.isEmpty()
             ) {
                 hostRules.getOrPut(host) { ArrayList() }.add(rule)
+            } else if (rule.token != null) {
+                tokenRules.getOrPut(rule.token) { ArrayList() }.add(rule)
             } else {
                 otherRules.add(rule)
             }
         }
 
-        val size: Int get() = otherRules.size + hostRules.values.sumOf { it.size }
+        val size: Int
+            get() = otherRules.size + hostRules.values.sumOf { it.size } + tokenRules.values.sumOf { it.size }
+
+        /**
+         * Every rule that could match this address: the ones for its host and
+         * the domains above it, the ones whose word appears in it, and the few
+         * that have no word to be found by.
+         */
+        private fun candidates(url: String, host: String, block: (Rule) -> Unit) {
+            if (host.isNotEmpty()) {
+                var probe = host
+                while (true) {
+                    hostRules[probe]?.forEach(block)
+                    val dot = probe.indexOf('.')
+                    if (dot < 0) break
+                    probe = probe.substring(dot + 1)
+                }
+            }
+            tokensOf(url).forEach { word -> tokenRules[word]?.forEach(block) }
+            otherRules.forEach(block)
+        }
 
         /**
          * True when the request should be stopped. The page's own address is
-         * never blocked, so a site can not be knocked out by a bad rule.
+         * never blocked, so a site can not be knocked out by a bad rule. An
+         * exception that matches always wins over a rule that blocks.
          */
         fun blocks(url: String, pageHost: String, type: String): Boolean {
             if (pageHost.isEmpty()) return false
@@ -69,25 +114,40 @@ object Ads {
             val host = Urls.host(url)
             if (host.isNotEmpty() && host == pageHost) return false
             val thirdParty = host.isNotEmpty() && host != pageHost
-
             var blocked = false
-            if (host.isNotEmpty()) {
-                var probe = host
-                while (true) {
-                    hostRules[probe]?.forEach { rule ->
-                        if (matches(rule, thirdParty, type, pageHost)) blocked = !rule.exception
-                    }
-                    val dot = probe.indexOf('.')
-                    if (dot < 0) break
-                    probe = probe.substring(dot + 1)
-                }
+            var allowed = false
+            candidates(url, host) { rule ->
+                if (allowed || rule.popupOnly) return@candidates
+                // Once something blocks, only exceptions are worth testing.
+                if (blocked && !rule.exception) return@candidates
+                if (!rule.regex.containsMatchIn(url)) return@candidates
+                if (!matches(rule, thirdParty, type, pageHost)) return@candidates
+                if (rule.exception) allowed = true else blocked = true
             }
-            otherRules.forEach { rule ->
-                if (rule.regex.containsMatchIn(url) && matches(rule, thirdParty, type, pageHost)) {
-                    blocked = !rule.exception
-                }
+            return blocked && !allowed
+        }
+
+        /**
+         * True when a window the page opens, or a jump of the whole tab to
+         * another site, goes to an advertising address: a $popup rule names
+         * it, or its host is a known advertising server.
+         */
+        fun blocksPopup(url: String, pageHost: String): Boolean {
+            if (!url.startsWith("http")) return false
+            val host = Urls.host(url)
+            if (host.isEmpty() || host == pageHost) return false
+            var blocked = false
+            var allowed = false
+            candidates(url, host) { rule ->
+                if (allowed) return@candidates
+                val applies = rule.popupOnly || (rule.hostOnly != null && rule.types.isEmpty() && rule.domains.isEmpty())
+                if (!applies) return@candidates
+                if (!rule.regex.containsMatchIn(url)) return@candidates
+                if (rule.domains.isNotEmpty() && rule.domains.none { pageHost == it || pageHost.endsWith(".$it") }) return@candidates
+                if (rule.excludedDomains.any { pageHost == it || pageHost.endsWith(".$it") }) return@candidates
+                if (rule.exception) allowed = true else blocked = true
             }
-            return blocked
+            return blocked && !allowed
         }
 
         private fun matches(rule: Rule, thirdParty: Boolean, type: String, pageHost: String): Boolean {
@@ -127,6 +187,7 @@ object Ads {
         }
 
         val types = LinkedHashSet<String>()
+        var popup = false
         var thirdParty: Boolean? = null
         val domains = ArrayList<String>()
         val excluded = ArrayList<String>()
@@ -145,7 +206,10 @@ object Ads {
                         types.add(item)
                     item.startsWith("~") && item.substring(1) in setOf("script", "image", "stylesheet", "object", "xmlhttprequest", "subdocument", "media", "font", "other") ->
                         types.add(item.substring(1))
-                    item == "popup" || item == "~popup" || item == "document" || item == "~document" -> Unit
+                    item == "popup" -> popup = true
+                    item == "~popup" || item == "document" || item == "~document" -> Unit
+                    // Cosmetic switches; read by the cosmetic part, nothing to block here.
+                    item == "generichide" || item == "elemhide" || item == "ghide" || item == "ehide" -> return null
                     else -> return null
                 }
             }
@@ -155,7 +219,59 @@ object Ads {
 
         val hostOnly = hostOnly(pattern)
         val regex = toRegex(pattern) ?: return null
-        return Rule(regex, hostOnly, exception, types, thirdParty, domains, excluded)
+        // A rule that names other kinds as well as popup is kept for those
+        // kinds; one that names only popup applies to windows alone.
+        val popupOnly = popup && types.isEmpty()
+        return Rule(regex, hostOnly, exception, types, thirdParty, domains, excluded, tokenOf(pattern), popupOnly)
+    }
+
+    /**
+     * The longest word in a pattern that any address it matches must contain
+     * whole. A word next to a `*`, or at an unanchored end, may be part of a
+     * longer word in the address, so it does not count.
+     */
+    fun tokenOf(pattern: String): String? {
+        var body = pattern.lowercase()
+        var leftAnchored = false
+        if (body.startsWith("||")) {
+            body = body.substring(2)
+            leftAnchored = true
+        } else if (body.startsWith("|")) {
+            body = body.substring(1)
+            leftAnchored = true
+        }
+        var rightAnchored = false
+        if (body.endsWith("|")) {
+            body = body.substring(0, body.length - 1)
+            rightAnchored = true
+        }
+        if (body.startsWith("/") && body.endsWith("/") && body.length > 2) return null
+        var best: String? = null
+        var i = 0
+        while (i < body.length) {
+            val c = body[i]
+            val word = (c in 'a'..'z') || (c in '0'..'9') || c == '%'
+            if (!word) {
+                i++
+                continue
+            }
+            var j = i
+            while (j < body.length) {
+                val d = body[j]
+                if (!((d in 'a'..'z') || (d in '0'..'9') || d == '%')) break
+                j++
+            }
+            val before = if (i == 0) (if (leftAnchored) '|' else '*') else body[i - 1]
+            val after = if (j == body.length) (if (rightAnchored) '|' else '*') else body[j]
+            val candidate = body.substring(i, j)
+            if (before != '*' && after != '*' && candidate.length >= 3 &&
+                (best == null || candidate.length > best.length)
+            ) {
+                best = candidate
+            }
+            i = j
+        }
+        return best
     }
 
     /** A plain "||site^" rule can be matched by host name alone, which is fast. */
@@ -222,6 +338,12 @@ object Ads {
             "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext",
             "https://pgl.yoyo.org/adservers/",
             "A long running host list of advertising servers."
+        ),
+        Source(
+            "Liste AR",
+            "https://easylist-downloads.adblockplus.org/Liste_AR.txt",
+            "https://github.com/easylist/listear",
+            "Ads on Arabic sites, made to go with EasyList."
         )
     )
 
@@ -232,6 +354,53 @@ object Ads {
     }
 
     fun rulesFile(ctx: android.content.Context): File = File(folder(ctx), "rules.txt")
+
+    fun cosmeticFile(ctx: android.content.Context): File = File(folder(ctx), "cosmetic.txt")
+
+    /** Goes up every time the lists are fetched again, so open tabs pick them up. */
+    @Volatile
+    var revision: Int = 0
+        private set
+
+    @Volatile
+    private var sharedEngine: Engine? = null
+
+    @Volatile
+    private var sharedCosmetic: Cosmetic? = null
+
+    /** The blocking rules, read once and shared by every tab. */
+    fun engine(ctx: android.content.Context): Engine {
+        sharedEngine?.let { return it }
+        synchronized(this) {
+            sharedEngine?.let { return it }
+            val loaded = load(ctx)
+            sharedEngine = loaded
+            return loaded
+        }
+    }
+
+    /** The hiding rules, read once and shared by every tab. */
+    fun cosmetic(ctx: android.content.Context): Cosmetic {
+        sharedCosmetic?.let { return it }
+        synchronized(this) {
+            sharedCosmetic?.let { return it }
+            val file = cosmeticFile(ctx)
+            val loaded = try {
+                if (file.exists()) file.useLines { Cosmetic.parse(it) } else Cosmetic()
+            } catch (e: Exception) {
+                Cosmetic()
+            }
+            sharedCosmetic = loaded
+            return loaded
+        }
+    }
+
+    /** The hiding rules if they have been read already; never reads on the caller's thread. */
+    fun cosmeticIfLoaded(): Cosmetic? = sharedCosmetic
+
+        /** True when the lists have never been fetched or are more than a week old. */
+    fun stale(): Boolean =
+        System.currentTimeMillis() - Prefs.adsUpdatedAt > 7L * 24 * 60 * 60 * 1000
 
     /** What the app shows about the lists it is using. */
     fun notes(ctx: android.content.Context): List<String> {
@@ -250,6 +419,7 @@ object Ads {
      */
     fun update(ctx: android.content.Context): Pair<Int, String> {
         val engine = Engine()
+        val cosmetic = Cosmetic()
         val notes = ArrayList<String>()
         val failures = ArrayList<String>()
         sources.forEach { source ->
@@ -265,17 +435,31 @@ object Ads {
             notes.add("  ${licence ?: "The list itself does not state a licence line; see the address above."}")
             notes.add("  Last modified: " + (lines.firstOrNull { it.startsWith("!") && it.contains("Last modified", true) }
                 ?.removePrefix("!")?.trim() ?: "not stated"))
-            engine.addAll(parse(lines.asSequence()))
+            lines.forEach { line ->
+                engine.addLine(line)
+                cosmetic.addLine(line)
+            }
         }
+        // A fetch where every list failed keeps what was there before.
+        if (failures.size == sources.size) return engine(ctx).size to "Could not fetch any list"
         val rules = rulesFile(ctx)
         rules.bufferedWriter().use { writer ->
             engine.dump().forEach { writer.write(it + "\n") }
         }
+        cosmeticFile(ctx).bufferedWriter().use { writer ->
+            cosmetic.raw.forEach { writer.write(it + "\n") }
+        }
         File(folder(ctx), "notes.txt").bufferedWriter().use { writer ->
             notes.forEach { writer.write(it + "\n") }
         }
+        synchronized(this) {
+            sharedEngine = engine
+            sharedCosmetic = cosmetic
+            revision++
+        }
+        Prefs.adsUpdatedAt = System.currentTimeMillis()
         val message = if (failures.isEmpty()) "Lists updated" else "Could not fetch: " + failures.joinToString(", ")
-        return engine.size to message
+        return (engine.size + cosmetic.size) to message
     }
 
     fun load(ctx: android.content.Context): Engine {
