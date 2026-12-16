@@ -1954,6 +1954,14 @@ class MainActivity : AppCompatActivity() {
             sheet.show()
             return
         }
+        // The same file still in the list, unfinished: asking again here is how
+        // one episode ends up five times in Downloads, each copy refused.
+        val pending = SavedFile.unfinishedFor(db.jobs(), url, name)
+        if (pending.isNotEmpty()) {
+            if (!startedByTap && !explicit) return
+            sameFilePending(url, userAgent, mime, name, pending)
+            return
+        }
         // He picked this from a menu of his own: no question, no skipping.
         if (explicit) {
             startDownload(url, userAgent, mime, name)
@@ -1979,6 +1987,32 @@ class MainActivity : AppCompatActivity() {
                 onCopy = { copy(url) }
             ) { startDownload(url, userAgent, mime, name) }
         )
+    }
+
+    /** This file is in Downloads already and not finished: he says what to do with it. */
+    private fun sameFilePending(url: String, userAgent: String?, mime: String?, name: String, pending: List<Job>) {
+        try {
+            val sheet = Panel.sheet(this)
+            sheet.title("Already in your downloads")
+            val copies = if (pending.size == 1) "the unfinished copy" else "the ${pending.size} unfinished copies"
+            sheet.row("Start fresh", sub = "Removes $copies and downloads it again with this link") {
+                pending.forEach { job ->
+                    DownloadService.cancel(this, job.id)
+                    db.deleteJob(job.id)
+                }
+                startDownload(url, userAgent, mime, name)
+            }
+            sheet.row("Show downloads", sub = "Nothing new is added") {
+                startActivity(Intent(this, DownloadsActivity::class.java))
+            }
+            sheet.row("Add another copy", sub = "Keeps $copies as they are") {
+                startDownload(url, userAgent, mime, name)
+            }
+            sheet.show()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "asking about a file already in Downloads", e)
+            startDownload(url, userAgent, mime, name)
+        }
     }
 
     /** One prompt at a time, and it forgets itself when it goes. */
