@@ -74,6 +74,16 @@ object Prefs {
         get() = sp.getInt("connections", 0)
         set(value) = sp.edit().putInt("connections", value).apply()
 
+    /** The sites he put on the new-tab page, one address per line. */
+    var shortcuts: String
+        get() = sp.getString("shortcuts", "") ?: ""
+        set(value) = sp.edit().putString("shortcuts", value).apply()
+
+    /** Whether the new-tab page shows the clock widget. */
+    var showClock: Boolean
+        get() = sp.getBoolean("show_clock", true)
+        set(value) = sp.edit().putBoolean("show_clock", value).apply()
+
     /** How a tab is drawn, one of TabStyles. */
     var tabStyle: Int
         get() = sp.getInt("tab_style", TabStyles.CHIP)

@@ -76,6 +76,7 @@ class MainActivity : AppCompatActivity() {
     private var tabsCountLine: TextView? = null
     private var tabsOpen = false
     private var pillHidden = false
+    private var newTabPage: NewTabPage? = null
     private lateinit var backButton: ImageView
     private lateinit var bottomColumn: LinearLayout
     private lateinit var findWrap: LinearLayout
@@ -487,7 +488,9 @@ class MainActivity : AppCompatActivity() {
             tabCount.text = letter
             tabCount.contentDescription = tabs.size.toString() + " tabs"
         } else {
-            tabCount.text = tabs.size.toString()
+            val blank = currentTab()?.web?.url.isNullOrBlank() || currentTab()?.web?.url == "about:blank"
+        if (blank) showNewTabPage() else hideNewTabPage()
+        tabCount.text = tabs.size.toString()
             tabCount.contentDescription = tabs.size.toString() + " tabs"
         }
         backButton.alpha = if (tab.web.canGoBack()) 1f else 0.35f
@@ -840,6 +843,69 @@ class MainActivity : AppCompatActivity() {
             }
             return false
         }
+    }
+
+    /** The new-tab page, shown whenever the tab has nothing loaded. */
+    private fun showNewTabPage() {
+        try {
+            val page = newTabPage ?: NewTabPage(this).also { built ->
+                webContainer.addView(
+                    built.view(),
+                    FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                )
+                newTabPage = built
+            }
+            page.view().visibility = View.VISIBLE
+            page.start()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "showing the new tab page", e)
+        }
+    }
+
+    private fun hideNewTabPage() {
+        try {
+            newTabPage?.let { page ->
+                page.stop()
+                page.view().visibility = View.GONE
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "hiding the new tab page", e)
+        }
+    }
+
+    /** What the new-tab page shows as shortcuts, in the order he added them. */
+    fun shortcuts(): List<Entry> {
+        return Prefs.shortcuts.split("\n")
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .map { Entry(it, Urls.host(it), 0L) }
+    }
+
+    fun addShortcut(url: String) {
+        val known = shortcuts().map { it.url }
+        if (known.contains(url)) return
+        Prefs.shortcuts = (known + url).joinToString("\n")
+        toast("Added to the new tab page")
+    }
+
+    fun clearShortcuts() {
+        Prefs.shortcuts = ""
+        toast("Shortcuts cleared")
+    }
+
+    fun openUrl(url: String) {
+        load(url)
+    }
+
+    fun openAddressBar() {
+        openAddress()
+    }
+
+    fun toastFor(text: String) {
+        toast(text)
     }
 
     /** The pill gets out of the way when he scrolls down, and comes back up. */
