@@ -320,6 +320,16 @@ class DownloadService : Service() {
         val allowed = Prefs.maxConcurrent.coerceIn(1, 4)
         synchronized(workers) {
             workers.removeAll { !it.isAlive }
+            // Only when no thread of ours is alive: a job that is really running
+            // is left alone, because a long stream piece can go a while without
+            // writing progress.
+            if (workers.isEmpty()) {
+                try {
+                    db.resetStaleRunning(90_000L)
+                } catch (e: Throwable) {
+                    // Nothing to heal.
+                }
+            }
             val room = allowed - workers.size
             if (room <= 0) return
             foreground(getString(R.string.app_name), "Starting")
@@ -348,6 +358,14 @@ class DownloadService : Service() {
                         if (aliveWorkers.decrementAndGet() <= 0) {
                             stopForegroundCompat()
                             stopSelf()
+                        } else {
+                            // Another thread may have taken the last job and left
+                            // work behind it: make sure a thread is free for it.
+                            try {
+                                if (db.hasQueued()) ensureRunning()
+                            } catch (ignored: Throwable) {
+                                // The next command will start it.
+                            }
                         }
                     }
                 }
@@ -861,6 +879,8 @@ class DownloadService : Service() {
         val monitor = Thread {
             var lastBytes = done.get()
             var lastTime = System.currentTimeMillis()
+            var lastSeen = lastBytes
+            var stillSince = lastTime
             try {
                 while (!Thread.currentThread().isInterrupted) {
                     Thread.sleep(1000)
@@ -877,6 +897,21 @@ class DownloadService : Service() {
                     }
                     foreground(job.name, speedLine(now, total, speed))
                     summaryIfBusy()
+                    // A download that has received nothing for a minute is not
+                    // going to start on its own: stop it and say why, rather than
+                    // leaving a row at zero for ever.
+                    if (now != lastSeen) {
+                        lastSeen = now
+                        stillSince = time
+                    } else if (time - stillSince > 60_000L) {
+                        db.setJobStatus(
+                            job.id, Jobs.FAILED,
+                            "Nothing arrived for a minute, so Bab stopped it"
+                        )
+                        cancelledJobs.add(job.id)
+                        dropConnections(job.id)
+                        break
+                    }
                 }
             } catch (e: InterruptedException) {
                 // finished

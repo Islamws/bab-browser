@@ -16,7 +16,7 @@ object JobText {
         else String.format(Locale.US, "%.1f MB", kb / 1024.0)
     }
 
-    fun state(job: Job, connections: Int): String {
+    fun state(job: Job, connections: Int, ahead: Int = 0): String {
         val parts = ArrayList<String>()
         when (job.status) {
             Jobs.RUNNING -> {
@@ -28,6 +28,8 @@ object JobText {
                 }
                 parts.add(
                     when {
+                        // Nothing yet: it is still asking, not downloading.
+                        job.done <= 0L -> "connecting"
                         connections <= 0 -> "downloading"
                         connections == 1 -> "1 connection"
                         else -> "$connections connections"
@@ -35,7 +37,13 @@ object JobText {
                 )
             }
             Jobs.QUEUED -> {
-                parts.add("Waiting in the queue")
+                parts.add(
+                    when {
+                        ahead <= 0 -> "Waiting for the next free slot"
+                        ahead == 1 -> "Waiting in the queue · one ahead of it"
+                        else -> "Waiting in the queue · " + ahead + " ahead of it"
+                    }
+                )
                 if (job.total > 0) parts.add(size(job.total))
             }
             Jobs.PAUSED -> {

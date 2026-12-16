@@ -163,6 +163,13 @@ class DownloadsActivity : AppCompatActivity() {
         }
     }
 
+    /** How many queued downloads are in front of this one. */
+    private fun aheadOf(job: Job): Int {
+        if (job.status != Jobs.QUEUED) return 0
+        val queued = allJobs.filter { it.status == Jobs.QUEUED }.sortedBy { it.created }
+        return queued.indexOfFirst { it.id == job.id }.coerceAtLeast(0)
+    }
+
     /** Every time he set, in one list, each one taken back with a tap. */
     private fun showScheduled() {
         val sheet = Panel.sheet(this)
@@ -680,7 +687,7 @@ class DownloadsActivity : AppCompatActivity() {
                     textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 }
                 row.findViewById<TextView>(R.id.rowSubtitle)?.text =
-                    JobText.state(job, DownloadService.connectionsFor(job.id))
+                    JobText.state(job, DownloadService.connectionsFor(job.id), aheadOf(job))
                 row.findViewById<ImageView>(R.id.rowMore)?.setOnClickListener { showRowMenu(job) }
                 row.findViewById<ImageView>(R.id.rowType)?.setImageResource(JobText.iconFor(job))
                 row.findViewById<TextView>(R.id.rowState)?.text = JobText.stateWord(job)

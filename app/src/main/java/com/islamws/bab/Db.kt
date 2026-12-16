@@ -342,6 +342,24 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         }
     }
 
+    /**
+     * A job marked running that has not moved for a while belongs to a process
+     * that is gone. It goes back in the queue instead of holding the slot for
+     * ever. A job that is really running writes its progress every second, so
+     * its updated time is always fresh.
+     */
+    fun resetStaleRunning(olderThanMillis: Long): Int {
+        return try {
+            val cutoff = System.currentTimeMillis() - olderThanMillis
+            val cv = ContentValues()
+            cv.put("status", Jobs.QUEUED)
+            cv.put("updated", System.currentTimeMillis())
+            writableDatabase.update("jobs", cv, "status = ? AND updated < ?", arrayOf(Jobs.RUNNING, cutoff.toString()))
+        } catch (e: Exception) {
+            0
+        }
+    }
+
     fun hasQueued(): Boolean = try {
         readableDatabase.rawQuery("SELECT 1 FROM jobs WHERE status = ? LIMIT 1", arrayOf(Jobs.QUEUED))
             .use { it.moveToFirst() }
