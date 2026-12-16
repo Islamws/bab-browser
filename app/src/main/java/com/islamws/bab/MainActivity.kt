@@ -1224,6 +1224,9 @@ class MainActivity : AppCompatActivity() {
         finishTabsSheet(false)
     }
 
+    /** True while the tabs screen is up, so other code can tell where he is. */
+    fun tabsScreenShowing(): Boolean = tabsOpen || tabsOverlay?.visibility == View.VISIBLE
+
     private fun showTabs() {
         val sheet = Panel.sheet(this)
         sheet.title("Tabs")
@@ -2107,6 +2110,12 @@ class MainActivity : AppCompatActivity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        // Back from the tabs screen closes that screen and nothing else: he came
+        // from a page, so back takes him to it.
+        if (tabsOpen || tabsOverlay?.visibility == View.VISIBLE) {
+            closeTabsSheet()
+            return
+        }
         if (fullscreenView != null) {
             (currentTab()?.web?.webChromeClient as? BrowserChrome)?.onHideCustomView()
             return
