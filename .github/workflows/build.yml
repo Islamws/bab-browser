@@ -68,7 +68,17 @@ jobs:
           set -e
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk out/bab.apk
+          # The version comes from the apk itself, never from a guess, so the
+          # versioned name below is the build that is actually inside it.
+          VERSION=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 2>/dev/null | head -1)
+          NAME=$("$VERSION" dump badging out/bab.apk | head -1 | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")
+          echo "Building $NAME"
+          cp out/bab.apk "out/bab-$NAME.apk"
+          (cd out && zip -q "bab-$NAME.zip" "bab-$NAME.apk")
           (cd out && zip -q bab-apk.zip bab.apk)
           gh release view apk >/dev/null 2>&1 || gh release create apk \
-            --title "Bab" --notes "Latest Bab build. Download bab-apk.zip and install bab.apk."
-          gh release upload apk out/bab.apk out/bab-apk.zip --clobber
+            --title "Bab" --notes "Latest Bab build. Download the zip named with the version you want."
+          # The stable names stay for old links; the versioned ones have never
+          # been cached anywhere, so they always deliver the build they name.
+          gh release upload apk out/bab.apk out/bab-apk.zip "out/bab-$NAME.apk" "out/bab-$NAME.zip" --clobber
+          echo "Published bab-$NAME.zip and bab-$NAME.apk"
