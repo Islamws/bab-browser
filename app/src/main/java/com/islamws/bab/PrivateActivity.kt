@@ -8,7 +8,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebSettings
-import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
@@ -41,6 +40,9 @@ class PrivateActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
+        // Before this session shows anything, take away whatever an earlier one
+        // may have left: a killed process never ran its own clean-up.
+        PrivateSession.wipe(this)
         setContentView(buildScreen())
         Night.applyBars(this)
 
@@ -165,7 +167,7 @@ class PrivateActivity : AppCompatActivity() {
         column.addView(webHolder, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
 
         hint = TextView(this)
-        hint.text = "Private tab   ·   nothing here is kept"
+        hint.text = "Private tab   ·   a new private tab never sees an old one"
         hint.setTextColor(getColor(R.color.text_secondary))
         hint.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
         hint.gravity = Gravity.CENTER
@@ -205,12 +207,7 @@ class PrivateActivity : AppCompatActivity() {
      */
     override fun onDestroy() {
         try {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
-            WebStorage.getInstance().deleteAllData()
-            web.clearCache(true)
-            web.clearHistory()
-            web.clearFormData()
+            PrivateSession.wipe(this, web)
             web.destroy()
         } catch (e: Throwable) {
             CrashLog.record(this, "clearing a private tab", e)
