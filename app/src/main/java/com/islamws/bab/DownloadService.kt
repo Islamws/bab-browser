@@ -1026,16 +1026,11 @@ class DownloadService : Service() {
     private class Address(val url: String, val size: Long, val agent: String, val cookie: String?)
 
     private fun freshAddress(job: Job): Address? {
+        // Exactly the name the page was loaded with, desktop or not: a site whose
+        // player only works as a desktop client mints and serves only that
+        // client, and swapping the name here is what broke the chain before.
         val current = Agents.effective(job.agent)
-        // A desktop name is a name this phone's browser never sends, and some
-        // hosts serve only a phone. The fresh address is then minted and used by
-        // the browser's own mobile name, so the client that asks and the client
-        // that mints are the same one again.
-        val name = if (UserAgents.isDesktop(current)) {
-            Agents.browserAgent()?.takeIf { !UserAgents.isDesktop(it) } ?: current
-        } else {
-            current
-        }
+        val name = current
         val result = try {
             Relink.fresh(job.referer, job.url, name, job.cookie)
         } catch (e: Throwable) {

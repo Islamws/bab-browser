@@ -69,9 +69,11 @@ object Relink {
             if (address == null && body.lowercase().contains(SECURITY) && attempt == 1) {
                 // The site says the session was missing or stale, which is not a
                 // refusal of the client: start a new session, then ask once more.
-                said = "the form answered a security error, so Bab started a new session"
+                said = "the site answered \"" + snippet(body) + "\", so Bab started a new session"
                 try {
-                    Thread.sleep(1500L)
+                    // The site gets unhappy fast when it is asked repeatedly:
+                    // a new session and a real pause come first.
+                    Thread.sleep(4000L)
                 } catch (ignored: InterruptedException) {
                     Thread.currentThread().interrupt()
                 }
@@ -95,7 +97,7 @@ object Relink {
             if (body.lowercase().contains(SECURITY)) {
                 return Minted(
                     null,
-                    "the site answered a security error: the session was missing or stale, not the client",
+                    "the site answered \"" + snippet(body) + "\": the session was missing or stale, not the client",
                     jar.header()
                 )
             }
@@ -105,6 +107,15 @@ object Relink {
             return Minted(null, said + ", but that address did not answer as a file", jar.header())
         }
         return Minted(address, said + ", which answers as a file", jar.header())
+    }
+
+    /** The site's own words, short, for the card. */
+    private fun snippet(body: String): String {
+        val clean = body.replace(Regex("<[^>]*>"), " ").replace(Regex("\\s+"), " ").trim()
+        if (clean.isEmpty()) return "no answer"
+        val at = clean.lowercase().indexOf(SECURITY)
+        val from = if (at > 40) at - 40 else 0
+        return clean.substring(from, minOf(clean.length, from + 90)).trim()
     }
 
     private fun answersAsFile(url: String, agent: String, jar: CookieJar): Boolean {
