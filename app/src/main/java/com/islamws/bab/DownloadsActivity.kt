@@ -35,6 +35,8 @@ import java.util.Locale
 class DownloadsActivity : AppCompatActivity() {
 
     private companion object {
+        val RESUMABLE = setOf(Jobs.PAUSED, Jobs.FAILED, Jobs.QUEUED)
+        val PAUSABLE = setOf(Jobs.RUNNING, Jobs.QUEUED)
         const val FILTER_ALL = 0
         const val FILTER_DOWNLOADING = 1
         const val FILTER_FINISHED = 2
@@ -53,6 +55,9 @@ class DownloadsActivity : AppCompatActivity() {
     private var category = ""
     private var query = ""
     private var allJobs: List<Job> = emptyList()
+
+    /** The downloads he has picked; picking starts with a long press. */
+    private val selection = Selection()
     private var broken = false
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -83,24 +88,41 @@ class DownloadsActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.pauseAll)?.setOnClickListener { toggleAll() }
             findViewById<TextView>(R.id.search)?.setOnClickListener { askForSearch() }
             findViewById<TextView>(R.id.later)?.setOnClickListener { scheduleSheet(null) }
+            findViewById<TextView>(R.id.selectAll)?.setOnClickListener { selectAllShown() }
+            findViewById<TextView>(R.id.selResume)?.setOnClickListener { resumePicked() }
+            findViewById<TextView>(R.id.selPause)?.setOnClickListener { pausePicked() }
+            findViewById<TextView>(R.id.selRemove)?.setOnClickListener { removePicked() }
+            findViewById<TextView>(R.id.selDelete)?.setOnClickListener { deletePicked() }
             adapter = JobAdapter(ArrayList())
             list?.adapter = adapter
             list?.setOnItemClickListener { _, _, position, _ ->
                 try {
                     val job = adapter?.rows?.getOrNull(position)
                     if (job != null) {
-                        if (job.status == Jobs.DONE) open(job) else showRowMenu(job)
+                        when {
+                            selection.active -> {
+                                selection.toggle(job.id)
+                                showSelection()
+                            }
+                            job.status == Jobs.DONE -> open(job)
+                            else -> showRowMenu(job)
+                        }
                     }
                 } catch (e: Throwable) {
                     fail(e, "opening a download")
                 }
             }
+            // A long press starts picking, the way lists on the phone do; the
+            // row's own menu stays on its three dots.
             list?.setOnItemLongClickListener { _, _, position, _ ->
                 try {
                     val job = adapter?.rows?.getOrNull(position)
-                    if (job != null) showRowMenu(job)
+                    if (job != null) {
+                        selection.toggle(job.id)
+                        showSelection()
+                    }
                 } catch (e: Throwable) {
-                    fail(e, "opening a download's menu")
+                    fail(e, "picking a download")
                 }
                 true
             }
@@ -132,11 +154,23 @@ class DownloadsActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    override fun onBackPressed() {
+        if (selection.active) {
+            selection.clear()
+            showSelection()
+            return
+        }
+        @Suppress("DEPRECATION")
+        super.onBackPressed()
+    }
+
     private fun reload() {
         val rows = db?.jobs() ?: emptyList()
         allJobs = rows
+        selection.keepOnly(rows.map { it.id })
         val shown = rows.filter { matches(it) }
         adapter?.setRows(shown)
+        showSelectionChrome()
         drawFilters(rows)
         empty?.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
         empty?.text = if (rows.isEmpty()) {
@@ -145,6 +179,135 @@ class DownloadsActivity : AppCompatActivity() {
             "Nothing in this filter."
         }
     }
+
+    // ------------------------------------------------------------ picking
+
+    /** The rows in front of him now, in this filter and search. */
+    private fun shownIds(): List<Long> = adapter?.rows?.map { it.id } ?: emptyList()
+
+    private fun picked(): List<Job> = allJobs.filter { selection.contains(it.id) }
+
+    /** The header and the bar follow the pick; the rows redraw with their marks. */
+    private fun showSelection() {
+        showSelectionChrome()
+        adapter?.notifyDataSetChanged()
+    }
+
+    private fun showSelectionChrome() {
+        val picking = selection.active
+        findViewById<TextView>(R.id.title)?.text =
+            if (picking) selection.size.toString() + " selected" else "Downloads"
+        findViewById<View>(R.id.pauseAll)?.visibility = if (picking) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.later)?.visibility = if (picking) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.search)?.visibility = if (picking) View.GONE else View.VISIBLE
+        findViewById<View>(R.id.folder)?.visibility = if (picking) View.GONE else View.VISIBLE
+        findViewById<TextView>(R.id.selectAll)?.text = when {
+            !picking -> "Select"
+            selection.allOf(shownIds()) -> "None"
+            else -> "All"
+        }
+        findViewById<View>(R.id.selectionBar)?.visibility = if (picking) View.VISIBLE else View.GONE
+        val jobs = if (picking) picked() else emptyList()
+        findViewById<View>(R.id.selResume)?.isEnabled = jobs.any { it.status in RESUMABLE }
+        findViewById<View>(R.id.selResume)?.alpha = if (jobs.any { it.status in RESUMABLE }) 1f else 0.35f
+        findViewById<View>(R.id.selPause)?.isEnabled = jobs.any { it.status in PAUSABLE }
+        findViewById<View>(R.id.selPause)?.alpha = if (jobs.any { it.status in PAUSABLE }) 1f else 0.35f
+    }
+
+    /** "Select" starts picking with everything shown; "All" and "None" then switch it. */
+    private fun selectAllShown() {
+        try {
+            val shown = shownIds()
+            if (shown.isEmpty()) {
+                toast("Nothing in this filter to select")
+                return
+            }
+            selection.toggleAll(shown)
+            showSelection()
+        } catch (e: Throwable) {
+            fail(e, "selecting everything")
+        }
+    }
+
+    private fun endPicking() {
+        selection.clear()
+        reload()
+        showSelection()
+    }
+
+    private fun resumePicked() {
+        try {
+            val jobs = picked().filter { it.status in RESUMABLE }
+            jobs.forEach { DownloadService.resume(this, it.id) }
+            toast(countText(jobs.size) + " resumed")
+            endPicking()
+        } catch (e: Throwable) {
+            fail(e, "resuming the selected downloads")
+        }
+    }
+
+    private fun pausePicked() {
+        try {
+            val jobs = picked().filter { it.status in PAUSABLE }
+            jobs.forEach { DownloadService.pause(this, it.id) }
+            toast(countText(jobs.size) + " paused")
+            endPicking()
+        } catch (e: Throwable) {
+            fail(e, "pausing the selected downloads")
+        }
+    }
+
+    /** Off the list; finished files stay on the phone, unfinished ones are stopped first. */
+    private fun removePicked() {
+        try {
+            val jobs = picked()
+            if (jobs.isEmpty()) return
+            jobs.forEach { job ->
+                if (job.status != Jobs.DONE) DownloadService.cancel(this, job.id)
+                db?.deleteJob(job.id)
+            }
+            toast(countText(jobs.size) + " removed from the list")
+            endPicking()
+        } catch (e: Throwable) {
+            fail(e, "removing the selected downloads")
+        }
+    }
+
+    /** Asks first: the saved files themselves go, not only the rows. */
+    private fun deletePicked() {
+        try {
+            val jobs = picked()
+            if (jobs.isEmpty()) return
+            val files = jobs.count { it.status == Jobs.DONE }
+            val sheet = Panel.sheet(this).title("Delete " + countText(jobs.size) + "?")
+            sheet.row(
+                "Delete",
+                sub = if (files > 0) {
+                    "$files saved " + (if (files == 1) "file is" else "files are") + " deleted from the phone; the rest are stopped"
+                } else {
+                    "They are stopped and removed from the list"
+                }
+            ) {
+                var failed = 0
+                jobs.forEach { job ->
+                    if (job.status == Jobs.DONE) {
+                        if (!deleteSavedFile(job)) failed++
+                    } else {
+                        DownloadService.cancel(this, job.id)
+                    }
+                    db?.deleteJob(job.id)
+                }
+                toast(if (failed == 0) countText(jobs.size) + " deleted" else "$failed could not be deleted from the phone")
+                endPicking()
+            }
+            sheet.row("Keep them") {}
+            sheet.show()
+        } catch (e: Throwable) {
+            fail(e, "deleting the selected downloads")
+        }
+    }
+
+    private fun countText(n: Int): String = if (n == 1) "1 download" else "$n downloads"
 
     /** Pauses everything that is going, or puts everything paused back in the queue. */
     private fun toggleAll() {
@@ -677,6 +840,25 @@ class DownloadsActivity : AppCompatActivity() {
         }
     }
 
+    /** The saved file itself; true when it is gone, or was never there. */
+    private fun deleteSavedFile(job: Job): Boolean {
+        return try {
+            val target = job.target
+            if (target != null && target.startsWith("content://")) {
+                contentResolver.delete(Uri.parse(target), null, null)
+            } else if (target != null) {
+                val file = File(target)
+                if (file.exists()) file.delete() else true
+            } else {
+                true
+            }
+            true
+        } catch (e: Throwable) {
+            CrashLog.record(this, "deleting a downloaded file", e)
+            false
+        }
+    }
+
     /** Deletes the saved file itself, then the row that pointed at it. */
     private fun deleteFile(job: Job) {
         try {
@@ -746,7 +928,16 @@ class DownloadsActivity : AppCompatActivity() {
                 row.findViewById<TextView>(R.id.rowSubtitle)?.text =
                     JobText.state(job, DownloadService.connectionsFor(job.id), aheadOf(job))
                 row.findViewById<ImageView>(R.id.rowMore)?.setOnClickListener { showRowMenu(job) }
-                row.findViewById<ImageView>(R.id.rowType)?.setImageResource(JobText.iconFor(job))
+                val chosen = selection.contains(job.id)
+                row.setBackgroundResource(if (chosen) R.drawable.bg_row_card_selected else R.drawable.bg_row_card)
+                val typeIcon = row.findViewById<ImageView>(R.id.rowType)
+                typeIcon?.setImageResource(if (chosen) R.drawable.ic_check else JobText.iconFor(job))
+                (typeIcon?.parent as? View)?.setBackgroundResource(
+                    if (chosen) R.drawable.bg_icon_tile_on else R.drawable.bg_icon_tile
+                )
+                typeIcon?.imageTintList = android.content.res.ColorStateList.valueOf(
+                    getColor(if (chosen) android.R.color.white else R.color.accent)
+                )
                 row.findViewById<TextView>(R.id.rowState)?.text = JobText.stateWord(job)
                 row.findViewById<TextView>(R.id.rowTime)?.text = JobText.timeText(job)
                 val action = row.findViewById<ImageView>(R.id.rowAction)
