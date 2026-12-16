@@ -2537,6 +2537,20 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+            if (url != null && GoogleSignIn.isSignIn(url)) {
+                // A redirect, a meta refresh or a script can land here without a
+                // navigation Bab ever sees as a link.
+                GoogleSignIn.note(url, true, "a redirect landed on it")
+                view.stopLoading()
+                showSignInNotice(url)
+                openInBrowser(url)
+                try {
+                    if (view.canGoBack()) view.goBack()
+                } catch (e: Throwable) {
+                    // Nothing to go back to; the notice stands.
+                }
+                return
+            }
             // A new page starts with no touch of his on it. The card is not
             // dismissed here: a load in another tab is not him moving on, and
             // taking the card away the moment it appeared looked like nothing
@@ -2641,6 +2655,22 @@ class MainActivity : AppCompatActivity() {
                 // Whatever the shield decides, the player's own traffic is
                 // remembered so a video that will not start has a reason to read.
                 Playback.note(url, kind, false)
+                if (!request.isForMainFrame && GoogleSignIn.isSignIn(url) &&
+                    GoogleSignIn.framesAllowed()
+                ) {
+                    GoogleSignIn.note(url, true, "embedded in the page")
+                    runOnUiThread {
+                        showSignInNotice(url)
+                        openInBrowser(url)
+                    }
+                    return WebResourceResponse(
+                        "text/html", "utf-8", 200, "OK", emptyMap(),
+                        java.io.ByteArrayInputStream(
+                            ("<html><body style='font:16px sans-serif;padding:24px'>" +
+                                "Google sign-in opens in your browser.</body></html>").toByteArray()
+                        )
+                    )
+                }
                 if (LinkSniffer.isDownloadable(url)) {
                     val tab = tabOf(view)
                     if (tab != null && tab.links.add(url)) refreshChromeSoon()

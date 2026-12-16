@@ -130,6 +130,7 @@ class SettingsActivity : AppCompatActivity() {
         Playback.line()?.let { seen -> row("Last video request", seen) }
         Playback.lastPopup()?.let { seen -> row("Last popup the page asked for", seen) }
         Playback.lastPageError()?.let { seen -> row("Last page error", seen) }
+        GoogleSignIn.line()?.let { seen -> row("Last sign-in handoff", seen) }
         backgroundRow()
 
         section("Shield")
