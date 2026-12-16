@@ -139,10 +139,19 @@ class SettingsActivity : AppCompatActivity() {
         ) {
             Prefs.adsEnabled = !Prefs.adsEnabled
             build()
-            toast(if (Prefs.adsEnabled) "Ad blocking on" else "Ad blocking off")
+            if (Prefs.adsEnabled && (!Ads.rulesFile(this).exists() || Ads.stale())) {
+                updateLists()
+            } else {
+                toast(if (Prefs.adsEnabled) "Ad blocking on" else "Ad blocking off")
+            }
         }
         row("Sites where it is off", adsOffSummary()) { showAdsOffSites() }
-        row("Update ad lists", "Fetched now, not shipped with the app") { updateLists() }
+        switchRow(
+            "Popup guard",
+            "Popups open only after a tap on a link; stops the tap-anywhere ads",
+            Prefs.popupGuard
+        ) { on -> Prefs.popupGuard = on }
+        row("Update ad lists", listsUpdatedLine()) { updateLists() }
         row("Which lists Bab uses", "Third-party lists, their own licence lines") { showLists() }
 
         section("Downloads")
@@ -692,6 +701,18 @@ class SettingsActivity : AppCompatActivity() {
         }
         sheet.row("How to compare", sub = "Download the same file three times and read the speed in the notification") {}
         sheet.show()
+    }
+
+    private fun listsUpdatedLine(): String {
+        val at = Prefs.adsUpdatedAt
+        if (at == 0L) return "Never fetched; fetched when you turn blocking on"
+        val days = ((System.currentTimeMillis() - at) / (24L * 60 * 60 * 1000)).toInt()
+        val whenText = when (days) {
+            0 -> "today"
+            1 -> "yesterday"
+            else -> "$days days ago"
+        }
+        return "Fetched $whenText; again by itself every week"
     }
 
     private fun updateLists() {

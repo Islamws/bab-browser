@@ -84,4 +84,44 @@ class AdsTest {
         assertEquals(0, ads.size)
         assertFalse(ads.blocks("https://ads.example.com/x.js", "news.test", "script"))
     }
+
+    @Test
+    fun aRuleIsFoundByAWordItMustContain() {
+        assertEquals("banner", Ads.tokenOf("/banner/ad"))
+        assertEquals("example", Ads.tokenOf("||ads.example.com^"))
+        // A word next to a wildcard, or at an end that is not anchored, may
+        // be part of a longer word in the address.
+        assertNull(Ads.tokenOf("banner*"))
+        assertEquals("advert", Ads.tokenOf("*/advert/*"))
+        assertNull(Ads.tokenOf("ad"))
+        assertEquals("tracking", Ads.tokenOf("|https://x.test/tracking|"))
+    }
+
+    @Test
+    fun wordIndexedRulesStillMatch() {
+        val ads = engine("/advert/*", "-banner-ad.", "||cdn.test/promo/*\$image", "@@||cdn.test/promo/ok\$image")
+        assertTrue(ads.blocks("https://site.test/advert/x.js", "news.test", "script"))
+        assertTrue(ads.blocks("https://site.test/img/top-banner-ad.png", "news.test", "image"))
+        assertTrue(ads.blocks("https://cdn.test/promo/a.jpg", "news.test", "image"))
+        assertFalse(ads.blocks("https://cdn.test/promo/ok.jpg", "news.test", "image"))
+        assertFalse(ads.blocks("https://site.test/adverts/x.js", "news.test", "script"))
+    }
+
+    @Test
+    fun anExceptionWinsWhateverOrderTheListsCameIn() {
+        val ads = engine("@@||ads.example.com/allowed/", "||ads.example.com^")
+        assertFalse(ads.blocks("https://ads.example.com/allowed/x.js", "news.test", "script"))
+        assertTrue(ads.blocks("https://ads.example.com/other/x.js", "news.test", "script"))
+    }
+
+    @Test
+    fun popupRulesOnlyStopWindows() {
+        val ads = engine("||popads.test^\$popup", "||adserver.test^", "||cdn.test/img/*\$image")
+        assertFalse(ads.blocks("https://popads.test/script.js", "news.test", "script"))
+        assertTrue(ads.blocksPopup("https://popads.test/landing", "news.test"))
+        assertTrue(ads.blocksPopup("https://www.adserver.test/click", "news.test"))
+        assertFalse(ads.blocksPopup("https://cdn.test/img/x", "news.test"))
+        assertFalse(ads.blocksPopup("https://friend.test/", "news.test"))
+        assertFalse(ads.blocksPopup("https://popads.test/landing", "popads.test"))
+    }
 }

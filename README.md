@@ -9,6 +9,11 @@ everything; the page is the screen.
 - Bab's own downloader: several connections per file, resume, a fresh address
   when a link expires, HLS/DASH streams joined into one file. Downloads keep
   going in the background and show a notification.
+- Shield: EasyList, EasyPrivacy, Peter Lowe's list and Liste AR, fetched by
+  the app and refreshed weekly. Ad requests are stopped, the boxes they leave
+  are hidden (plain element-hiding rules), and popups or jumps to ad sites are
+  stopped; the popup guard also stops "tap anywhere" popups that do not come
+  from a tap on a link.
 - Extensions: user scripts in the usual `// ==UserScript==` format (@match,
   @include, @exclude, @run-at, @require and the common GM_ helpers). Install
   from a link, a file, by pasting, or by tapping a `.user.js` link on a page.
