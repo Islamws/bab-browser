@@ -171,7 +171,14 @@ class SettingsActivity : AppCompatActivity() {
             "Save downloads in",
             PublicStorage.whereNow(this)
         ) { chooseFolder() }
-        row("Open the download list", "Everything saved, still going, and failed") {
+        if (Net.chromiumAvailable()) {
+            switchRow(
+                "Download with the browser's own network",
+                "Chromium, as Chrome and the pages use; off uses Android's",
+                Prefs.chromiumNet
+            ) { on -> Prefs.chromiumNet = on }
+        }
+                row("Open the download list", "Everything saved, still going, and failed") {
             startActivity(Intent(this, DownloadsActivity::class.java))
         }
 

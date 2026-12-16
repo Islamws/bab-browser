@@ -19,6 +19,7 @@ class BrowserApp : Application() {
             }
         }
         Prefs.init(this)
+        Net.init(this)
         // A download question from an older build must not greet him at launch.
         Prefs.clearStoredPrompt(this)
         CrashLog.install(this)
