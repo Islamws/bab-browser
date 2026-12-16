@@ -83,6 +83,7 @@ class SettingsActivity : AppCompatActivity() {
             "passwords" -> showPasswords()
             "lists" -> showLists()
             "update" -> updateLists()
+            "extensions" -> startActivity(Intent(this, ExtensionsActivity::class.java))
         }
     }
 
@@ -118,6 +119,14 @@ class SettingsActivity : AppCompatActivity() {
         row("Tab appearance", TabStyles.name(Prefs.tabStyle)) { chooseTabStyle() }
         // A video that will not start leaves nothing to look at; this says what
         // the player asked for and whether Bab stood in its way.
+        row("Extensions", extensionsSummary()) {
+            startActivity(Intent(this, ExtensionsActivity::class.java))
+        }
+        switchRow(
+            "Insecure content on secure pages",
+            "Off lets in pictures and video only; on also lets in scripts",
+            Prefs.mixedContentAll
+        ) { on -> Prefs.mixedContentAll = on }
         Playback.line()?.let { seen -> row("Last video request", seen) }
         Playback.lastPopup()?.let { seen -> row("Last popup the page asked for", seen) }
         Playback.lastPageError()?.let { seen -> row("Last page error", seen) }
@@ -289,6 +298,16 @@ class SettingsActivity : AppCompatActivity() {
             whenText + " · " + CrashLog.firstLine(crash)
         } else {
             whenText + " · older build, " + crash.buildLabel()
+        }
+    }
+
+    private fun extensionsSummary(): String {
+        val all = Extensions.list(this)
+        val on = all.count { it.enabled }
+        return when {
+            all.isEmpty() -> "None installed"
+            on == all.size -> all.size.toString() + " installed"
+            else -> all.size.toString() + " installed, " + on + " on"
         }
     }
 

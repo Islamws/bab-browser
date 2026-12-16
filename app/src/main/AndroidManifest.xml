@@ -73,6 +73,7 @@
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden|density"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".SettingsActivity" android:exported="false" />
+        <activity android:name=".ExtensionsActivity" android:exported="false" />
 
         <service
             android:name=".DownloadService"

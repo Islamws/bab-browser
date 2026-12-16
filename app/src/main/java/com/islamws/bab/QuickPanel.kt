@@ -44,6 +44,7 @@ object QuickPanel {
     const val PASSWORDS = "passwords"
     const val EDIT = "edit"
     const val OPEN_APP = "open_app"
+    const val EXTENSIONS = "extensions"
 
     /** The text size the slider starts and stops at, in percent. */
     const val TEXT_MIN = 50
@@ -83,7 +84,8 @@ object QuickPanel {
         Item(DOWNLOADS, "Downloads", R.drawable.ic_download, false),
         Item(PASSWORDS, "Passwords", R.drawable.ic_key, false),
         Item(EDIT, "Edit", R.drawable.ic_edit, false),
-        Item(OPEN_APP, "Open in app", R.drawable.ic_external, false)
+        Item(OPEN_APP, "Open in app", R.drawable.ic_external, false),
+        Item(EXTENSIONS, "Extensions", R.drawable.ic_extension, false)
     )
 
     /** The slider runs in steps of ten percent between the two ends. */

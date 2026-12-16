@@ -6,8 +6,13 @@ everything; the page is the screen.
 - Kotlin over the Android System WebView. No browser engine of our own.
 - Tabs, bookmarks, history, downloads, night mode, reader mode, desktop mode per
   site, find in page, picture in picture for video.
-- Downloads go through Android's own download manager, so they keep going in the
-  background and show a notification.
+- Bab's own downloader: several connections per file, resume, a fresh address
+  when a link expires, HLS/DASH streams joined into one file. Downloads keep
+  going in the background and show a notification.
+- Extensions: user scripts in the usual `// ==UserScript==` format (@match,
+  @include, @exclude, @run-at, @require and the common GM_ helpers). Install
+  from a link, a file, by pasting, or by tapping a `.user.js` link on a page.
+  They run only in the top page of the sites they name, never in Incognito.
 
 ## Builds
 
