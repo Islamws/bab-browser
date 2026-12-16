@@ -1,5 +1,9 @@
 pluginManagement {
     repositories {
+        // A mirror of Maven Central comes first: the shared CI runners are
+        // throttled by Central itself (a plain 429), and a build that cannot
+        // fetch a plugin is not a build that failed.
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         google()
         mavenCentral()
         gradlePluginPortal()
@@ -7,6 +11,7 @@ pluginManagement {
 }
 dependencyResolutionManagement {
     repositories {
+        maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
         google()
         mavenCentral()
     }
