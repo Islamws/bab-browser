@@ -45,6 +45,23 @@ object Night {
         }
     }
 
+    /**
+     * The status and navigation bar icons, dark on a light theme and light on a
+     * dark one. Called by each of the app's own screens, so none of them keeps
+     * the wrong icons.
+     */
+    fun applyBars(activity: android.app.Activity) {
+        try {
+            val light = !Prefs.nightMode
+            androidx.core.view.WindowInsetsControllerCompat(activity.window, activity.window.decorView).apply {
+                isAppearanceLightStatusBars = light
+                isAppearanceLightNavigationBars = light
+            }
+        } catch (e: Throwable) {
+            note("setting the bar icons", e)
+        }
+    }
+
     fun watch(listener: () -> Unit) {
         watchers.add(listener)
     }

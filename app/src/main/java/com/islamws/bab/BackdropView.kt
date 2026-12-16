@@ -58,6 +58,12 @@ class BackdropView @JvmOverloads constructor(
         }
     }
 
+    /** True when the phone and the app are in the dark theme. */
+    private fun darkTheme(): Boolean {
+        val mode = resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+
     override fun onDraw(canvas: Canvas) {
         val bmp = bitmap
         if (bmp != null) {
@@ -78,7 +84,14 @@ class BackdropView @JvmOverloads constructor(
         } else {
             canvas.drawColor(colour)
         }
-        scrim.color = Color.argb((dim * 255).toInt(), 0, 0, 0)
+        // Dark theme dims his picture with black; the light theme washes it
+        // towards white, so dark text on it still reads.
+        if (darkTheme()) {
+            scrim.color = Color.argb((dim * 255).toInt(), 0, 0, 0)
+        } else {
+            val wash = (dim + 0.38f).coerceIn(0f, 0.92f)
+            scrim.color = Color.argb((wash * 255).toInt(), 255, 255, 255)
+        }
         canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), scrim)
     }
 }

@@ -116,7 +116,7 @@ object DownloadPrompt {
 
             val cancel = button(activity, "Cancel", R.drawable.bg_button_light, colour(R.color.text_primary), false)
             cancel.setOnClickListener { dialog.dismiss() }
-            val download = button(activity, "Download", R.drawable.bg_button_filled, 0xFF1A1030.toInt(), true)
+            val download = button(activity, "Download", R.drawable.bg_button_filled, colour(R.color.on_accent), true)
             download.setOnClickListener {
                 dialog.dismiss()
                 onDownload()

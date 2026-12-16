@@ -60,6 +60,7 @@ class SettingsActivity : AppCompatActivity() {
         container = findViewById(R.id.settingsList)
         findViewById<ImageView>(R.id.back)?.setOnClickListener { finish() }
         findViewById<BackdropView>(R.id.backdrop)?.refresh()
+        Night.applyBars(this)
         build()
     }
 

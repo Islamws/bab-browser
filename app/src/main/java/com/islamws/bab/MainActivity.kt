@@ -950,7 +950,7 @@ class MainActivity : AppCompatActivity() {
             if (tabsOverlay == null) {
                 val root = findViewById<ViewGroup>(R.id.root)
                 val overlay = FrameLayout(this)
-                overlay.setBackgroundColor(Color.parseColor("#F2121216"))
+                overlay.setBackgroundColor(getColor(R.color.panel_solid))
                 overlay.visibility = View.GONE
                 val column = LinearLayout(this)
                 column.orientation = LinearLayout.VERTICAL

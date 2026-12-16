@@ -42,6 +42,7 @@ class PrivateActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         Prefs.init(this)
         setContentView(buildScreen())
+        Night.applyBars(this)
 
         val settings = web.settings
         settings.javaScriptEnabled = true
