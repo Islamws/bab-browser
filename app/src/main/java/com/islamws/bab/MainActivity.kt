@@ -2263,6 +2263,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        // A link shared from another app: the first address in what came with it.
+        if (intent?.action == Intent.ACTION_SEND) {
+            val shared = SharedLink.from(intent.getStringExtra(Intent.EXTRA_TEXT))
+            if (shared != null) {
+                val tab = currentTab()
+                if (tab != null && (tab.web.url.isNullOrEmpty() || tab.web.url == "about:blank")) {
+                    tab.web.loadUrl(shared)
+                } else {
+                    newTab(shared)
+                }
+            } else {
+                toast("There was no link in what was shared")
+            }
+            return
+        }
         val data = intent?.data ?: return
         val scheme = data.scheme?.lowercase() ?: return
         if (scheme != "http" && scheme != "https") return
