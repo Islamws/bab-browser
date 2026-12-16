@@ -73,6 +73,8 @@ dependencies {
     implementation 'androidx.core:core-ktx:1.13.1'
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'androidx.webkit:webkit:1.11.0'
+    // Google refuses sign-in inside an embedded view, so sign-in opens in a real browser tab.
+    implementation 'androidx.browser:browser:1.8.0'
     // RAR reading: public domain (Unlicense), no GPL anywhere in Bab.
     implementation 'com.github.junrar:junrar:7.5.5'
     testImplementation 'junit:junit:4.13.2'

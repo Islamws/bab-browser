@@ -99,6 +99,14 @@ object Urls {
      * The name to save a link under: the server's suggestion first, then the
      * last part of the address, then a generic name with the right ending.
      */
+    /** The same name with a different ending, and nothing else touched. */
+    fun withEnding(name: String, ending: String): String {
+        val clean = ending.removePrefix(".")
+        val dot = name.lastIndexOf('.')
+        val base = if (dot > 0 && name.substring(dot + 1).length in 1..6) name.substring(0, dot) else name
+        return base + "." + clean
+    }
+
     fun fileNameFrom(url: String, contentDisposition: String?, mime: String?): String {
         val fromHeader = fileNameFromDisposition(contentDisposition)
         if (fromHeader != null) return diskName(fromHeader, url, mime)

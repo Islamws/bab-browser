@@ -90,8 +90,25 @@ object StreamPlaylist {
         return best to sound
     }
 
-    fun segments(text: String): List<String> =
-        text.lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
+    /** The initialisation segment of an fMP4 stream, when it declares one. */
+    fun mapUri(text: String): String? =
+        text.lines().map { it.trim() }
+            .firstOrNull { it.startsWith("#EXT-X-MAP") }
+            ?.let { line -> Regex("URI=\"([^\"]+)\"").find(line)?.groupValues?.get(1) }
+
+    /**
+     * The parts of a stream, in order. A fragmented MP4 stream keeps its decoder
+     * setup in an #EXT-X-MAP segment, and a file joined without it has no moov,
+     * so it is put first instead of being dropped with the other # lines.
+     */
+    fun segments(text: String): List<String> {
+        val parts = ArrayList<String>()
+        mapUri(text)?.let { parts.add(it) }
+        text.lines().map { it.trim() }
+            .filter { it.isNotEmpty() && !it.startsWith("#") }
+            .forEach { parts.add(it) }
+        return parts
+    }
 
     private fun attributes(line: String): Map<String, String> {
         val body = line.substringAfter(':', "")

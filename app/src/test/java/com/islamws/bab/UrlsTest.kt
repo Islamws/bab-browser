@@ -238,6 +238,26 @@ class UrlsTest {
     }
 }
 
+class StreamEndingTest {
+
+    @org.junit.Test
+    fun aStreamIsSavedAsAVideo() {
+        org.junit.Assert.assertEquals("index.ts", Urls.withEnding("index.m3u8", "ts"))
+        org.junit.Assert.assertEquals("index.mp4", Urls.withEnding("index.m3u8", "mp4"))
+        org.junit.Assert.assertEquals("episode 95.mp4", Urls.withEnding("episode 95.m3u8", ".mp4"))
+    }
+
+    @org.junit.Test
+    fun aNameWithoutAnEndingGetsOne() {
+        org.junit.Assert.assertEquals("stream.ts", Urls.withEnding("stream", "ts"))
+    }
+
+    @org.junit.Test
+    fun dotsInsideTheNameAreKept() {
+        org.junit.Assert.assertEquals("Bab 1.0.65.ts", Urls.withEnding("Bab 1.0.65.m3u8", "ts"))
+    }
+}
+
 class NamesStillEncodedTest {
 
     @org.junit.Test

@@ -229,6 +229,14 @@ object Prefs {
         get() = sp.getString("schedules", "") ?: ""
         set(value) = sp.edit().putString("schedules", value).apply()
 
+    /** Whether he has already been told, for this site, that sign-in leaves Bab. */
+    fun signInNoticeShown(host: String): Boolean =
+        sp.getBoolean("signin_notice_" + host, false)
+
+    fun signInNoticeShown(host: String, shown: Boolean) {
+        sp.edit().putBoolean("signin_notice_" + host, shown).apply()
+    }
+
     /** Open tabs are remembered as a newline separated list of URLs. */
     var lastTabs: String
         get() = sp.getString("last_tabs", "") ?: ""

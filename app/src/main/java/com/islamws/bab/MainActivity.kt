@@ -1018,6 +1018,82 @@ class MainActivity : AppCompatActivity() {
         sheet.show()
     }
 
+    /**
+     * Sign-in leaves Bab for a real browser tab. The page stays where it was, and
+     * the line in the page area says why the app moved.
+     */
+    private fun openInBrowser(url: String): Boolean {
+        val uri = android.net.Uri.parse(url)
+        // Whichever browser is on this phone, if it speaks Custom Tabs. Nothing
+        // here assumes Chrome: he does not have it.
+        try {
+            val provider = androidx.browser.customtabs.CustomTabsClient.getPackageName(this, null)
+            if (provider != null) {
+                val tab = androidx.browser.customtabs.CustomTabsIntent.Builder()
+                    .setShowTitle(true)
+                    .setUrlBarHidingEnabled(true)
+                    .build()
+                tab.intent.setPackage(provider)
+                tab.launchUrl(this, uri)
+                return true
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "opening sign-in in a custom tab", e)
+        }
+        // No Custom Tabs support: the phone's own browser still does the job.
+        try {
+            val plain = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (plain.resolveActivity(packageManager) != null) {
+                startActivity(plain)
+                return true
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "opening sign-in in a browser", e)
+        }
+        showNoBrowser(url)
+        return false
+    }
+
+    /** Nothing on this phone can do it, and that is said plainly. */
+    private fun showNoBrowser(url: String) {
+        try {
+            val sheet = Panel.sheet(this)
+            sheet.title("No browser on this phone")
+            sheet.row(
+                "Google sign-in needs a real browser",
+                sub = "Bab cannot sign in to Google inside itself, and there is no browser here to hand it to."
+            ) {}
+            sheet.row("Find a browser in the Play Store") {
+                try {
+                    startActivity(
+                        Intent(
+                            Intent.ACTION_VIEW,
+                            android.net.Uri.parse("https://play.google.com/store/search?q=browser&c=apps")
+                        )
+                    )
+                } catch (e: Throwable) {
+                    toast("Bab could not open the Play Store")
+                }
+            }
+            sheet.row("Copy the address", sub = url) { copy(url) }
+            sheet.show()
+        } catch (e: Throwable) {
+            toast("Google sign-in needs a browser, and this phone has none Bab can use")
+        }
+    }
+
+    /** One quiet line, once, where he meets the limit. */
+    private fun showSignInNotice(url: String) {
+        try {
+            val host = Urls.host(url)
+            if (Prefs.signInNoticeShown(host)) return
+            Prefs.signInNoticeShown(host, true)
+            toast(GoogleSignIn.NOTICE)
+        } catch (e: Throwable) {
+            // A notice is not worth a crash.
+        }
+    }
+
     private fun openSettingsSection(section: String) {
         val intent = Intent(this, SettingsActivity::class.java)
         intent.putExtra("open", section)
@@ -1840,12 +1916,20 @@ class MainActivity : AppCompatActivity() {
                         rejected++
                     } else {
                         qualities.forEach { quality ->
+                            // What lands on his phone is the joined video, so it
+                            // is offered and saved as one: a .ts for an HLS
+                            // stream, and .mp4 when the muxer joins a separate
+                            // sound track.
+                            val name = Urls.withEnding(
+                                Urls.fileNameFrom(quality.url, null, null),
+                                "ts"
+                            )
                             offers.add(
                                 Offer(
-                                    Urls.fileNameFrom(quality.url, null, "application/x-mpegURL"),
+                                    name,
                                     "Stream  ·  " + quality.label,
                                     quality.url,
-                                    "application/x-mpegURL",
+                                    "video/mp2t",
                                     0
                                 )
                             )
@@ -2269,6 +2353,13 @@ class MainActivity : AppCompatActivity() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             return try {
                 val url = request.url.toString()
+                if (GoogleSignIn.isSignIn(url)) {
+                    // Google refuses sign-in inside an embedded view. It happens
+                    // in a real browser, and he comes back to the page he was on.
+                    showSignInNotice(url)
+                    openInBrowser(url)
+                    return true
+                }
                 if (errorPageAction(view, url)) return true
                 if (request.isForMainFrame && stopAdJump(view, url)) return true
                 if (request.isForMainFrame && Extensions.looksLikeScript(url)) {
@@ -2299,6 +2390,11 @@ class MainActivity : AppCompatActivity() {
         @Deprecated("Kept for older WebViews")
         override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
             return try {
+                if (GoogleSignIn.isSignIn(url)) {
+                    showSignInNotice(url)
+                    openInBrowser(url)
+                    return true
+                }
                 if (errorPageAction(view, url)) return true
                 if (Extensions.looksLikeScript(url)) {
                     ExtensionPrompt.offerFromUrl(this@MainActivity, url, view.settings.userAgentString) {
@@ -2451,7 +2547,6 @@ class MainActivity : AppCompatActivity() {
                         runOnUiThread {
                             askDownload(url, agent, live.disposition, live.mime, live.size, startedByTap = true)
                         }
-                        return WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
                     }
                     // A page after all: the WebView asks for it itself.
                     live?.connection?.disconnect()

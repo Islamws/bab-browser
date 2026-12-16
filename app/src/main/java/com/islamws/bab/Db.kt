@@ -419,6 +419,18 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
 
     fun nextQueued(): Job? = jobs().firstOrNull { it.status == Jobs.QUEUED }
 
+    /** The name and type a finished job is saved under. */
+    fun setJobNameMime(id: Long, name: String, mime: String?) {
+        try {
+            val cv = ContentValues()
+            cv.put("name", name)
+            cv.put("mime", mime)
+            writableDatabase.update("jobs", cv, "id = ?", arrayOf(id.toString()))
+        } catch (e: Exception) {
+            // The name it had still stands.
+        }
+    }
+
     /** The cookies the job's session really has, page and mint together. */
     fun setJobCookie(id: Long, cookie: String?) {
         try {

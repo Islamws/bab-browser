@@ -158,6 +158,9 @@ class DownloadService : Service() {
     /** How many fresh addresses a job needed, for the finished row. */
     private val relinkCount = java.util.concurrent.ConcurrentHashMap<Long, Int>()
 
+    /** Whether the muxer joined a separate sound track, which makes it an mp4. */
+    private val joinedAudio = java.util.concurrent.atomic.AtomicBoolean(false)
+
     /** Whether the file came down one stream or several. */
     private val streamCount = java.util.concurrent.ConcurrentHashMap<Long, Int>()
 
@@ -462,6 +465,7 @@ class DownloadService : Service() {
         val temp = File(folder, "${job.id}-${job.name}")
 
         clearSoundless()
+        joinedAudio.set(false)
         
         // A retry reuses the row: it starts the page's way again, unless this
         // host is known to serve only the plain way.
@@ -494,7 +498,18 @@ class DownloadService : Service() {
             db.setJobStatus(job.id, Jobs.FAILED, "Nothing arrived, so nothing was saved")
             return
         }
-        val uri = publish(job, temp)
+        // A joined stream is a video file, not a playlist: a picture-only HLS
+        // stream is a .ts, and one the muxer joined with its sound is an .mp4.
+        val saved = if (LinkSniffer.isStream(job.url)) {
+            val joined = joinedAudio.get()
+            val name = Urls.withEnding(job.name, if (joined) "mp4" else "ts")
+            val mime = if (joined) "video/mp4" else "video/mp2t"
+            db.setJobNameMime(job.id, name, mime)
+            job.copy(name = name, mime = mime)
+        } else {
+            job
+        }
+        val uri = publish(saved, temp)
         db.setJobTarget(job.id, uri)
         db.setJobProgress(job.id, temp.length(), temp.length())
         db.setJobStatus(
@@ -1101,29 +1116,59 @@ class DownloadService : Service() {
     // ----------------------------------------------------------------- a stream
 
     private fun downloadStream(job: Job, temp: File): Boolean {
-        var playlist = fetch(job.url) ?: return false
+        if (job.url.substringBefore('?').lowercase().endsWith(".mpd")) {
+            db.setJobStatus(
+                job.id, Jobs.FAILED,
+                "This is a DASH stream (.mpd), and Bab only joins HLS (.m3u8) streams"
+            )
+            return false
+        }
+        val playlist = fetch(job.url)
+        if (playlist == null) {
+            db.setJobStatus(job.id, Jobs.FAILED, "The stream's playlist did not load")
+            return false
+        }
+        if (playlist.trimStart().startsWith("<")) {
+            db.setJobStatus(
+                job.id, Jobs.FAILED,
+                "This stream is DASH, not HLS, and Bab only joins HLS streams"
+            )
+            return false
+        }
+        var chosen = playlist
+        var base = job.url
         var soundUrl: String? = null
 
         if (StreamPlaylist.isMaster(playlist)) {
             val master = StreamPlaylist.parseMaster(playlist)
             val (variant, audio) = StreamPlaylist.choose(master)
-            val chosen = variant ?: return false
+            if (variant == null) {
+                db.setJobStatus(job.id, Jobs.FAILED, "The stream's playlist listed no picture to fetch")
+                return false
+            }
             soundUrl = audio?.uri?.let { resolve(job.url, it) }
-            playlist = fetch(resolve(job.url, chosen.uri)) ?: return false
+            base = resolve(job.url, variant.uri)
+            val inner = fetch(base)
+            if (inner == null) {
+                db.setJobStatus(job.id, Jobs.FAILED, "The stream's playlist for the best quality did not load")
+                return false
+            }
+            chosen = inner
         }
 
-        if (StreamPlaylist.isEncrypted(playlist)) {
+        if (StreamPlaylist.isEncrypted(chosen)) {
             db.setJobStatus(job.id, Jobs.FAILED, "This stream is encrypted, so Bab leaves it alone")
             return false
         }
-        val segments = StreamPlaylist.segments(playlist)
-        if (segments.isEmpty()) return false
+        val segments = StreamPlaylist.segments(chosen)
+        if (segments.isEmpty()) {
+            db.setJobStatus(job.id, Jobs.FAILED, "The stream's playlist listed no parts to fetch")
+            return false
+        }
 
         val picture = File(temp.parentFile, temp.name + ".video")
-        if (!saveSegments(job, job.url, segments, picture, "picture")) return false
+        if (!saveSegments(job, base, segments, picture, "picture")) return false
 
-        // A stream that keeps its sound in its own playlist is joined back
-        // together here, so the file he gets has both.
         val sound = soundUrl?.let { url ->
             val soundPlaylist = fetch(url)
             val soundSegments = soundPlaylist?.let { StreamPlaylist.segments(it) } ?: emptyList()
@@ -1140,11 +1185,9 @@ class DownloadService : Service() {
             sound.delete()
             if (join.joined) {
                 picture.delete()
+                joinedAudio.set(true)
                 return !paused() && !cancelled()
             }
-            // Better the picture without its sound than losing the download, and
-            // the row says which of the two happened and why.
-            markSoundless(null)
             markSoundless(join.reason)
             try {
                 temp.delete()
@@ -1160,34 +1203,86 @@ class DownloadService : Service() {
     /** Downloads one playlist's parts into a single file. */
     private fun saveSegments(
         job: Job,
-        base: String,
+        startBase: String,
         segments: List<String>,
         target: File,
         label: String
     ): Boolean {
+        var base = startBase
+        var relinks = 0
         target.outputStream().use { out ->
-            segments.forEachIndexed { index, segment ->
+            for ((index, segment) in segments.withIndex()) {
                 if (paused() || cancelled()) return false
-                val connection = open(job, null, resolve(base, segment))
-                track(connection)
-                try {
-                    connection.connect()
-                    if (connection.responseCode !in 200..299) return false
-                    connection.inputStream.use { input ->
-                        val buffer = ByteArray(CHUNK)
-                        while (!paused() && !cancelled()) {
-                            val read = input.read(buffer)
-                            if (read <= 0) break
-                            SpeedLimit.account(read)
-                            out.write(buffer, 0, read)
-                        }
-                    }
-                } finally {
-                    untrack(connection)
+                var attempt = 0
+                var done = false
+                while (!done) {
+                    if (paused() || cancelled()) return false
+                    var connection: HttpURLConnection? = null
                     try {
-                        connection.disconnect()
-                    } catch (ignored: Exception) {
-                        // already gone
+                        connection = open(job, null, resolve(base, segment))
+                        track(connection)
+                        connection.connect()
+                        val code = connection.responseCode
+                        if (code in 200..299) {
+                            connection.inputStream.use { input ->
+                                val buffer = ByteArray(CHUNK)
+                                while (!paused() && !cancelled()) {
+                                    val read = input.read(buffer)
+                                    if (read <= 0) break
+                                    SpeedLimit.account(read)
+                                    out.write(buffer, 0, read)
+                                }
+                            }
+                            done = true
+                        } else if (recoverable(code) && relinks < MAX_RELINKS) {
+                            // The address that serves the parts has expired. Mint
+                            // a new one and carry on from this part, keeping what
+                            // is already written.
+                            val fresh = freshAddress(job)
+                            if (fresh == null) {
+                                db.setJobStatus(
+                                    job.id, Jobs.FAILED,
+                                    "The stream's address was refused at part " + (index + 1) +
+                                        " of " + segments.size + ", and the page had no fresh one"
+                                )
+                                return false
+                            }
+                            base = fresh.url
+                            relinks++
+                            relinkCount[job.id] = relinks
+                        } else {
+                            db.setJobStatus(
+                                job.id, Jobs.FAILED,
+                                "The server answered " + code + " at part " + (index + 1) +
+                                    " of " + segments.size
+                            )
+                            return false
+                        }
+                    } catch (e: Exception) {
+                        if (paused() || cancelled()) return false
+                        attempt++
+                        if (attempt > 3) {
+                            db.setJobStatus(
+                                job.id, Jobs.FAILED,
+                                "The connection kept dropping at part " + (index + 1) +
+                                    " of " + segments.size
+                            )
+                            return false
+                        }
+                        try {
+                            Thread.sleep(700L * attempt)
+                        } catch (ignored: InterruptedException) {
+                            return false
+                        }
+                    } finally {
+                        connection?.let {
+                            untrack(it)
+                            try {
+                                it.disconnect()
+                            } catch (ignored: Exception) {
+                                // already gone
+                            }
+                        }
                     }
                 }
                 db.setJobProgress(job.id, (index + 1).toLong(), segments.size.toLong())

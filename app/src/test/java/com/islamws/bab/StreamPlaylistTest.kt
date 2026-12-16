@@ -8,6 +8,30 @@ import org.junit.Test
 
 class StreamPlaylistTest {
 
+    @org.junit.Test
+    fun theInitSegmentOfAnFmp4StreamComesFirst() {
+        val playlist = """
+            #EXTM3U
+            #EXT-X-VERSION:7
+            #EXT-X-MAP:URI="init.mp4"
+            #EXTINF:4.0,
+            part1.m4s
+            #EXTINF:4.0,
+            part2.m4s
+        """.trimIndent()
+        val parts = StreamPlaylist.segments(playlist)
+        org.junit.Assert.assertEquals("init.mp4", parts.first())
+        org.junit.Assert.assertEquals(3, parts.size)
+    }
+
+    @org.junit.Test
+    fun aTsStreamHasNoInitSegment() {
+        val playlist = "#EXTM3U\n#EXTINF:4.0,\npart1.ts\n#EXTINF:4.0,\npart2.ts"
+        val parts = StreamPlaylist.segments(playlist)
+        org.junit.Assert.assertEquals(2, parts.size)
+        org.junit.Assert.assertEquals("part1.ts", parts.first())
+    }
+
     private val master = """
         #EXTM3U
         #EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="English",DEFAULT=YES,URI="sound/en.m3u8"
