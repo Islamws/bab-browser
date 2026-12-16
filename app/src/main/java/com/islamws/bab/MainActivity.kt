@@ -81,6 +81,12 @@ class MainActivity : AppCompatActivity() {
     /** The list the cards live in: it owns the touch before the sheet can. */
     private var tabsScroll: ScrollView? = null
     private var tabsCountLine: TextView? = null
+
+    /** The two ways out of a full switcher: empty tabs, or every tab. */
+    private var tabsActions: LinearLayout? = null
+
+    /** Tabs closed in this session, newest last, so a sweep can be undone. */
+    private val closedTabs = ArrayList<String>()
     private var tabsOpen = false
     private var pillHidden = false
 
@@ -1301,6 +1307,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 column.addView(tabsCountLine)
 
+                tabsActions = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    setPadding(dp(2), 0, dp(2), dp(10))
+                }
+                column.addView(tabsActions)
+
                 val scroll = ScrollView(this)
                 tabsCards = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 scroll.addView(tabsCards)
@@ -1460,11 +1472,122 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Close empty and close all, kept apart so one is safe and one is deliberate. */
+    private fun fillTabActions() {
+        val row = tabsActions ?: return
+        row.removeAllViews()
+        val empties = tabs.count { Tabs.isBlank(it.web.url) }
+        val open = tabs.size
+        row.addView(
+            tabAction(
+                if (empties > 0) "Close " + empties + " empty" else "No empty tabs",
+                empties > 0 && open > 1
+            ) { closeEmptyTabs() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        row.addView(
+            tabAction("Close all " + open, open > 1) { askCloseAll() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
+        if (closedTabs.isNotEmpty()) {
+            row.addView(
+                tabAction("Reopen " + closedTabs.size, true) { reopenClosed() },
+                LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            )
+        }
+    }
+
+    /** One action, in the switcher's own quiet type. */
+    private fun tabAction(text: String, enabled: Boolean, onClick: () -> Unit): TextView {
+        val view = TextView(this)
+        view.text = text
+        view.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        view.setTypeface(view.typeface, android.graphics.Typeface.BOLD)
+        view.setTextColor(getColor(if (enabled) R.color.text_primary else R.color.text_secondary))
+        view.setPadding(dp(10), dp(10), dp(10), dp(10))
+        view.alpha = if (enabled) 1f else 0.45f
+        if (enabled) view.setOnClickListener { onClick() }
+        return view
+    }
+
+    /**
+     * The safe sweep: only tabs that never went anywhere. The tab he is looking
+     * at is kept even when it is empty, so a sweep never leaves him with nothing.
+     */
+    private fun closeEmptyTabs() {
+        var index = tabs.size - 1
+        var closed = 0
+        while (index >= 0) {
+            val tab = tabs[index]
+            if (Tabs.isBlank(tab.web.url) && index != current && tabs.size > 1) {
+                // Only a real page is worth remembering: an empty tab has
+                // nothing to reopen.
+                tab.web.url?.takeIf { !Tabs.isBlank(it) }?.let { closedTabs.add(it) }
+                closeTab(index)
+                closed++
+            }
+            index--
+        }
+        fillTabsSheet()
+        toast(if (closed > 0) "Closed " + closed + " empty tabs" else "No empty tabs to close")
+    }
+
+    /** Wiping every tab is deliberate: it says how many, and names the one he is on. */
+    private fun askCloseAll() {
+        val here = currentTab()
+        val where = here?.let { tab ->
+            val host = Urls.host(tab.web.url)
+            Urls.displayName(tab.title.ifBlank { host }, host).ifBlank { "a blank tab" }
+        } ?: "a blank tab"
+        val sheet = Panel.sheet(this)
+        sheet.title("Close all " + tabs.size + " tabs?")
+        sheet.row(
+            "Every tab closes, including the one you are on",
+            sub = "You are on: " + where
+        ) { closeEveryTab() }
+        sheet.row("Keep them") {}
+        sheet.show()
+    }
+
+    private fun closeEveryTab() {
+        tabs.forEach { tab ->
+            tab.web.url?.takeIf { !Tabs.isBlank(it) }?.let { closedTabs.add(it) }
+            (tab.web.parent as? ViewGroup)?.removeView(tab.web)
+            try {
+                tab.web.stopLoading()
+                tab.web.destroy()
+            } catch (e: Throwable) {
+                // A tab that will not die must not stop the rest.
+            }
+        }
+        tabs.clear()
+        current = -1
+        newTab(null)
+        fillTabsSheet()
+        toast("Closed every tab. One blank tab is open")
+    }
+
+    /** Undo for the session: the pages come back, newest first. */
+    private fun reopenClosed() {
+        val pages = closedTabs.toList()
+        closedTabs.clear()
+        pages.asReversed().take(12).forEach { url -> newTab(url, select = false) }
+        if (pages.isEmpty()) {
+            fillTabsSheet()
+            toast("Nothing to reopen: they were all empty tabs")
+            return
+        }
+        selectTab(tabs.size - 1)
+        fillTabsSheet()
+        toast("Reopened " + minOf(pages.size, 12) + " tabs")
+    }
+
     /** The cards, the new-tab card and the count line, in the app's own shapes. */
     private fun fillTabsSheet() {
         val cards = tabsCards ?: return
         cards.removeAllViews()
         tabsCountLine?.text = tabs.size.toString() + " open   ·   tap one to open it, pull down to spread them out"
+        fillTabActions()
         tabs.forEachIndexed { index, tab ->
             val host = Urls.host(tab.web.url)
             val raw = tab.title.ifBlank { host.ifEmpty { "New tab" } }
