@@ -94,7 +94,7 @@ class SettingsActivity : AppCompatActivity() {
     private fun build() {
         container.removeAllViews()
         findViewById<BackdropView>(R.id.backdrop)?.refresh()
-        val crash = CrashLog.last(this)
+        val crash = CrashLog.report(this)
 
         section("Browsing")
         switchRow("Night mode", "Dark pages; off keeps a site's own colours", Prefs.nightMode) { on ->
@@ -167,7 +167,7 @@ class SettingsActivity : AppCompatActivity() {
         section("About")
         row(
             "Last crash",
-            if (crash == null) "No errors recorded" else firstLineOf(crash)
+            crashLine(crash)
         ) { showCrash(crash) }
         row("Bab ${BuildConfig.VERSION_NAME}", "Build ${BuildConfig.VERSION_CODE}") {}
     }
@@ -267,17 +267,15 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     /** The line worth reading first: what went wrong, not the timestamp. */
-    private fun firstLineOf(crash: String): String {
-        val lines = crash.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
-        val where = lines.firstOrNull { it.startsWith("Caught:") }?.removePrefix("Caught:")?.trim()
-        val what = lines.firstOrNull { it.contains("Exception") || it.contains("Error") }
-        val line = when {
-            where != null && what != null -> where + ": " + what
-            what != null -> what
-            where != null -> where
-            else -> lines.firstOrNull() ?: "Something went wrong"
+    /** The line under "Last crash": when, which build, and whether it is news. */
+    private fun crashLine(crash: CrashLog.Report?): String {
+        if (crash == null) return "No errors recorded"
+        val whenText = crash.shortReadable()
+        return if (crash.fromThisBuild()) {
+            whenText + " · " + CrashLog.firstLine(crash)
+        } else {
+            whenText + " · older build, " + crash.buildLabel()
         }
-        return line.take(80)
     }
 
     private fun savedPasswordsSummary(): String {
@@ -366,25 +364,39 @@ class SettingsActivity : AppCompatActivity() {
         }
     }
 
-    private fun showCrash(crash: String?) {
+    private fun showCrash(crash: CrashLog.Report?) {
         val sheet = Panel.sheet(this).solid()
         if (crash == null) {
             sheet.title("Last crash")
             sheet.row("No errors recorded", sub = "Nothing has gone wrong on this phone") {}
-        } else {
-            sheet.titleWithIcon("Last crash", R.drawable.ic_copy) { copyCrash(crash) }
-            sheet.row("Copy the report") { copyCrash(crash) }
-            sheet.row("Clear it") {
-                CrashLog.clear(this)
-                build()
-                toast("Cleared")
-            }
-            crash.lineSequence()
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .take(12)
-                .forEach { line -> sheet.row(line.take(90), sub = null) {} }
+            sheet.show()
+            return
         }
+        sheet.titleWithIcon("Last crash", R.drawable.ic_copy) { copyCrash(crash.text) }
+        sheet.row("When", sub = crash.readable() + "  ·  " + crash.buildLabel()) {}
+        if (crash.fromThisBuild()) {
+            sheet.row(
+                "This build",
+                sub = "Bab " + BuildConfig.VERSION_NAME + ", the one running now"
+            ) {}
+        } else {
+            sheet.row(
+                "From an older build",
+                sub = "Nothing here is from this build. Clear it if the app is fine now"
+            ) {}
+        }
+        sheet.row("Copy the report") { copyCrash(crash.text) }
+        sheet.row("Clear it") {
+            val cleared = CrashLog.clear(this)
+            sheet.dismiss()
+            build()
+            toast(if (cleared) "Cleared" else "Could not clear it")
+        }
+        crash.text.lineSequence()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .take(12)
+            .forEach { line -> sheet.row(line.take(90), sub = null) {} }
         sheet.show()
     }
 
