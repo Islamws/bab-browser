@@ -127,7 +127,7 @@ object Relink {
     private fun fetch(url: String, agent: String, jar: CookieJar): String? {
         var connection: HttpURLConnection? = null
         return try {
-            connection = URL(Urls.encodedRequest(url)).openConnection() as HttpURLConnection
+            connection = Net.open(Urls.encodedRequest(url))
             connection.connectTimeout = LIMIT_MS
             connection.readTimeout = LIMIT_MS
             connection.instanceFollowRedirects = true
@@ -195,7 +195,7 @@ object Relink {
                 URLEncoder.encode(name, "UTF-8") + "=" + URLEncoder.encode(value, "UTF-8")
             }
             val target = if (form.post) form.action else form.action + (if (form.action.contains('?')) "&" else "?") + query
-            connection = URL(Urls.encodedRequest(target)).openConnection() as HttpURLConnection
+            connection = Net.open(Urls.encodedRequest(target))
             connection.requestMethod = if (form.post) "POST" else "GET"
             connection.connectTimeout = LIMIT_MS
             connection.readTimeout = LIMIT_MS

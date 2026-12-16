@@ -77,6 +77,11 @@ object Prefs {
         if (if (on) now.add(host) else now.remove(host)) sp.edit().putStringSet("plain_hosts", now).apply()
     }
 
+    /** Files go out through the Chromium network stack where the phone has it. */
+    var chromiumNet: Boolean
+        get() = sp.getBoolean("chromium_net", true)
+        set(value) = sp.edit().putBoolean("chromium_net", value).apply()
+
     /** When the ad lists were last fetched; 0 when never. */
     var adsUpdatedAt: Long
         get() = sp.getLong("ads_updated", 0L)

@@ -1186,7 +1186,7 @@ class DownloadService : Service() {
     private fun fetch(url: String): String? {
         var connection: HttpURLConnection? = null
         return try {
-            connection = (URL(url).openConnection() as HttpURLConnection).apply {
+            connection = Net.open(url).apply {
                 connectTimeout = 15000
                 readTimeout = 20000
                 instanceFollowRedirects = true
@@ -1409,7 +1409,7 @@ class DownloadService : Service() {
      * was hiding.
      */
     private fun open(job: Job, range: String? = null, target: String = job.url): HttpURLConnection {
-        val connection = (URL(Urls.encodedRequest(target)).openConnection() as HttpURLConnection).apply {
+        val connection = Net.open(Urls.encodedRequest(target)).apply {
             connectTimeout = 15000
             readTimeout = 20000
             instanceFollowRedirects = true
@@ -1449,11 +1449,11 @@ class DownloadService : Service() {
 
     private fun summary(job: Job, range: String?, attempt: String? = null): String {
         val (agent, referer, cookie) = asked(job)
-        val how = if (job.id in plainJobs) {
-            listOfNotNull(attempt, "as a plain browser, the way a pasted link is opened").joinToString(" · ")
-        } else {
-            attempt
-        }
+        val how = listOfNotNull(
+            attempt,
+            if (job.id in plainJobs) "as a plain browser, the way a pasted link is opened" else null,
+            Net.label()
+        ).joinToString(" · ")
         return RequestSummary.of(referer, agent, cookie, range, how)
     }
 

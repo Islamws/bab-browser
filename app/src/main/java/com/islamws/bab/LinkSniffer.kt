@@ -160,7 +160,7 @@ object LinkSniffer {
     fun fetchText(url: String, userAgent: String?, cookie: String? = null): String? {
         var connection: HttpURLConnection? = null
         return try {
-            connection = URL(Urls.encodedRequest(url)).openConnection() as HttpURLConnection
+            connection = Net.open(Urls.encodedRequest(url))
             connection.connectTimeout = 8000
             connection.readTimeout = 8000
             connection.instanceFollowRedirects = true
@@ -189,7 +189,7 @@ object LinkSniffer {
     ): Probe? {
         var connection: HttpURLConnection? = null
         return try {
-            connection = URL(Urls.encodedRequest(url)).openConnection() as HttpURLConnection
+            connection = Net.open(Urls.encodedRequest(url))
             connection.requestMethod = method
             connection.connectTimeout = 4000
             connection.readTimeout = 4000
