@@ -9,6 +9,7 @@ class BrowserApp : Application() {
         super.onCreate()
         Prefs.init(this)
         CrashLog.install(this)
+        Night.init(this)
         DownloadService.resumeAnythingPending(this)
         applyNight()
     }

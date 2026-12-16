@@ -1,5 +1,7 @@
 package com.islamws.bab
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Color
 import android.net.Uri
@@ -61,9 +63,9 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun build() {
         container.removeAllViews()
-        switchRow("Night mode", "Dark pages and a dark bar", Prefs.nightMode) { on ->
-            Prefs.nightMode = on
-            (application as BrowserApp).applyNight()
+        val crash = CrashLog.last(this)
+        switchRow("Night mode", "Dark pages; off keeps a site's own colours", Prefs.nightMode) { on ->
+            Night.set(on)
         }
         row("Search engine", engineName(Prefs.engine)) { chooseEngine() }
         row(
@@ -95,7 +97,49 @@ class SettingsActivity : AppCompatActivity() {
             db.clearHistory()
             toast("History cleared")
         }
+        row(
+            "Last crash",
+            if (crash == null) "No errors recorded" else firstLineOf(crash)
+        ) { showCrash(crash) }
         row("Bab ${BuildConfig.VERSION_NAME}", "Build ${BuildConfig.VERSION_CODE}") {}
+    }
+
+    /** The line worth reading first: what went wrong, not the timestamp. */
+    private fun firstLineOf(crash: String): String {
+        val lines = crash.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        val where = lines.firstOrNull { it.startsWith("Caught:") }?.removePrefix("Caught:")?.trim()
+        val what = lines.firstOrNull { it.contains("Exception") || it.contains("Error") }
+        val line = when {
+            where != null && what != null -> where + ": " + what
+            what != null -> what
+            where != null -> where
+            else -> lines.firstOrNull() ?: "Something went wrong"
+        }
+        return line.take(80)
+    }
+
+    private fun showCrash(crash: String?) {
+        val sheet = Panel.sheet(this).title("Last crash")
+        if (crash == null) {
+            sheet.row("No errors recorded", sub = "Nothing has gone wrong on this phone") {}
+        } else {
+            sheet.row("Copy the report") {
+                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                clipboard.setPrimaryClip(ClipData.newPlainText("Bab crash", crash))
+                toast("Copied")
+            }
+            sheet.row("Clear it") {
+                CrashLog.clear(this)
+                build()
+                toast("Cleared")
+            }
+            crash.lineSequence()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .take(12)
+                .forEach { line -> sheet.row(line.take(90), sub = null) {} }
+        }
+        sheet.show()
     }
 
     private fun engineName(engine: Int): String = when (engine) {

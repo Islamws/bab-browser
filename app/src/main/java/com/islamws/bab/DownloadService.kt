@@ -234,6 +234,10 @@ class DownloadService : Service() {
                     cancelled = false
                     runJob(job)
                 }
+            } catch (e: Throwable) {
+                // A download thread that dies takes the whole app with it, so
+                // it is caught here and the reason is kept for Settings.
+                CrashLog.record(this, "the download queue", e)
             } finally {
                 stopForegroundCompat()
                 stopSelf()
@@ -243,6 +247,19 @@ class DownloadService : Service() {
     }
 
     private fun runJob(job: Job) {
+        try {
+            runJobInner(job)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "running a download", e)
+            try {
+                db.setJobStatus(job.id, Jobs.FAILED, e.message ?: e.javaClass.simpleName)
+            } catch (ignored: Throwable) {
+                // Nothing left to record it in.
+            }
+        }
+    }
+
+    private fun runJobInner(job: Job) {
         db.setJobStatus(job.id, Jobs.RUNNING)
         val folder = File(getExternalFilesDir(null) ?: filesDir, "downloads")
         if (!folder.exists()) folder.mkdirs()
@@ -641,7 +658,15 @@ class DownloadService : Service() {
             try {
                 startForeground(NOTIFICATION_ID, notification)
             } catch (second: Throwable) {
+                // Android kills any service that asked to be foreground and
+                // never got there, so it is stopped here first, on purpose.
                 CrashLog.record(this, "starting the download notification, second try", second)
+                try {
+                    stopForegroundCompat()
+                } catch (ignored: Throwable) {
+                    // Already down.
+                }
+                stopSelf()
             }
         }
     }
@@ -706,6 +731,8 @@ class DownloadService : Service() {
                 }
             } catch (e: InterruptedException) {
                 // finished
+            } catch (e: Throwable) {
+                CrashLog.record(this, "the download monitor", e)
             }
         }
         monitor.start()

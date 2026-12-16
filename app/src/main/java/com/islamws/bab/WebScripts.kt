@@ -90,6 +90,15 @@ object WebScripts {
         })();
     """.trimIndent()
 
+    /** Takes the forced dark style back off, for when night mode is turned off. */
+    val UNDARK_JS: String = """
+        (function () {
+          var style = document.getElementById('__bab_dark');
+          if (style && style.parentNode) { style.parentNode.removeChild(style); }
+          window.__babDark = false;
+        })();
+    """.trimIndent()
+
     /** Last resort dark mode for pages the WebView cannot darken by itself. */
     val DARK_JS: String = """
         (function () {

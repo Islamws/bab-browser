@@ -46,6 +46,7 @@ import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
@@ -161,6 +162,45 @@ class MainActivity : AppCompatActivity() {
             selectTab(0)
         }
         handleIntent(intent)
+        Night.watch(nightWatcher)
+        applyNightToEverything()
+    }
+
+    /** Runs whenever night mode is turned on or off, from here or from Settings. */
+    private val nightWatcher: () -> Unit = { applyNightToEverything() }
+
+    /**
+     * Night mode, applied to every open tab at once. Turning it on darkens the
+     * pages that a site drew light; turning it off gives the site its own
+     * colours back. The bars follow, so the switch is visible either way.
+     */
+    private fun applyNightToEverything() {
+        val on = Prefs.nightMode
+        tabs.forEach { tab ->
+            try {
+                val supported = WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
+                if (supported) {
+                    WebSettingsCompat.setAlgorithmicDarkeningAllowed(tab.web.settings, on)
+                }
+                if (on) {
+                    if (!supported) tab.web.evaluateJavascript(WebScripts.DARK_JS, null)
+                } else {
+                    tab.web.evaluateJavascript(WebScripts.UNDARK_JS, null)
+                }
+            } catch (e: Throwable) {
+                CrashLog.record(this, "changing night mode on a tab", e)
+            }
+        }
+        try {
+            val light = !on
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                isAppearanceLightStatusBars = light
+                isAppearanceLightNavigationBars = light
+            }
+            backdrop.refresh()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "changing night mode on the bars", e)
+        }
     }
 
     private fun applyInsets() {
@@ -603,15 +643,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toggleNight() {
-        Prefs.nightMode = !Prefs.nightMode
-        (application as BrowserApp).applyNight()
-        tabs.forEach { tab ->
-            if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-                WebSettingsCompat.setAlgorithmicDarkeningAllowed(tab.web.settings, Prefs.nightMode)
-            }
-            tab.web.reload()
-        }
-        backdrop.refresh()
+        Night.set(!Prefs.nightMode)
         toast(if (Prefs.nightMode) "Night mode on" else "Night mode off")
     }
 
@@ -1227,6 +1259,7 @@ class MainActivity : AppCompatActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        Night.unwatch(nightWatcher)
         tabs.forEach { it.web.destroy() }
         tabs.clear()
     }
