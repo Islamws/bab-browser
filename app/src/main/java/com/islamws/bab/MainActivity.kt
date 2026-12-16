@@ -146,6 +146,10 @@ class MainActivity : AppCompatActivity() {
         var pinned: Boolean = false
         var title: String = ""
         var url: String = ""
+        /** The address that failed, while its error page is on screen. */
+        var failedUrl: String? = null
+        /** The error page itself is loading: its start is not a new page. */
+        var showingError = false
         var icon: android.graphics.Bitmap? = null
         val links: MutableSet<String> =
             java.util.Collections.synchronizedSet(LinkedHashSet<String>())
@@ -544,7 +548,8 @@ class MainActivity : AppCompatActivity() {
             tabCount.text = letter
             tabCount.contentDescription = tabs.size.toString() + " tabs"
         } else {
-            val blank = currentTab()?.web?.url.isNullOrBlank() || currentTab()?.web?.url == "about:blank"
+            val blank = currentTab()?.failedUrl == null &&
+                (currentTab()?.web?.url.isNullOrBlank() || currentTab()?.web?.url == "about:blank")
         if (blank) showNewTabPage() else hideNewTabPage()
         tabCount.text = tabs.size.toString()
             tabCount.contentDescription = tabs.size.toString() + " tabs"
@@ -2264,6 +2269,7 @@ class MainActivity : AppCompatActivity() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             return try {
                 val url = request.url.toString()
+                if (errorPageAction(view, url)) return true
                 if (request.isForMainFrame && stopAdJump(view, url)) return true
                 if (request.isForMainFrame && Extensions.looksLikeScript(url)) {
                     ExtensionPrompt.offerFromUrl(this@MainActivity, url, view.settings.userAgentString) {
@@ -2293,6 +2299,7 @@ class MainActivity : AppCompatActivity() {
         @Deprecated("Kept for older WebViews")
         override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
             return try {
+                if (errorPageAction(view, url)) return true
                 if (Extensions.looksLikeScript(url)) {
                     ExtensionPrompt.offerFromUrl(this@MainActivity, url, view.settings.userAgentString) {
                         onExtensionsChanged()
@@ -2319,6 +2326,11 @@ class MainActivity : AppCompatActivity() {
             super.onPageStarted(view, url, favicon)
             try {
                 val tab = tabOf(view) ?: return
+                if (tab.showingError) {
+                    tab.showingError = false
+                } else {
+                    tab.failedUrl = null
+                }
                 tab.url = url ?: tab.url
                 tab.links.clear()
                 applyUserAgent(view, url)
@@ -2454,10 +2466,17 @@ class MainActivity : AppCompatActivity() {
             try {
             if (request.isForMainFrame) {
                 progress.visibility = View.GONE
-                val page = "<html><body style='background:#1a1030;color:#f2eff4;font-family:sans-serif;" +
-                    "padding:40px 24px'><h3>This page did not load</h3><p style='color:#b3afba'>" +
-                    (error.description?.toString() ?: "") + "</p></body></html>"
-                view.loadDataWithBaseURL(null, page, "text/html", "utf-8", null)
+                val failed = request.url.toString()
+                val tab = tabOf(view)
+                tab?.failedUrl = failed
+                tab?.showingError = true
+                tab?.url = failed
+                view.loadDataWithBaseURL(
+                    null,
+                    ErrorPage.html(failed, error.description?.toString()),
+                    "text/html", "utf-8", failed
+                )
+                if (view === currentTab()?.web) updateChrome()
             }
             } catch (e: Throwable) {
                 // ignore
@@ -2816,6 +2835,35 @@ class MainActivity : AppCompatActivity() {
         if (!adsEngine().blocksPopup(url, host)) return false
         notePopupStopped(url)
         toast("Bab stopped a jump to an ad site")
+        return true
+    }
+
+    /**
+     * The two buttons on the error page. Only the page Bab drew for this tab's
+     * own failure can use them, so no site can clear another one's data.
+     */
+    private fun errorPageAction(view: WebView, url: String): Boolean {
+        val action = ErrorPage.actionOf(url) ?: return false
+        val tab = tabOf(view) ?: return true
+        val failed = tab.failedUrl ?: return true
+        when (action) {
+            ErrorPage.Action.RETRY -> view.loadUrl(failed)
+            ErrorPage.Action.FRESH -> {
+                // What this site keeps on the phone - its offline copy (service
+                // worker), storage and the cache - goes; cookies and logins of
+                // other sites stay.
+                try {
+                    val storage = android.webkit.WebStorage.getInstance()
+                    ErrorPage.originsFor(failed).forEach { storage.deleteOrigin(it) }
+                    view.clearCache(true)
+                } catch (e: Throwable) {
+                    CrashLog.record(this, "clearing a site's data", e)
+                }
+                toast("Cleared " + Urls.host(failed) + " - trying again")
+                // The clearing finishes in the background; a moment is enough.
+                view.postDelayed({ view.loadUrl(failed) }, 600)
+            }
+        }
         return true
     }
 
