@@ -213,32 +213,56 @@ class DownloadsActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Everything a download can do, on the app's own panel with the app's own
+     * icons. A finished row opens the file on a plain tap; this is where the
+     * rest lives, from the three dots on the row or a long press on it.
+     */
     private fun showRowMenu(job: Job) {
         try {
-            val sheet = Panel.sheet(this)
-            sheet.title(job.name)
-            when (job.status) {
-                Jobs.RUNNING -> sheet.row("Pause") { DownloadService.pause(this, job.id) }
-                Jobs.PAUSED, Jobs.FAILED -> sheet.row("Resume") { DownloadService.resume(this, job.id) }
-                Jobs.DONE -> sheet.row("Open") { open(job) }
-                else -> sheet.row("Waiting in the queue", sub = "It starts on its own") {}
+            val sheet = Panel.sheet(this).title(Urls.readableName(job.name))
+            val done = job.status == Jobs.DONE
+            if (done) {
+                sheet.rowIcon("Open", null, R.drawable.ic_forward) { open(job) }
+                sheet.rowIcon("Open in another app", null, R.drawable.ic_external) { openExternal(job) }
+                sheet.rowIcon("Share", null, R.drawable.ic_share) { share(job) }
             }
-            if (job.status != Jobs.DONE) {
-                sheet.row("Cancel this download") {
+            when (job.status) {
+                Jobs.RUNNING -> sheet.rowIcon("Pause", null, R.drawable.ic_pause) {
+                    DownloadService.pause(this, job.id)
+                    reload()
+                }
+                Jobs.PAUSED -> sheet.rowIcon("Resume", null, R.drawable.ic_play) {
+                    DownloadService.resume(this, job.id)
+                    reload()
+                }
+                Jobs.QUEUED -> sheet.rowIcon("Start now", null, R.drawable.ic_play) {
+                    DownloadService.resume(this, job.id)
+                    reload()
+                }
+                Jobs.FAILED -> sheet.rowIcon("Try again", job.error, R.drawable.ic_retry) {
+                    DownloadService.resume(this, job.id)
+                    reload()
+                }
+                else -> Unit
+            }
+            sheet.rowIcon("Where it went", JobText.location(job), R.drawable.ic_folder) { showPath(job) }
+            sheet.rowIcon("Copy the link", null, R.drawable.ic_copy) { copy(job.url) }
+            if (!done) {
+                sheet.rowIcon("Cancel this download", null, R.drawable.ic_close) {
                     DownloadService.cancel(this, job.id)
                     reload()
                 }
-            }
-            sheet.row("Copy link") {
-                try {
-                    val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Bab", job.url))
-                    toast("Copied")
-                } catch (e: Throwable) {
-                    toast("Could not copy")
+            } else {
+                sheet.rowIcon("Delete the file from the phone", "Also removes it from this list", R.drawable.ic_delete) {
+                    deleteFile(job)
                 }
             }
-            sheet.row("Remove from the list") {
+            sheet.rowIcon(
+                "Remove from the list",
+                if (done) "Leaves the file on the phone" else null,
+                R.drawable.ic_close
+            ) {
                 db?.deleteJob(job.id)
                 reload()
             }
@@ -248,36 +272,92 @@ class DownloadsActivity : AppCompatActivity() {
         }
     }
 
-    private fun stateText(job: Job): String {
-        val parts = ArrayList<String>()
+    /** The full place the file went, with a copy button for when he needs it elsewhere. */
+    private fun showPath(job: Job) {
         try {
-            when (job.status) {
-                Jobs.RUNNING -> {
-                    parts.add(if (job.total > 0) (job.done * 100 / job.total).toString() + "%" else size(job.done))
-                    if (job.total > 0) parts.add("of " + size(job.total))
-                    val used = DownloadService.connectionsFor(job.id)
-                    if (used > 0) parts.add(if (used == 1) "1 connection" else "$used connections")
-                }
-                Jobs.QUEUED -> parts.add("Waiting")
-                Jobs.PAUSED -> parts.add("Paused")
-                Jobs.DONE -> {
-                    parts.add("Saved to Downloads/Bab")
-                    if (!job.error.isNullOrBlank()) parts.add(job.error)
-                }
-                Jobs.FAILED -> parts.add(job.error ?: "Failed")
+            val sheet = Panel.sheet(this).title("Where it went")
+            sheet.row(JobText.location(job), sub = if (job.target == null) null else "Tap to copy") {
+                copy(JobText.location(job))
             }
-            parts.add(Urls.host(job.url))
+            sheet.show()
         } catch (e: Throwable) {
-            CrashLog.record(this, "reading a download's state", e)
+            fail(e, "showing where a download went")
         }
-        return parts.filter { it.isNotEmpty() }.joinToString("   ·   ")
     }
 
-    private fun size(value: Long): String {
-        if (value <= 0) return "0"
-        val kb = value / 1024.0
-        return if (kb < 1024) String.format(Locale.US, "%.0f KB", kb)
-        else String.format(Locale.US, "%.1f MB", kb / 1024.0)
+    private fun openExternal(job: Job) {
+        try {
+            val target = job.target
+            val intent = Intent(Intent.ACTION_VIEW)
+            when {
+                target != null && target.startsWith("content://") -> {
+                    intent.setDataAndType(Uri.parse(target), job.mime ?: "*/*")
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                target != null -> {
+                    intent.setDataAndType(Uri.fromFile(File(target)), job.mime ?: "*/*")
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                else -> {
+                    toast("The file is in Downloads/Bab")
+                    return
+                }
+            }
+            startActivity(Intent.createChooser(intent, "Open with"))
+        } catch (e: Throwable) {
+            toast("No app can open that file")
+        }
+    }
+
+    private fun share(job: Job) {
+        try {
+            val target = job.target
+            val intent = Intent(Intent.ACTION_SEND)
+            intent.type = job.mime ?: "*/*"
+            when {
+                target != null && target.startsWith("content://") -> {
+                    intent.putExtra(Intent.EXTRA_STREAM, Uri.parse(target))
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                target != null -> {
+                    intent.putExtra(Intent.EXTRA_STREAM, Uri.fromFile(File(target)))
+                    intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                else -> intent.type = "text/plain"
+            }
+            intent.putExtra(Intent.EXTRA_TEXT, Urls.readableName(job.name) + "\n" + job.url)
+            startActivity(Intent.createChooser(intent, "Share"))
+        } catch (e: Throwable) {
+            toast("Nothing answered to share it")
+        }
+    }
+
+    /** Deletes the saved file itself, then the row that pointed at it. */
+    private fun deleteFile(job: Job) {
+        try {
+            val target = job.target
+            if (target != null && target.startsWith("content://")) {
+                contentResolver.delete(Uri.parse(target), null, null)
+            } else if (target != null) {
+                File(target).delete()
+            }
+            db?.deleteJob(job.id)
+            reload()
+            toast("Deleted")
+        } catch (e: Throwable) {
+            CrashLog.record(this, "deleting a downloaded file", e)
+            toast("Bab could not delete the file")
+        }
+    }
+
+    private fun copy(text: String) {
+        try {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Bab", text))
+            toast("Copied")
+        } catch (e: Throwable) {
+            toast("Could not copy")
+        }
     }
 
     private fun toast(text: String) {
@@ -314,7 +394,9 @@ class DownloadsActivity : AppCompatActivity() {
             try {
                 val job = rows.getOrNull(position) ?: return row
                 row.findViewById<TextView>(R.id.rowTitle)?.text = Urls.readableName(job.name)
-                row.findViewById<TextView>(R.id.rowSubtitle)?.text = stateText(job)
+                row.findViewById<TextView>(R.id.rowSubtitle)?.text =
+                    JobText.state(job, DownloadService.connectionsFor(job.id))
+                row.findViewById<ImageView>(R.id.rowMore)?.setOnClickListener { showRowMenu(job) }
                 val bar = row.findViewById<ProgressBar>(R.id.rowProgress)
                 if (bar != null) {
                     if (job.status == Jobs.RUNNING && job.total > 0) {
