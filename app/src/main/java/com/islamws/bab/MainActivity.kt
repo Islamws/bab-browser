@@ -950,6 +950,9 @@ class MainActivity : AppCompatActivity() {
     private val tabDrag = object : View.OnTouchListener {
         private var startY = 0f
         private var dragged = false
+        private var lastY = 0f
+        private var lastAt = 0L
+        private var speed = 0f
 
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             // The flick between tabs is fed first: wiring the pull used to
@@ -958,11 +961,18 @@ class MainActivity : AppCompatActivity() {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startY = event.rawY
+                    lastY = event.rawY
+                    lastAt = event.eventTime
+                    speed = 0f
                     dragged = false
                     prepareTabsSheet()
                     return false
                 }
                 MotionEvent.ACTION_MOVE -> {
+                    val since = (event.eventTime - lastAt).coerceAtLeast(1L)
+                    speed = (lastY - event.rawY) * 1000f / since
+                    lastY = event.rawY
+                    lastAt = event.eventTime
                     val rise = startY - event.rawY
                     if (rise > dp(12)) {
                         dragged = true
@@ -974,7 +984,8 @@ class MainActivity : AppCompatActivity() {
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (dragged) {
                         val rise = startY - event.rawY
-                        finishTabsSheet(rise > dp(160))
+                        // Far enough, or flicked up: it opens.
+                        finishTabsSheet(rise > dp(160) || speed > 900f)
                         return true
                     }
                 }
@@ -1187,6 +1198,9 @@ class MainActivity : AppCompatActivity() {
     private val sheetDrag = object : View.OnTouchListener {
         private var startY = 0f
         private var moving = false
+        private var lastY = 0f
+        private var lastAt = 0L
+        private var speed = 0f
 
         override fun onTouch(view: View, event: MotionEvent): Boolean {
             val overlay = tabsOverlay ?: return false
@@ -1194,22 +1208,34 @@ class MainActivity : AppCompatActivity() {
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     startY = event.rawY
+                    lastY = event.rawY
+                    lastAt = event.eventTime
+                    speed = 0f
                     moving = false
                 }
                 MotionEvent.ACTION_MOVE -> {
                     val down = event.rawY - startY
+                    val since = (event.eventTime - lastAt).coerceAtLeast(1L)
+                    speed = (event.rawY - lastY) * 1000f / since
+                    lastY = event.rawY
+                    lastAt = event.eventTime
                     if (down > dp(12)) {
                         moving = true
-                        overlay.translationY = down
-                        overlay.alpha = (1f - down / height).coerceIn(0f, 1f)
-                        fanCards((1f - down / height).coerceIn(0f, 1f))
+                        // The sheet follows the finger down, never past the top.
+                        val shift = down.coerceAtLeast(0f)
+                        overlay.translationY = shift
+                        overlay.alpha = (1f - shift / height).coerceIn(0f, 1f)
+                        fanCards((1f - shift / height).coerceIn(0f, 1f))
                         return true
                     }
                 }
-                MotionEvent.ACTION_UP -> {
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     if (moving) {
                         val down = event.rawY - startY
-                        finishTabsSheet(down < dp(160))
+                        // Past the mark, or thrown: it closes. Let go early and it
+                        // settles back where it was.
+                        val thrown = speed > 900f
+                        finishTabsSheet(down < dp(160) && !thrown)
                         return true
                     }
                 }
