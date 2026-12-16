@@ -24,7 +24,11 @@ data class Job(
     /** The page he started it from: a hotlink-protected server wants these. */
     val referer: String? = null,
     val agent: String? = null,
-    val cookie: String? = null
+    val cookie: String? = null,
+    /** The address as it went on the wire, and what came back. */
+    val sentUrl: String? = null,
+    val statusCode: Int = 0,
+    val bodySnippet: String? = null
 )
 
 data class Part(val idx: Int, val start: Long, val end: Long, val done: Long)

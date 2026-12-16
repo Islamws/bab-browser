@@ -170,6 +170,42 @@ class DownloadsActivity : AppCompatActivity() {
         return queued.indexOfFirst { it.id == job.id }.coerceAtLeast(0)
     }
 
+    /**
+     * The whole exchange, in one card: the address as it was given, the address
+     * as it went on the wire, the answer, and the start of what the server said.
+     * A refusal with no reason on screen is what made this take three rounds.
+     */
+    private fun showRequest(job: Job) {
+        val sheet = Panel.sheet(this).solid()
+        sheet.title("What Bab sent")
+        sheet.row("The address", sub = job.url) {
+            copy(job.url)
+            toast("Copied")
+        }
+        val sent = job.sentUrl ?: Urls.encodedRequest(job.url)
+        sheet.row(
+            "On the wire",
+            sub = if (sent == job.url) "The same, unchanged" else sent
+        ) {
+            copy(sent)
+            toast("Copied")
+        }
+        sheet.row(
+            "The answer",
+            sub = when {
+                job.statusCode > 0 -> job.statusCode.toString()
+                job.status == Jobs.DONE -> "200"
+                else -> "No answer was recorded"
+            }
+        ) {}
+        val body = job.bodySnippet
+        if (!body.isNullOrBlank()) {
+            sheet.title("What the server said")
+            sheet.row(body.take(300), sub = null) { copy(body) }
+        }
+        sheet.show()
+    }
+
     /** Every time he set, in one list, each one taken back with a tap. */
     private fun showScheduled() {
         val sheet = Panel.sheet(this)
@@ -235,7 +271,7 @@ class DownloadsActivity : AppCompatActivity() {
         bar.removeAllViews()
         val options = listOf(
             Triple(FILTER_ALL, "All", all.size),
-            Triple(FILTER_DOWNLOADING, "Downloading", all.count { it.status == Jobs.RUNNING || it.status == Jobs.QUEUED }),
+            Triple(FILTER_DOWNLOADING, "Downloading", all.count { it.status == Jobs.RUNNING }),
             Triple(FILTER_FINISHED, "Finished", all.count { it.status == Jobs.DONE }),
             Triple(FILTER_ERROR, "Error", all.count { it.status == Jobs.FAILED }),
             Triple(FILTER_PAUSED, "Paused", all.count { it.status == Jobs.PAUSED })
@@ -533,6 +569,9 @@ class DownloadsActivity : AppCompatActivity() {
             }
             if (!done) {
                 sheet.rowIcon("Start it later", null, R.drawable.ic_history) { scheduleSheet(job) }
+            }
+            sheet.rowIcon("What Bab sent", "The address, the answer and its reason", R.drawable.ic_globe) {
+                showRequest(job)
             }
             sheet.rowIcon("Where it went", JobText.location(job, PublicStorage.whereNow(this)), R.drawable.ic_folder) { showPath(job) }
             sheet.rowIcon("Copy the link", null, R.drawable.ic_copy) { copy(job.url) }

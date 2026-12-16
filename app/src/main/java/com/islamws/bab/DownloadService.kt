@@ -458,7 +458,7 @@ class DownloadService : Service() {
 
     // ------------------------------------------------------------- a plain file
 
-    private fun downloadFile(job: Job, temp: File): Boolean {
+    private fun downloadFile(job: Job, temp: File, allowSingle: Boolean = true): Boolean {
         val probe = LinkSniffer.probe(job.url, job.agent, job.cookie)
         val total = if (job.total > 0) job.total else probe.size
         if (total <= 0) return downloadWhole(job, temp)
@@ -483,6 +483,7 @@ class DownloadService : Service() {
         val latch = CountDownLatch(parts.size)
         var failed = false
         var noRanges = false
+        var refused = false
         saveOffsets { db.saveParts(job.id, parts.map { it.toPart() }) }
         val monitor = startMonitor(job, done, total)
 
@@ -508,9 +509,17 @@ class DownloadService : Service() {
                                 throw NoRangesException()
                             }
                             if (code !in 200..299) {
+                                if (code == 403 || code == 401) refused = true
+                                db.setJobRequest(
+                                    job.id,
+                                    Urls.encodedRequest(job.url),
+                                    code,
+                                    bodyStart(connection)
+                                )
                                 db.setJobStatus(job.id, Jobs.FAILED, "The server answered " + code)
                                 throw IllegalStateException("The server answered " + code)
                             }
+                            db.setJobRequest(job.id, Urls.encodedRequest(job.url), code, null)
                             if (looksLikeAPage(connection.contentType)) {
                                 db.setJobStatus(
                                     job.id, Jobs.FAILED,
@@ -588,6 +597,18 @@ class DownloadService : Service() {
             temp.delete()
             return downloadWhole(job, temp)
         }
+        if (refused && allowSingle && (connections[job.id] ?: 1) > 1) {
+            // The server may refuse many ranges at once. One stream, from the
+            // top, is what a browser asks for, and it is worth one try.
+            connections[job.id] = 1
+            db.saveParts(job.id, emptyList())
+            try {
+                temp.delete()
+            } catch (ignored: Throwable) {
+                // A half written file is no use.
+            }
+            return downloadFile(job, temp, allowSingle = false)
+        }
         if (failed) {
             db.setJobStatus(job.id, Jobs.FAILED, "The connection kept dropping")
             return false
@@ -608,9 +629,11 @@ class DownloadService : Service() {
             connection.connect()
             val wholeCode = connection.responseCode
             if (wholeCode !in 200..299) {
+                db.setJobRequest(job.id, Urls.encodedRequest(job.url), wholeCode, bodyStart(connection))
                 db.setJobStatus(job.id, Jobs.FAILED, "The server answered " + wholeCode)
                 return false
             }
+            db.setJobRequest(job.id, Urls.encodedRequest(job.url), wholeCode, null)
             if (looksLikeAPage(connection.contentType)) {
                 db.setJobStatus(
                     job.id, Jobs.FAILED,
@@ -1007,6 +1030,17 @@ class DownloadService : Service() {
             val scheme = uri.scheme ?: return null
             val host = uri.host ?: return null
             scheme + "://" + host + "/"
+        } catch (e: Throwable) {
+            null
+        }
+    }
+
+    /** The first lines of an error body: servers say why there. */
+    private fun bodyStart(connection: HttpURLConnection): String? {
+        return try {
+            val stream = connection.errorStream ?: return null
+            val text = stream.bufferedReader().use { it.readText() }
+            text.replace(Regex("\\s+"), " ").trim().take(400).ifEmpty { null }
         } catch (e: Throwable) {
             null
         }
