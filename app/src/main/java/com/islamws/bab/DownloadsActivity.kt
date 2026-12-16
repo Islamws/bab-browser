@@ -313,7 +313,7 @@ class DownloadsActivity : AppCompatActivity() {
             }
             try {
                 val job = rows.getOrNull(position) ?: return row
-                row.findViewById<TextView>(R.id.rowTitle)?.text = job.name
+                row.findViewById<TextView>(R.id.rowTitle)?.text = Urls.readableName(job.name)
                 row.findViewById<TextView>(R.id.rowSubtitle)?.text = stateText(job)
                 val bar = row.findViewById<ProgressBar>(R.id.rowProgress)
                 if (bar != null) {

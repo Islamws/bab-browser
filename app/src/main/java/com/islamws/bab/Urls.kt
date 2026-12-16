@@ -132,8 +132,23 @@ object Urls {
         return null
     }
 
+    /**
+     * A name that can be shown and saved. Servers send Arabic and other
+     * non-Latin names percent-encoded in the plain filename field as well as in
+     * filename*, so anything that looks encoded is decoded before it is used.
+     */
+    fun readableName(raw: String?): String {
+        if (raw.isNullOrBlank()) return ""
+        if (!raw.contains('%')) return raw
+        return try {
+            URLDecoder.decode(raw, "UTF-8")
+        } catch (e: Exception) {
+            raw
+        }
+    }
+
     private fun cleanName(raw: String): String? {
-        val name = raw.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim()
+        val name = readableName(raw).replace(Regex("[\\\\/:*?\"<>|]"), "_").trim()
         if (name.isEmpty() || name == "." || name == "..") return null
         return if (name.length > 120) name.take(120) else name
     }

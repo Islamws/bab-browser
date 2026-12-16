@@ -127,4 +127,18 @@ class UrlsTest {
         assertEquals(".m3u8", Urls.extensionFor("application/x-mpegURL"))
         assertNull(Urls.extensionFor(null))
     }
+
+    @Test
+    fun anEncodedArabicNameIsDecodedForDisplayAndForDisk() {
+        val encoded = "%D9%85%D8%B4%D8%A7%D9%87%D8%AF%D8%A9-%D9%85%D8%B3%D9%84%D8%B3%D9%84.mp4"
+        val expected = "مشاهدة-مسلسل.mp4"
+        assertEquals(expected, Urls.readableName(encoded))
+        assertEquals(expected, Urls.fileNameFrom("https://cdn.example.com/a/" + encoded + "?x=1", null, "video/mp4"))
+    }
+
+    @Test
+    fun aPlainNameIsLeftAlone() {
+        assertEquals("file.zip", Urls.readableName("file.zip"))
+        assertEquals("", Urls.readableName(null))
+    }
 }
