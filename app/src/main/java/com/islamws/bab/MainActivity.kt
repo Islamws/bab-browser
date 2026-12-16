@@ -410,7 +410,6 @@ class MainActivity : AppCompatActivity() {
     private fun wirePill() {
         backButton.setOnClickListener { goBack() }
         backButton.setOnLongClickListener { goForward(); true }
-        findViewById<View>(R.id.menuButton).setOnClickListener { showMenu() }
         findViewById<View>(R.id.searchButton).setOnClickListener { openAddress() }
         findViewById<View>(R.id.searchButton).setOnLongClickListener {
             showQuickPanel()
@@ -822,6 +821,7 @@ class MainActivity : AppCompatActivity() {
             QuickPanel.DOWNLOADS -> startActivity(Intent(this, DownloadsActivity::class.java))
             QuickPanel.PASSWORDS -> openSettingsSection("passwords")
             QuickPanel.EDIT -> openAddress()
+            QuickPanel.OPEN_APP -> if (url.isEmpty()) toast("Nothing to open yet.") else openExternal(url)
         }
     }
 
@@ -889,73 +889,6 @@ class MainActivity : AppCompatActivity() {
     private fun setPageTextSize(percent: Int) {
         Prefs.textZoom = percent
         tabs.forEach { it.web.settings.textZoom = Prefs.textZoom }
-    }
-
-    private fun showMenu() {
-        val tab = currentTab() ?: return
-        val url = tab.web.url ?: ""
-        val host = Urls.host(url)
-        val sheet = Panel.sheet(this)
-        sheet.title(if (host.isEmpty()) "Bab" else host)
-        sheet.row("New tab") { newTab(null) }
-        if (tab.web.canGoForward()) sheet.row("Forward") { goForward() }
-        sheet.row("Reload") { tab.web.reload() }
-        val bookmarked = url.isNotEmpty() && url != "about:blank" && db.isBookmarked(url)
-        sheet.row(if (bookmarked) "Remove bookmark" else "Bookmark this page") {
-            if (url.isEmpty() || url == "about:blank") {
-                toast("Nothing to bookmark yet.")
-            } else if (bookmarked) {
-                db.removeBookmark(url)
-                toast("Bookmark removed")
-            } else {
-                db.addBookmark(url, tab.web.title ?: url)
-                toast("Bookmarked")
-            }
-        }
-        sheet.row("Bookmarks") { openLibrary(LibraryActivity.MODE_BOOKMARKS) }
-        sheet.row("History") { openLibrary(LibraryActivity.MODE_HISTORY) }
-        val jobs = db.jobs()
-        val activeJobs = jobs.count {
-            it.status == Jobs.RUNNING || it.status == Jobs.QUEUED || it.status == Jobs.PAUSED
-        }
-        sheet.row(
-            "Downloads",
-            sub = when {
-                jobs.isEmpty() -> "Nothing downloaded yet"
-                activeJobs > 0 -> "$activeJobs in progress   ·   ${jobs.size} in the list"
-                else -> "${jobs.size} in the list"
-            }
-        ) { startActivity(Intent(this, DownloadsActivity::class.java)) }
-        sheet.rowIcon("Private tab", "Kept apart, gone when you close it", R.drawable.ic_incognito) {
-            openPrivate()
-        }
-        sheet.row("Find in page") { openFind() }
-        sheet.row("Reader mode") { toggleReader() }
-        sheet.row(
-            "Desktop site",
-            sub = if (db.isDesktop(host)) "On for $host  ·  laptop layout" else "Off for $host  ·  mobile layout"
-        ) { toggleDesktop(host) }
-        sheet.row("Night mode", sub = if (Prefs.nightMode) "On" else "Off") { toggleNight() }
-        sheet.row(
-            "Block ads",
-            sub = if (!Prefs.adsEnabled) "Off" else "On   ·   " + blockedHere + " stopped on this page"
-        ) { toggleAds(host) }
-        if (Prefs.adsEnabled && host.isNotEmpty()) {
-            sheet.row(
-                "Ads on this site",
-                sub = if (Prefs.adsOffFor(host)) "Off for $host" else "On for $host"
-            ) {
-                Prefs.setAdsOffFor(host, !Prefs.adsOffFor(host))
-                currentTab()?.web?.reload()
-            }
-        }
-        if (url.isNotEmpty() && url != "about:blank") {
-            sheet.row("Share page") { share(url) }
-            sheet.row("Copy address") { copy(url) }
-            sheet.row("Open in another app") { openExternal(url) }
-        }
-        sheet.row("Settings") { startActivity(Intent(this, SettingsActivity::class.java)) }
-        sheet.show()
     }
 
     /**
@@ -1439,11 +1372,6 @@ class MainActivity : AppCompatActivity() {
             CrashLog.record(this, "opening a private tab", e)
             toast("Bab could not open a private tab")
         }
-    }
-
-    private fun toggleNight() {
-        Night.set(!Prefs.nightMode)
-        toast(if (Prefs.nightMode) "Night mode on" else "Night mode off")
     }
 
     private fun toggleDesktop(host: String) {

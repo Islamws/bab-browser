@@ -197,7 +197,7 @@
                 android:id="@+id/pillTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
-                android:maxWidth="150dp"
+                android:maxWidth="200dp"
                 android:minWidth="60dp"
                 android:ellipsize="middle"
                 android:gravity="center_vertical"
@@ -220,23 +220,14 @@
 
             <TextView
                 android:id="@+id/tabCount"
-                android:layout_width="26dp"
-                android:layout_height="22dp"
+                android:layout_width="34dp"
+                android:layout_height="26dp"
                 android:background="@drawable/bg_chip"
+                android:contentDescription="Tabs"
                 android:gravity="center"
                 android:text="1"
                 android:textColor="@color/text_primary"
                 android:textSize="11sp" />
-
-            <TextView
-                android:id="@+id/menuButton"
-                android:layout_width="38dp"
-                android:layout_height="40dp"
-                android:contentDescription="Menu"
-                android:gravity="center"
-                android:text="&#8942;"
-                android:textColor="@color/text_primary"
-                android:textSize="20sp" />
         </LinearLayout>
     </LinearLayout>
 
