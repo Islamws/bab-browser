@@ -90,30 +90,130 @@ object WebScripts {
         })();
     """.trimIndent()
 
-    /** Takes the forced dark style back off, for when night mode is turned off. */
+    /** Puts the page back exactly as the site drew it, for night mode off. */
     val UNDARK_JS: String = """
         (function () {
-          var style = document.getElementById('__bab_dark');
-          if (style && style.parentNode) { style.parentNode.removeChild(style); }
+          if (!window.__babDark) { return; }
           window.__babDark = false;
+          try { if (window.__babDarkObserver) { window.__babDarkObserver.disconnect(); } } catch (e) {}
+          window.__babDarkObserver = null;
+          var all;
+          try { all = document.querySelectorAll('*'); } catch (e) { return; }
+          for (var i = 0; i < all.length; i++) {
+            var el = all[i];
+            if (el.__babStyle !== undefined) {
+              if (el.__babStyle === null) { el.removeAttribute('style'); }
+              else { el.setAttribute('style', el.__babStyle); }
+              el.__babStyle = undefined;
+            }
+          }
+          try {
+            document.documentElement.style.removeProperty('background-color');
+            document.documentElement.style.removeProperty('color-scheme');
+            if (document.body) {
+              document.body.style.removeProperty('background-color');
+              document.body.style.removeProperty('color');
+            }
+          } catch (e) {}
         })();
     """.trimIndent()
 
-    /** Last resort dark mode for pages the WebView cannot darken by itself. */
+    /**
+     * Dark pages, done on the page itself so the result is the same on every
+     * phone. Each element is read as it is drawn: a light surface becomes a dark
+     * one of the same hue, dark text becomes light text, and anything that is a
+     * picture or a video is left completely alone. Nothing is inverted with a
+     * filter, so photos, logos and colours keep looking like themselves.
+     */
     val DARK_JS: String = """
         (function () {
           if (window.__babDark) { return; }
           window.__babDark = true;
-          var style = document.createElement('style');
-          style.setAttribute('id', '__bab_dark');
-          style.textContent = 'html{background:#121212 !important;color-scheme:dark !important}' +
-            'body{background:#121212 !important;color:#e6e1e5 !important}' +
-            'p,span,div,li,td,h1,h2,h3,h4,h5,h6,strong,em{color:#e6e1e5 !important}' +
-            'a,a *{color:#d0bcff !important}' +
-            'img,video,picture,canvas,svg{filter:none !important}' +
-            'input,textarea,select{background:#1e1e1e !important;color:#e6e1e5 !important;border-color:#3a3a3a !important}' +
-            'header,nav,footer,aside{background:#1a1a1a !important}';
-          (document.head || document.documentElement).appendChild(style);
+
+          var SKIP = {IMG:1, VIDEO:1, CANVAS:1, SVG:1, PICTURE:1, IFRAME:1, OBJECT:1, EMBED:1, MAP:1};
+
+          function rgb(text) {
+            var m = /rgba?\(\s*([0-9.]+)[,\s]+([0-9.]+)[,\s]+([0-9.]+)(?:[,\s\/]+([0-9.]+))?\s*\)/.exec(text || '');
+            if (!m) { return null; }
+            return { r: +m[1], g: +m[2], b: +m[3], a: m[4] === undefined ? 1 : +m[4] };
+          }
+          function lum(c) { return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255; }
+          function hsl(c) {
+            var r = c.r / 255, g = c.g / 255, b = c.b / 255;
+            var max = Math.max(r, g, b), min = Math.min(r, g, b);
+            var l = (max + min) / 2, h = 0, s = 0;
+            if (max !== min) {
+              var d = max - min;
+              s = l > 0.5 ? d / (2 - max - min) : d / (max + min);
+              if (max === r) { h = (g - b) / d + (g < b ? 6 : 0); }
+              else if (max === g) { h = (b - r) / d + 2; }
+              else { h = (r - g) / d + 4; }
+              h = h / 6;
+            }
+            return { h: h * 360, s: s * 100, l: l * 100 };
+          }
+          function css(h, s, l) { return 'hsl(' + Math.round(h) + ',' + Math.round(s) + '%,' + Math.round(l) + '%)'; }
+          function surface(c) {
+            var v = hsl(c);
+            return css(v.h, Math.min(v.s, 40), 8 + (100 - v.l) * 0.13);
+          }
+          function ink(c) {
+            var v = hsl(c);
+            return css(v.h, Math.min(v.s, 25), Math.min(96, 74 + (50 - v.l) * 0.4));
+          }
+
+          function remember(el) {
+            if (el.__babStyle === undefined) { el.__babStyle = el.getAttribute('style'); }
+          }
+
+          function paint(el) {
+            if (!el || el.nodeType !== 1) { return; }
+            if (SKIP[el.tagName]) { return; }
+            var cs;
+            try { cs = getComputedStyle(el); } catch (e) { return; }
+            if (!cs) { return; }
+            var bg = rgb(cs.backgroundColor);
+            var fg = rgb(cs.color);
+            if (bg && bg.a > 0.6 && lum(bg) > 0.5) {
+              remember(el);
+              el.style.setProperty('background-color', surface(bg), 'important');
+            }
+            if (fg && fg.a > 0.5 && lum(fg) < 0.5) {
+              remember(el);
+              el.style.setProperty('color', ink(fg), 'important');
+            }
+          }
+
+          function run() {
+            var nodes;
+            try { nodes = document.querySelectorAll('body, body *'); } catch (e) { return; }
+            var limit = Math.min(nodes.length, 6000);
+            for (var i = 0; i < limit; i++) {
+              try { paint(nodes[i]); } catch (e) {}
+            }
+            try {
+              document.documentElement.style.setProperty('background-color', '#101014', 'important');
+              document.documentElement.style.setProperty('color-scheme', 'dark', 'important');
+              if (document.body) {
+                document.body.style.setProperty('background-color', '#121216', 'important');
+                document.body.style.setProperty('color', '#e6e2ea', 'important');
+              }
+            } catch (e) {}
+          }
+
+          var pending = null;
+          function later() {
+            if (pending) { return; }
+            pending = setTimeout(function () { pending = null; try { run(); } catch (e) {} }, 400);
+          }
+          try {
+            window.__babDarkObserver = new MutationObserver(later);
+            window.__babDarkObserver.observe(document.documentElement, { childList: true, subtree: true });
+          } catch (e) {}
+          run();
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', run);
+          }
         })();
     """.trimIndent()
 

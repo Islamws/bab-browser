@@ -52,7 +52,8 @@ class SettingsActivity : AppCompatActivity() {
         db = Db.get(this)
         setContentView(R.layout.activity_settings)
         container = findViewById(R.id.settingsList)
-        findViewById<ImageView>(R.id.back).setOnClickListener { finish() }
+        findViewById<ImageView>(R.id.back)?.setOnClickListener { finish() }
+        findViewById<BackdropView>(R.id.backdrop)?.refresh()
         build()
     }
 
@@ -63,6 +64,7 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun build() {
         container.removeAllViews()
+        findViewById<BackdropView>(R.id.backdrop)?.refresh()
         val crash = CrashLog.last(this)
         switchRow("Night mode", "Dark pages; off keeps a site's own colours", Prefs.nightMode) { on ->
             Night.set(on)
@@ -75,10 +77,7 @@ class SettingsActivity : AppCompatActivity() {
         switchRow("Desktop site everywhere", "Off by default; you can set it per site", Prefs.desktopDefault) { on ->
             Prefs.desktopDefault = on
         }
-        row(
-            "Background",
-            if (Prefs.bgKind == Prefs.BG_PICTURE) "Picture" else colourName(Prefs.bgColor)
-        ) { chooseBackground() }
+        backgroundRow()
         row(
             "Connections per download",
             if (Prefs.connections == 0) "Bab decides, up to 16" else "Fixed at ${Prefs.connections}"
@@ -119,15 +118,13 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun showCrash(crash: String?) {
-        val sheet = Panel.sheet(this).title("Last crash")
+        val sheet = Panel.sheet(this).solid()
         if (crash == null) {
+            sheet.title("Last crash")
             sheet.row("No errors recorded", sub = "Nothing has gone wrong on this phone") {}
         } else {
-            sheet.row("Copy the report") {
-                val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                clipboard.setPrimaryClip(ClipData.newPlainText("Bab crash", crash))
-                toast("Copied")
-            }
+            sheet.titleWithIcon("Last crash", R.drawable.ic_copy) { copyCrash(crash) }
+            sheet.row("Copy the report") { copyCrash(crash) }
             sheet.row("Clear it") {
                 CrashLog.clear(this)
                 build()
@@ -140,6 +137,16 @@ class SettingsActivity : AppCompatActivity() {
                 .forEach { line -> sheet.row(line.take(90), sub = null) {} }
         }
         sheet.show()
+    }
+
+    private fun copyCrash(crash: String) {
+        try {
+            val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Bab crash", crash))
+            toast("Copied")
+        } catch (e: Throwable) {
+            toast("Could not copy")
+        }
     }
 
     private fun engineName(engine: Int): String = when (engine) {
@@ -221,6 +228,25 @@ class SettingsActivity : AppCompatActivity() {
             build()
         }
         sheet.show()
+    }
+
+    /**
+     * The background row, with a small preview of what is behind the app right
+     * now, so a colour or a picture can be judged here instead of going back to
+     * the browser to look at it.
+     */
+    private fun backgroundRow() {
+        val row = row(
+            "Background",
+            if (Prefs.bgKind == Prefs.BG_PICTURE) "Your picture, dimmed behind the app" else colourName(Prefs.bgColor)
+        ) { chooseBackground() }
+        try {
+            val preview = BackdropView(this)
+            row.addView(preview, LinearLayout.LayoutParams(dp(58), dp(36)))
+            preview.refresh()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "showing the background preview", e)
+        }
     }
 
     private fun chooseBackground() {

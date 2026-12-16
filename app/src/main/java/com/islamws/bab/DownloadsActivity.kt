@@ -57,6 +57,7 @@ class DownloadsActivity : AppCompatActivity() {
             Prefs.init(this)
             db = Db.get(this)
             setContentView(R.layout.activity_downloads)
+            findViewById<BackdropView>(R.id.backdrop)?.refresh()
             list = findViewById(R.id.list)
             empty = findViewById(R.id.empty)
             empty?.text = "Nothing downloaded yet. Files Bab saves go to Downloads/Bab on the phone."

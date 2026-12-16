@@ -26,10 +26,10 @@ object Panel {
 
         private val dialog = Dialog(activity)
         private val list = LinearLayout(activity)
+        private val panel = LinearLayout(activity)
 
         init {
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
-            val panel = LinearLayout(activity)
             panel.orientation = LinearLayout.VERTICAL
             panel.setBackgroundResource(R.drawable.bg_panel)
             panel.setPadding(dp(6), dp(10), dp(6), dp(14))
@@ -51,6 +51,37 @@ object Panel {
         }
 
         fun dp(value: Int): Int = (value * activity.resources.displayMetrics.density).toInt()
+
+        /**
+         * No see-through for this one. A long text like a stack trace read over
+         * the screen behind it needs a card that is actually solid.
+         */
+        fun solid(): Sheet {
+            panel.setBackgroundResource(R.drawable.bg_panel_solid)
+            return this
+        }
+
+        /** A title with one icon on its right, for the thing most people want. */
+        fun titleWithIcon(text: String, iconRes: Int, onClick: () -> Unit): Sheet {
+            val row = LinearLayout(activity)
+            row.orientation = LinearLayout.HORIZONTAL
+            row.gravity = Gravity.CENTER_VERTICAL
+            row.setPadding(dp(16), dp(10), dp(10), dp(6))
+            val label = TextView(activity)
+            label.text = text
+            label.setTextColor(colour(R.color.text_secondary))
+            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            row.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+            val icon = android.widget.ImageView(activity)
+            icon.setImageResource(iconRes)
+            icon.setColorFilter(colour(R.color.text_secondary))
+            icon.setPadding(dp(8), dp(8), dp(8), dp(8))
+            icon.contentDescription = "Copy"
+            icon.setOnClickListener { onClick() }
+            row.addView(icon, LinearLayout.LayoutParams(dp(40), dp(40)))
+            list.addView(row)
+            return this
+        }
 
         fun title(text: String): Sheet {
             val tv = TextView(activity)

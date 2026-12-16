@@ -178,15 +178,10 @@ class MainActivity : AppCompatActivity() {
         val on = Prefs.nightMode
         tabs.forEach { tab ->
             try {
-                val supported = WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)
-                if (supported) {
-                    WebSettingsCompat.setAlgorithmicDarkeningAllowed(tab.web.settings, on)
+                if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+                    WebSettingsCompat.setAlgorithmicDarkeningAllowed(tab.web.settings, false)
                 }
-                if (on) {
-                    if (!supported) tab.web.evaluateJavascript(WebScripts.DARK_JS, null)
-                } else {
-                    tab.web.evaluateJavascript(WebScripts.UNDARK_JS, null)
-                }
+                tab.web.evaluateJavascript(if (on) WebScripts.DARK_JS else WebScripts.UNDARK_JS, null)
             } catch (e: Throwable) {
                 CrashLog.record(this, "changing night mode on a tab", e)
             }
@@ -319,7 +314,10 @@ class MainActivity : AppCompatActivity() {
         s.cacheMode = WebSettings.LOAD_DEFAULT
         s.textZoom = 100
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
-            WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, Prefs.nightMode)
+            // Bab darkens pages with its own script, which leaves pictures alone.
+            // The WebView's own darkening on top of that is what turns a page
+            // washed out, so it stays off.
+            WebSettingsCompat.setAlgorithmicDarkeningAllowed(s, false)
         }
         web.webViewClient = BrowserClient()
         web.webChromeClient = BrowserChrome()
@@ -1002,7 +1000,7 @@ class MainActivity : AppCompatActivity() {
                 progress.visibility = View.GONE
                 updateChrome()
             }
-            if (Prefs.nightMode && !WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
+            if (Prefs.nightMode) {
                 view.evaluateJavascript(WebScripts.DARK_JS, null)
             }
             if (desktopHere(url)) {
