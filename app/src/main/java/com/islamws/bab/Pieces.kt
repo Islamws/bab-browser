@@ -1,0 +1,87 @@
+package com.islamws.bab
+
+/**
+ * One piece of a file: the bytes from [start] to [end], and how far into it Bab
+ * has already written. Its offset is kept so a dropped connection asks for the
+ * rest instead of starting the piece again.
+ */
+class Piece(val idx: Int, val start: Long, val end: Long, var done: Long) {
+
+    val length: Long get() = end - start + 1
+
+    /** Where the next request for this piece begins. */
+    val from: Long get() = start + done
+
+    val finished: Boolean get() = done >= length
+
+    fun toPart() = Part(idx, start, end, done)
+}
+
+/**
+ * Cutting a piece that is not moving.
+ *
+ * This host throttles every connection to about 100 KB/s and drops the slow
+ * ones, so a piece that dies twice at the same offset without writing a byte is
+ * asked for as two smaller ranges instead. Only a piece already at the floor, or
+ * a file that has been cut too many times, is given up on.
+ */
+object Pieces {
+
+    /** How much of a file is fetched on one connection before more are added. */
+    const val FIRST_SLICE = 1024L * 1024
+
+    /** No piece is made smaller than this. */
+    const val MIN_PIECE = 512L * 1024
+
+    /** Enough cuts for a throttled file, and never a spiral. */
+    const val MAX_SPLITS = 24
+
+    /** Tries at one offset before the piece is cut. */
+    const val SPLIT_AFTER = 2
+
+    /** Tries at one offset on a piece that cannot be cut any smaller. */
+    const val GIVE_UP_AFTER = 4
+
+    /** No byte anywhere in the job for this long, and it is not coming back. */
+    const val SILENCE_MS = 120_000L
+
+    /**
+     * The piece cut in two at the middle of what is left of it: the first half
+     * keeps the bytes already written, the tail starts where the first ends. Null
+     * when it is already as small as a piece may be.
+     */
+    /**
+     * One connection has already delivered [FIRST_SLICE] bytes of this piece, so
+     * the server is happy with a range. What is left is handed out as [count]
+     * pieces for the other connections, and the head keeps exactly the bytes
+     * already written.
+     */
+    fun cutRest(piece: Piece, count: Int, firstIndex: Int): Pair<Piece, List<Piece>>? {
+        val left = piece.end - piece.from + 1
+        if (count < 2 || left < MIN_PIECE * count) return null
+        val head = Piece(piece.idx, piece.start, piece.from - 1, piece.done)
+        val slice = (left + count - 1) / count
+        val tails = ArrayList<Piece>()
+        var at = piece.from
+        var index = firstIndex
+        while (at <= piece.end) {
+            val end = minOf(at + slice - 1, piece.end)
+            tails.add(Piece(index++, at, end, 0))
+            at = end + 1
+        }
+        return head to tails
+    }
+
+    fun split(piece: Piece, tailIndex: Int): Pair<Piece, Piece>? {
+        val left = piece.end - piece.from + 1
+        // Both halves must still be a real piece: cutting below the floor only
+        // makes more connections, not more speed.
+        if (left < MIN_PIECE * 2) return null
+        // Both halves keep at least the floor: (left - 1) / 2 rounds down.
+        val mid = piece.from + (left - 1) / 2
+        if (mid < piece.from || mid >= piece.end) return null
+        val head = Piece(piece.idx, piece.start, mid, piece.done)
+        val tail = Piece(tailIndex, mid + 1, piece.end, 0)
+        return head to tail
+    }
+}

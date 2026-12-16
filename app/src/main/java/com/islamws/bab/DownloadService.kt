@@ -18,6 +18,7 @@ import java.io.RandomAccessFile
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -216,9 +217,8 @@ class DownloadService : Service() {
 
     private class NoRangesException : Exception("The server does not serve pieces")
 
-    private class PartState(val idx: Int, val start: Long, val end: Long, var done: Long) {
-        fun toPart() = Part(idx, start, end, done)
-    }
+    /** A plain no from the server: no retry and no cutting will change it. */
+    private class RefusedException(val code: Int) : Exception("The server answered " + code)
 
     override fun onCreate() {
         super.onCreate()
@@ -343,7 +343,19 @@ class DownloadService : Service() {
                     aliveWorkers.incrementAndGet()
                     try {
                         while (true) {
-                            val job = claim() ?: break
+                            val job = claim()
+                            if (job == null) {
+                                // Nothing to take this moment. If something is
+                                // waiting, this thread stays for it rather than
+                                // letting the service stop and strand the row.
+                                if (!waiting()) break
+                                try {
+                                    Thread.sleep(300L)
+                                } catch (ignored: InterruptedException) {
+                                    break
+                                }
+                                continue
+                            }
                             runningJob = job.id
                             pausedJobs.remove(job.id)
                             cancelledJobs.remove(job.id)
@@ -360,17 +372,16 @@ class DownloadService : Service() {
                         CrashLog.record(this, "the download queue", e)
                     } finally {
                         runningJob = -1L
-                        if (aliveWorkers.decrementAndGet() <= 0) {
+                        val left = aliveWorkers.decrementAndGet()
+                        workers.remove(Thread.currentThread())
+                        if (waiting()) {
+                            // Something is still waiting, so a thread is needed:
+                            // stopping here is what left a row at "waiting for the
+                            // next free slot" with nothing running.
+                            ensureRunning()
+                        } else if (left <= 0) {
                             stopForegroundCompat()
                             stopSelf()
-                        } else {
-                            // Another thread may have taken the last job and left
-                            // work behind it: make sure a thread is free for it.
-                            try {
-                                if (db.hasQueued()) ensureRunning()
-                            } catch (ignored: Throwable) {
-                                // The next command will start it.
-                            }
                         }
                     }
                 }
@@ -385,6 +396,13 @@ class DownloadService : Service() {
      * it running happen together, so two threads cannot take the same file.
      */
     private fun claim(): Job? = DownloadQueue.claim(db)
+
+    /** Whether a job is still waiting for a thread. */
+    private fun waiting(): Boolean = try {
+        db.hasQueued()
+    } catch (e: Throwable) {
+        false
+    }
 
     /**
      * Runs one job, and tries again a capped number of times when the failure
@@ -463,126 +481,232 @@ class DownloadService : Service() {
 
     // ------------------------------------------------------------- a plain file
 
-    private fun downloadFile(job: Job, temp: File, allowSingle: Boolean = true): Boolean {
+    private fun downloadFile(
+        job: Job,
+        temp: File,
+        allowSingle: Boolean = true,
+        relinked: Boolean = false
+    ): Boolean {
         val probe = LinkSniffer.probe(job.url, Agents.effective(job.agent), job.cookie)
         val total = if (job.total > 0) job.total else probe.size
         if (total <= 0) return downloadWhole(job, temp, retry = !allowSingle)
 
-        var parts = db.parts(job.id).map { PartState(it.idx, it.start, it.end, it.done) }
-        if (parts.isEmpty()) {
-            val count = connectionsFor(job.id, total)
-            connections[job.id] = count
-            val size = total / count
-            parts = (0 until count).map { index ->
-                val start = index * size
-                val end = if (index == count - 1) total - 1 else start + size - 1
-                PartState(index, start, end, 0)
-            }
-            db.saveParts(job.id, parts.map { it.toPart() })
+        // One connection to begin with, whatever he allows: a host that refuses
+        // a crowd serves one browser, and a working slow download beats a fast
+        // refused one. More connections join only after a range has arrived.
+        val wanted = connectionsFor(job.id, total)
+        connections[job.id] = 1
+        val stored = db.parts(job.id).map { Piece(it.idx, it.start, it.end, it.done) }
+        val pieces = ArrayList<Piece>()
+        if (stored.isNotEmpty()) {
+            pieces.addAll(stored)
+        } else {
+            pieces.add(Piece(0, 0, total - 1, 0))
         }
 
         val file = RandomAccessFile(temp, "rw")
         file.setLength(total)
-        val done = AtomicLong(parts.sumOf { it.done })
+        val done = AtomicLong(pieces.sumOf { it.done })
         val lock = Any()
-        val latch = CountDownLatch(parts.size)
+        // Moved whenever a byte arrives, from any piece: a job is alive while any
+        // of its connections is still delivering, however slowly.
+        val activity = AtomicLong(System.currentTimeMillis())
+        val queue = java.util.concurrent.LinkedBlockingQueue<Piece>()
+        pieces.forEach { queue.put(it) }
+        val outstanding = AtomicInteger(pieces.size)
+        val nextIndex = AtomicInteger((pieces.maxOfOrNull { it.idx } ?: 0) + 1)
+        val splits = AtomicInteger(0)
+        val refusals = AtomicInteger(0)
+        val expanded = java.util.concurrent.atomic.AtomicBoolean(pieces.size > 1)
+        val stopAll = java.util.concurrent.atomic.AtomicBoolean(false)
+        val all = java.util.Collections.synchronizedList(ArrayList<Piece>())
+        all.addAll(pieces)
         var failed = false
         var noRanges = false
         var refused = false
-        saveOffsets { db.saveParts(job.id, parts.map { it.toPart() }) }
-        val monitor = startMonitor(job, done, total)
+        val latch = CountDownLatch(pieces.size)
+        saveOffsets { db.saveParts(job.id, all.map { it.toPart() }) }
+        val monitor = startMonitor(job, done, total, activity)
 
-        parts.forEach { part ->
+        repeat(wanted.coerceAtLeast(1)) { _ ->
             Thread {
                 try {
-                    var attempts = 0
-                    while (part.done < part.end - part.start + 1 && !paused() && !cancelled()) {
-                        val from = part.start + part.done
-                        var connection: HttpURLConnection? = null
-                        try {
-                            connection = open(job, "bytes=$from-${part.end}")
-                            track(connection)
-                            connection.connect()
-                            val code = connection.responseCode
-                            if (code == 429) {
-                                val wait = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 3L
-                                throw ThrottledException(wait.coerceIn(1L, 30L))
-                            }
-                            if (code == 200 && part.start + part.done > 0) {
-                                // The server ignored the range and started again
-                                // from the beginning: ranges are not supported.
-                                throw NoRangesException()
-                            }
-                            if (code !in 200..299) {
-                                if (code == 403 || code == 401) refused = true
+                    while (!paused() && !cancelled() && !stopAll.get()) {
+                        var piece = queue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS)
+                        if (piece == null) {
+                            if (outstanding.get() <= 0) break
+                            continue
+                        }
+                        var idle = 0
+                        while (!piece.finished && !paused() && !cancelled() && !stopAll.get()) {
+                            val from = piece.from
+                            val before = piece.done
+                            var connection: HttpURLConnection? = null
+                            var rangesGone = false
+                            try {
+                                connection = open(job, "bytes=$from-${piece.end}")
+                                track(connection)
+                                connection.connect()
+                                val code = connection.responseCode
+                                if (code == 429) {
+                                    val wait = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 3L
+                                    throw ThrottledException(wait.coerceIn(1L, 30L))
+                                }
+                                if (code == 200 && from > 0) {
+                                    // The server ignored the range and started
+                                    // again from the top: ranges are not served.
+                                    throw NoRangesException()
+                                }
+                                if (code !in 200..299) {
+                                    if (code == 403 || code == 401) refused = true
+                                    db.setJobRequest(
+                                        job.id,
+                                        Urls.encodedRequest(job.url),
+                                        code,
+                                        bodyStart(connection),
+                                        RequestSummary.of(
+                                            job.referer, Agents.effective(job.agent), job.cookie,
+                                            "bytes=$from-${piece.end}"
+                                        )
+                                    )
+                                    db.setJobStatus(job.id, Jobs.FAILED, "The server answered " + code)
+                                    throw RefusedException(code)
+                                }
                                 db.setJobRequest(
-                                    job.id,
-                                    Urls.encodedRequest(job.url),
-                                    code,
-                                    bodyStart(connection),
-                                    RequestSummary.of(job.referer, Agents.effective(job.agent), job.cookie, "bytes=$from-${part.end}")
+                                    job.id, Urls.encodedRequest(job.url), code, null,
+                                    RequestSummary.of(
+                                        job.referer, Agents.effective(job.agent), job.cookie,
+                                        "bytes=$from-${piece.end}"
+                                    )
                                 )
-                                db.setJobStatus(job.id, Jobs.FAILED, "The server answered " + code)
-                                throw IllegalStateException("The server answered " + code)
-                            }
-                            db.setJobRequest(
-                                job.id, Urls.encodedRequest(job.url), code, null,
-                                RequestSummary.of(job.referer, Agents.effective(job.agent), job.cookie, "bytes=$from-${part.end}")
-                            )
-                            if (looksLikeAPage(connection.contentType)) {
-                                db.setJobStatus(
-                                    job.id, Jobs.FAILED,
-                                    "The server sent a page instead of the file, so Bab did not save it"
-                                )
-                                throw IllegalStateException("The server sent a page instead of the file")
-                            }
-                            connection.inputStream.use { input ->
-                                val buffer = ByteArray(CHUNK)
-                                while (!paused() && !cancelled()) {
-                                    val read = input.read(buffer)
-                                    if (read > 0) SpeedLimit.account(read)
-                                    if (read <= 0) break
-                                    synchronized(lock) {
-                                        file.seek(part.start + part.done)
-                                        file.write(buffer, 0, read)
+                                if (looksLikeAPage(connection.contentType)) {
+                                    db.setJobStatus(
+                                        job.id, Jobs.FAILED,
+                                        "The server sent a page instead of the file, so Bab did not save it"
+                                    )
+                                    throw RefusedException(code)
+                                }
+                                connection.inputStream.use { input ->
+                                    val buffer = ByteArray(CHUNK)
+                                    while (!paused() && !cancelled() && !stopAll.get()) {
+                                        val read = input.read(buffer)
+                                        if (read <= 0) break
+                                        SpeedLimit.account(read)
+                                        synchronized(lock) {
+                                            file.seek(piece.from)
+                                            file.write(buffer, 0, read)
+                                        }
+                                        piece.done += read
+                                        done.addAndGet(read.toLong())
+                                        activity.set(System.currentTimeMillis())
+                                        if (!expanded.get() && wanted > 1 &&
+                                            piece.done >= minOf(Pieces.FIRST_SLICE, piece.length)
+                                        ) {
+                                            if (expanded.compareAndSet(false, true)) {
+                                                val cut = Pieces.cutRest(piece, wanted, nextIndex.getAndAdd(wanted))
+                                                if (cut != null) {
+                                                    val old = piece
+                                                    piece = cut.first
+                                                    all.remove(old)
+                                                    all.add(piece)
+                                                    cut.second.forEach {
+                                                        all.add(it)
+                                                        outstanding.incrementAndGet()
+                                                        queue.put(it)
+                                                    }
+                                                    connections[job.id] = wanted
+                                                    // This connection has done its
+                                                    // share: the rest is queued.
+                                                    break
+                                                }
+                                            }
+                                        }
                                     }
-                                    part.done += read
-                                    done.addAndGet(read.toLong())
                                 }
-                            }
-                        } catch (e: ThrottledException) {
-                            if (paused() || cancelled()) break
-                            try {
-                                Thread.sleep(e.waitSeconds * 1000L)
-                            } catch (ignored: InterruptedException) {
-                                break
-                            }
-                        } catch (e: NoRangesException) {
-                            noRanges = true
-                            break
-                        } catch (e: Exception) {
-                            if (paused() || cancelled()) break
-                            attempts++
-                            if (attempts > 2) {
-                                failed = true
-                                break
-                            }
-                            try {
-                                Thread.sleep(800L * attempts)
-                            } catch (ignored: InterruptedException) {
-                                break
-                            }
-                        } finally {
-                            connection?.let {
-                                untrack(it)
+                            } catch (e: ThrottledException) {
+                                if (paused() || cancelled()) break
                                 try {
-                                    it.disconnect()
-                                } catch (ignored: Exception) {
-                                    // already gone
+                                    Thread.sleep(e.waitSeconds * 1000L)
+                                } catch (ignored: InterruptedException) {
+                                    break
                                 }
+                            } catch (e: NoRangesException) {
+                                rangesGone = true
+                                noRanges = true
+                                stopAll.set(true)
+                                dropConnections(job.id)
+                                break
+                            } catch (e: RefusedException) {
+                                if (paused() || cancelled()) break
+                                // A refusal is not something smaller pieces
+                                // fix, and asking again at once makes it worse.
+                                // Wait once, keeping every offset, and ask again
+                                // from where each piece stopped.
+                                if (refusals.incrementAndGet() <= 1) {
+                                    try {
+                                        Thread.sleep(5000L)
+                                    } catch (ignored: InterruptedException) {
+                                        break
+                                    }
+                                    continue
+                                }
+                                stopAll.set(true)
+                                dropConnections(job.id)
+                                break
+                            } catch (e: Exception) {
+                                if (paused() || cancelled()) break
+                            } finally {
+                                connection?.let {
+                                    untrack(it)
+                                    try {
+                                        it.disconnect()
+                                    } catch (ignored: Exception) {
+                                        // already gone
+                                    }
+                                }
+                            }
+                            if (rangesGone || piece.finished) break
+                            if (piece.done > before) {
+                                // It moved, so this connection was merely slow: the
+                                // next request asks for the rest from here.
+                                idle = 0
+                                continue
+                            }
+                            idle++
+                            // Not a byte at this offset: ask for a smaller range
+                            // instead of the same one again, because a shorter
+                            // connection is what gets through a throttled host.
+                            if (idle >= Pieces.SPLIT_AFTER && splits.get() < Pieces.MAX_SPLITS) {
+                                val cut = Pieces.split(piece, nextIndex.getAndIncrement())
+                                if (cut != null) {
+                                    val old = piece
+                                    piece = cut.first
+                                    all.remove(old)
+                                    all.add(piece)
+                                    all.add(cut.second)
+                                    splits.incrementAndGet()
+                                    outstanding.incrementAndGet()
+                                    queue.put(cut.second)
+                                    idle = 0
+                                    continue
+                                }
+                            }
+                            if (idle > Pieces.GIVE_UP_AFTER) {
+                                failed = true
+                                stopAll.set(true)
+                                dropConnections(job.id)
+                                break
+                            }
+                            try {
+                                Thread.sleep(800L * idle)
+                            } catch (ignored: InterruptedException) {
+                                break
                             }
                         }
+                        outstanding.decrementAndGet()
                     }
+                } catch (e: Throwable) {
+                    CrashLog.record(this, "a download piece", e)
                 } finally {
                     latch.countDown()
                 }
@@ -597,7 +721,7 @@ class DownloadService : Service() {
         } catch (e: Exception) {
             // already closed
         }
-        db.saveParts(job.id, parts.map { it.toPart() })
+        db.saveParts(job.id, all.map { it.toPart() })
         if (paused() || cancelled()) return false
         if (noRanges) {
             // This server will not serve pieces: one connection, from the top.
@@ -618,6 +742,31 @@ class DownloadService : Service() {
             }
             return downloadFile(job, temp, allowSingle = false)
         }
+        if (refused && !relinked) {
+            // Still refused as one plain browser: ask the page for a new address
+            // once, the way a reload would, and try that before giving up.
+            val fresh = try {
+                Relink.fresh(job.referer, job.url, Agents.effective(job.agent), job.cookie)
+            } catch (e: Throwable) {
+                null
+            }
+            if (fresh != null && fresh != job.url) {
+                val size = try {
+                    LinkSniffer.probe(fresh, Agents.effective(job.agent), job.cookie).size
+                } catch (e: Throwable) {
+                    0L
+                }
+                db.setJobUrl(job.id, fresh, size)
+                connections[job.id] = 1
+                db.saveParts(job.id, emptyList())
+                try {
+                    temp.delete()
+                } catch (ignored: Throwable) {
+                    // A half written file is no use.
+                }
+                return downloadFile(job.copy(url = fresh, total = size), temp, allowSingle = false, relinked = true)
+            }
+        }
         if (failed) {
             db.setJobStatus(job.id, Jobs.FAILED, "The connection kept dropping")
             return false
@@ -629,8 +778,12 @@ class DownloadService : Service() {
         return true
     }
 
-    /** A file whose size the server will not tell us: one stream, no resume. */
-    private fun downloadWhole(job: Job, temp: File, retry: Boolean = false): Boolean {
+    private fun downloadWhole(
+        job: Job,
+        temp: File,
+        retry: Boolean = false,
+        relinked: Boolean = false
+    ): Boolean {
         var connection: HttpURLConnection? = null
         return try {
             connection = open(job)
@@ -643,6 +796,24 @@ class DownloadService : Service() {
                     RequestSummary.of(job.referer, Agents.effective(job.agent), job.cookie, null, attempt(retry))
                 )
                 db.setJobStatus(job.id, Jobs.FAILED, "The server answered " + wholeCode)
+                if ((wholeCode == 403 || wholeCode == 401) && !relinked) {
+                    // The page hands out a fresh signed address each time it is
+                    // loaded. Ask it once, the way a reload would, and try that.
+                    val fresh = try {
+                        Relink.fresh(job.referer, job.url, Agents.effective(job.agent), job.cookie)
+                    } catch (e: Throwable) {
+                        null
+                    }
+                    if (fresh != null && fresh != job.url) {
+                        val size = try {
+                            LinkSniffer.probe(fresh, Agents.effective(job.agent), job.cookie).size
+                        } catch (e: Throwable) {
+                            0L
+                        }
+                        db.setJobUrl(job.id, fresh, size)
+                        return downloadWhole(job.copy(url = fresh, total = size), temp, retry, relinked = true)
+                    }
+                }
                 return false
             }
             db.setJobRequest(
@@ -918,7 +1089,7 @@ class DownloadService : Service() {
         manager.notify(NOTIFICATION_ID + 1, notification)
     }
 
-    private fun startMonitor(job: Job, done: AtomicLong, total: Long): Thread {
+    private fun startMonitor(job: Job, done: AtomicLong, total: Long, activity: AtomicLong): Thread {
         val monitor = Thread {
             var lastBytes = done.get()
             var lastTime = System.currentTimeMillis()
@@ -940,16 +1111,18 @@ class DownloadService : Service() {
                     }
                     foreground(job.name, speedLine(now, total, speed))
                     summaryIfBusy()
-                    // A download that has received nothing for a minute is not
-                    // going to start on its own: stop it and say why, rather than
-                    // leaving a row at zero for ever.
-                    if (now != lastSeen) {
-                        lastSeen = now
+                    // Slow is not dead. This host gives about 100 KB/s per
+                    // connection and drops the ones that stall, so the only thing
+                    // worth stopping is a job where no piece anywhere has
+                    // delivered a byte for two minutes.
+                    val moved = activity.get()
+                    if (moved != lastSeen) {
+                        lastSeen = moved
                         stillSince = time
-                    } else if (time - stillSince > 60_000L) {
+                    } else if (time - stillSince > Pieces.SILENCE_MS) {
                         db.setJobStatus(
                             job.id, Jobs.FAILED,
-                            "Nothing arrived for a minute, so Bab stopped it"
+                            "Nothing arrived for two minutes, so Bab stopped it"
                         )
                         cancelledJobs.add(job.id)
                         dropConnections(job.id)

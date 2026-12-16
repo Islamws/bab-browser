@@ -389,6 +389,22 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
 
     fun nextQueued(): Job? = jobs().firstOrNull { it.status == Jobs.QUEUED }
 
+    /** A fresh address from the page, and the size that goes with it. */
+    fun setJobUrl(id: Long, url: String, total: Long) {
+        val cv = ContentValues()
+        cv.put("url", url)
+        cv.put("total", total)
+        cv.put("sent_url", url as String?)
+        cv.put("status_code", 0)
+        cv.put("req_headers", null as String?)
+        cv.put("body_snippet", null as String?)
+        try {
+            writableDatabase.update("jobs", cv, "id = ?", arrayOf(id.toString()))
+        } catch (e: Exception) {
+            // The old address still stands.
+        }
+    }
+
     fun setJobStatus(id: Long, status: String, error: String? = null) {
         try {
             val cv = ContentValues()
