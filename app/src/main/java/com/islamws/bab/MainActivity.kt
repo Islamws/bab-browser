@@ -417,7 +417,7 @@ class MainActivity : AppCompatActivity() {
         // tap, so the address bar opened behind the tab list.
         pillTitle.setOnClickListener { openAddress() }
         pillTitle.setOnLongClickListener {
-            showTabs()
+            openTabsSheet()
             true
         }
         pill.setOnClickListener { openAddress() }
@@ -1227,92 +1227,11 @@ class MainActivity : AppCompatActivity() {
     /** True while the tabs screen is up, so other code can tell where he is. */
     fun tabsScreenShowing(): Boolean = tabsOpen || tabsOverlay?.visibility == View.VISIBLE
 
-    private fun showTabs() {
-        val sheet = Panel.sheet(this)
-        sheet.title("Tabs")
-        val style = TabStyles.clamp(Prefs.tabStyle)
-        tabs.forEachIndexed { index, tab ->
-            val host = Urls.host(tab.web.url)
-            val raw = tab.title.ifBlank { host.ifEmpty { "New tab" } }
-            val label = Urls.displayName(raw, host).ifEmpty { "New tab" }
-            val sub = Urls.prettyReadable(tab.web.url).ifEmpty { "Empty tab" }
-            val icon = tab.icon ?: Favicons.cached(this, host) ?: Favicons.letter(host, 48)
-            val row = tabRow(label, sub, icon, style, index == current)
-            row.setOnClickListener { if (index != current) selectTab(index) }
-            sheet.add(row)
-        }
-        sheet.action("New tab") { newTab(null) }
-        sheet.row("Close this tab") { closeTab(current) }
-        sheet.show()
-    }
-
     /**
      * One tab in the shape he chose. The title is allowed two lines in the card
      * shape and one everywhere else, always cut with an ellipsis so a long title
      * never pushes the row apart.
      */
-    private fun tabRow(
-        label: String,
-        sub: String,
-        icon: android.graphics.Bitmap?,
-        style: Int,
-        isCurrent: Boolean
-    ): LinearLayout {
-        val row = LinearLayout(this)
-        row.orientation = if (style == TabStyles.CARD) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
-        row.gravity = if (style == TabStyles.CARD) Gravity.START else Gravity.CENTER_VERTICAL
-        row.setBackground(TabStyles.background(this, style))
-        val pad = if (style == TabStyles.CARD) dp(12) else dp(10)
-        row.setPadding(pad, dp(9), pad, dp(9))
-        val params = LinearLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        params.bottomMargin = dp(8)
-        row.layoutParams = params
-        row.isClickable = true
-
-        val picture = ImageView(this)
-        val side = if (style == TabStyles.CARD) dp(34) else dp(22)
-        picture.layoutParams = LinearLayout.LayoutParams(side, side)
-        if (icon != null) picture.setImageBitmap(icon) else picture.setImageResource(R.drawable.ic_globe)
-        if (style == TabStyles.CARD) {
-            picture.layoutParams = LinearLayout.LayoutParams(side, side).apply { bottomMargin = dp(8) }
-        } else {
-            picture.layoutParams = LinearLayout.LayoutParams(side, side).apply { marginEnd = dp(10) }
-        }
-        row.addView(picture)
-
-        val texts = LinearLayout(this)
-        texts.orientation = LinearLayout.VERTICAL
-        val title = TextView(this)
-        title.text = label
-        title.setTextColor(getColor(R.color.text_primary))
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        title.maxLines = if (style == TabStyles.CARD) 2 else 1
-        title.ellipsize = android.text.TextUtils.TruncateAt.END
-        // A mixed Arabic and Latin title must keep each run in its own
-        // direction, or the Latin part comes out mirrored.
-        title.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
-        title.textAlignment = View.TEXT_ALIGNMENT_VIEW_START
-        texts.addView(title)
-        if (style != TabStyles.ICON) {
-            val under = TextView(this)
-            under.text = if (isCurrent) "Now   ·   $sub" else sub
-            under.setTextColor(getColor(R.color.text_secondary))
-            under.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            under.maxLines = 1
-            under.ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
-            texts.addView(under)
-        }
-        if (style == TabStyles.CARD) {
-            row.addView(texts, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        } else {
-            row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        }
-        row.contentDescription = label + ", " + sub
-        return row
-    }
 
     private fun openFind() {
         findWrap.visibility = View.VISIBLE
