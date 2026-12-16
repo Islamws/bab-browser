@@ -46,6 +46,7 @@ import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
@@ -70,6 +71,11 @@ class MainActivity : AppCompatActivity() {
     private lateinit var progress: ProgressBar
     private lateinit var pillTitle: TextView
     private lateinit var tabCount: TextView
+    private var tabsOverlay: FrameLayout? = null
+    private var tabsCards: LinearLayout? = null
+    private var tabsCountLine: TextView? = null
+    private var tabsOpen = false
+    private var pillHidden = false
     private lateinit var backButton: ImageView
     private lateinit var bottomColumn: LinearLayout
     private lateinit var findWrap: LinearLayout
@@ -182,6 +188,7 @@ class MainActivity : AppCompatActivity() {
         desktopUa = UserAgents.desktop(mobileUa)
         applyInsets()
         wirePill()
+        wireTabsDrag()
         wireFind()
         findViewById<View>(R.id.pipButton).setOnClickListener { enterPip() }
         linkBadge.setOnClickListener { showLinks() }
@@ -401,7 +408,7 @@ class MainActivity : AppCompatActivity() {
         backButton.setOnClickListener { goBack() }
         backButton.setOnLongClickListener { goForward(); true }
         findViewById<View>(R.id.menuButton).setOnClickListener { showMenu() }
-        tabCount.setOnClickListener { showTabs() }
+        tabCount.setOnClickListener { openTabsSheet() }
 
         // A tap and a long press are told apart by the view itself. The gesture
         // detector this used to run through fired both: a press of about half a
@@ -573,6 +580,15 @@ class MainActivity : AppCompatActivity() {
                 }
             } catch (e: Throwable) {
                 // A context menu is not worth a crash.
+            }
+        }
+        web.setOnScrollChangeListener { _, _, y, _, oldY ->
+            try {
+                if (y <= 0) showPill()
+                else if (y > oldY + dp(6)) hidePill()
+                else if (y < oldY - dp(6)) showPill()
+            } catch (e: Throwable) {
+                // A scroll is never worth a crash.
             }
         }
         web.setFindListener { active, total, _ ->
@@ -785,6 +801,361 @@ class MainActivity : AppCompatActivity() {
         }
         sheet.row("Settings") { startActivity(Intent(this, SettingsActivity::class.java)) }
         sheet.show()
+    }
+
+    /**
+     * The tab counter is a handle: pulling it up brings the tabs screen with the
+     * finger, the cards settling into a stack as it rises, and it finishes when
+     * the pull passes a third of the way or is flicked. Letting go early drops
+     * it back down. A plain tap opens it the same way, quickly.
+     */
+    private val tabDrag = object : View.OnTouchListener {
+        private var startY = 0f
+        private var dragged = false
+
+        override fun onTouch(view: View, event: MotionEvent): Boolean {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startY = event.rawY
+                    dragged = false
+                    prepareTabsSheet()
+                    return false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val rise = startY - event.rawY
+                    if (rise > dp(12)) {
+                        dragged = true
+                        view.parent?.requestDisallowInterceptTouchEvent(true)
+                        moveTabsSheet(rise.coerceAtLeast(0f))
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (dragged) {
+                        val rise = startY - event.rawY
+                        finishTabsSheet(rise > dp(160))
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+    }
+
+    /** The pill gets out of the way when he scrolls down, and comes back up. */
+    private fun hidePill() {
+        if (pillHidden) return
+        pillHidden = true
+        try {
+            pill.animate()
+                .translationY(pill.height + dp(24).toFloat())
+                .alpha(0f)
+                .setDuration(180)
+                .start()
+        } catch (e: Throwable) {
+            // Leave it where it is.
+        }
+    }
+
+    private fun showPill() {
+        if (!pillHidden) return
+        pillHidden = false
+        try {
+            pill.animate().translationY(0f).alpha(1f).setDuration(180).start()
+        } catch (e: Throwable) {
+            // Leave it where it is.
+        }
+    }
+
+    /** The pill and its children all accept the upward pull, taps stay taps. */
+    private fun wireTabsDrag() {
+        try {
+            listOf(pill, siteIcon, pillTitle, tabCount).forEach { view ->
+                view.setOnTouchListener(tabDrag)
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "wiring the tabs pull", e)
+        }
+    }
+
+    /** Builds the sheet once, parked below the screen and ready to be pulled up. */
+    private fun prepareTabsSheet() {
+        try {
+            if (tabsOverlay == null) {
+                val root = findViewById<ViewGroup>(R.id.root)
+                val overlay = FrameLayout(this)
+                overlay.setBackgroundColor(Color.parseColor("#F2121216"))
+                overlay.visibility = View.GONE
+                val column = LinearLayout(this)
+                column.orientation = LinearLayout.VERTICAL
+                column.setPadding(dp(14), dp(18), dp(14), dp(10))
+
+                tabsCountLine = TextView(this).apply {
+                    setTextColor(getColor(R.color.text_secondary))
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    setPadding(dp(6), 0, dp(6), dp(12))
+                }
+                column.addView(tabsCountLine)
+
+                val scroll = ScrollView(this)
+                tabsCards = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+                scroll.addView(tabsCards)
+                column.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+
+                overlay.addView(
+                    column,
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+                root.addView(
+                    overlay,
+                    ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+                overlay.setOnTouchListener(sheetDrag)
+                tabsOverlay = overlay
+            }
+            fillTabsSheet()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "preparing the tabs screen", e)
+        }
+    }
+
+    /** Where the sheet sits for a given pull, from all the way down to open. */
+    private fun moveTabsSheet(rise: Float) {
+        val overlay = tabsOverlay ?: return
+        val height = overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val shown = rise.coerceIn(0f, height.toFloat())
+        overlay.visibility = View.VISIBLE
+        overlay.translationY = height - shown
+        overlay.alpha = (shown / height).coerceIn(0f, 1f)
+        fanCards(shown / height)
+    }
+
+    private fun finishTabsSheet(open: Boolean) {
+        val overlay = tabsOverlay ?: return
+        val height = overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+        val target = if (open) 0f else height.toFloat()
+        overlay.animate()
+            .translationY(target)
+            .alpha(if (open) 1f else 0f)
+            .setDuration(220)
+            .withEndAction {
+                if (open) {
+                    tabsOpen = true
+                    fanCards(1f)
+                } else {
+                    tabsOpen = false
+                    overlay.visibility = View.GONE
+                }
+            }
+            .start()
+    }
+
+    private fun openTabsSheet() {
+        try {
+            prepareTabsSheet()
+            val overlay = tabsOverlay ?: return
+            val height = overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+            overlay.visibility = View.VISIBLE
+            overlay.translationY = height.toFloat()
+            overlay.alpha = 0f
+            finishTabsSheet(true)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "opening the tabs screen", e)
+        }
+    }
+
+    /** Cards spread apart as the sheet rises, so the stack fans out. */
+    private fun fanCards(progress: Float) {
+        val cards = tabsCards ?: return
+        val spread = dp(10) * progress.coerceIn(0f, 1f)
+        for (index in 0 until cards.childCount) {
+            val card = cards.getChildAt(index)
+            card.translationY = -spread * index
+            card.scaleX = 1f - 0.02f * index
+            card.alpha = 1f - 0.06f * index
+        }
+    }
+
+    private val sheetDrag = object : View.OnTouchListener {
+        private var startY = 0f
+        private var moving = false
+
+        override fun onTouch(view: View, event: MotionEvent): Boolean {
+            val overlay = tabsOverlay ?: return false
+            val height = overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startY = event.rawY
+                    moving = false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val down = event.rawY - startY
+                    if (down > dp(12)) {
+                        moving = true
+                        overlay.translationY = down
+                        overlay.alpha = (1f - down / height).coerceIn(0f, 1f)
+                        fanCards((1f - down / height).coerceIn(0f, 1f))
+                        return true
+                    }
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (moving) {
+                        val down = event.rawY - startY
+                        finishTabsSheet(down < dp(160))
+                        return true
+                    }
+                }
+            }
+            return false
+        }
+    }
+
+    /** The cards, the new-tab card and the count line, in the app's own shapes. */
+    private fun fillTabsSheet() {
+        val cards = tabsCards ?: return
+        cards.removeAllViews()
+        tabsCountLine?.text = tabs.size.toString() + " open   ·   tap one to open it, pull down to spread them out"
+        tabs.forEachIndexed { index, tab ->
+            val host = Urls.host(tab.web.url)
+            val raw = tab.title.ifBlank { host.ifEmpty { "New tab" } }
+            val label = Urls.displayName(raw, host).ifEmpty { "New tab" }
+            val sub = Urls.prettyReadable(tab.web.url).ifEmpty { "Empty tab" }
+            val icon = tab.icon ?: Favicons.cached(this, host) ?: Favicons.letter(host, 48)
+            cards.addView(
+                tabCard(label, sub, host, icon, index == current) {
+                    selectTab(index)
+                    closeTabsSheet()
+                }
+            )
+        }
+        cards.addView(
+            newTabCard {
+                newTab(null)
+                closeTabsSheet()
+            }
+        )
+    }
+
+    /** One tab as a card: the site on the left of the header, the title on the right. */
+    private fun tabCard(
+        label: String,
+        sub: String,
+        host: String,
+        icon: android.graphics.Bitmap?,
+        isCurrent: Boolean,
+        onOpen: () -> Unit
+    ): LinearLayout {
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.setBackground(TabStyles.background(this, Prefs.tabStyle))
+        card.setPadding(dp(14), dp(12), dp(14), dp(14))
+        val params = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        params.bottomMargin = dp(8)
+        card.layoutParams = params
+        card.isClickable = true
+        card.setOnClickListener { onOpen() }
+
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        val picture = ImageView(this)
+        if (icon != null) picture.setImageBitmap(icon) else picture.setImageResource(R.drawable.ic_globe)
+        header.addView(picture, LinearLayout.LayoutParams(dp(20), dp(20)))
+        val site = TextView(this)
+        site.text = host.ifEmpty { "Bab" }
+        site.setTextColor(getColor(R.color.text_primary))
+        site.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        site.maxLines = 1
+        site.setPadding(dp(8), 0, dp(10), 0)
+        header.addView(site)
+        val title = TextView(this)
+        title.text = label
+        title.setTextColor(getColor(R.color.text_secondary))
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        title.maxLines = 1
+        title.ellipsize = android.text.TextUtils.TruncateAt.END
+        title.gravity = Gravity.END
+        title.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        title.textAlignment = View.TEXT_ALIGNMENT_VIEW_END
+        header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (isCurrent) {
+            val now = TextView(this)
+            now.text = "Now"
+            now.setTextColor(getColor(R.color.accent))
+            now.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            now.setPadding(dp(8), 0, 0, 0)
+            header.addView(now)
+        }
+        card.addView(header)
+
+        val body = TextView(this)
+        body.text = sub
+        body.setTextColor(getColor(R.color.text_secondary))
+        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        body.maxLines = 1
+        body.ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        body.setPadding(0, dp(10), 0, 0)
+        body.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        card.addView(body)
+        return card
+    }
+
+    /** The card at the bottom of the stack that starts a new tab. */
+    private fun newTabCard(onOpen: () -> Unit): LinearLayout {
+        val card = LinearLayout(this)
+        card.orientation = LinearLayout.VERTICAL
+        card.setBackground(TabStyles.background(this, Prefs.tabStyle))
+        card.setPadding(dp(14), dp(12), dp(14), dp(18))
+        val params = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT
+        )
+        params.bottomMargin = dp(8)
+        card.layoutParams = params
+        card.isClickable = true
+        card.setOnClickListener { onOpen() }
+
+        val header = LinearLayout(this)
+        header.orientation = LinearLayout.HORIZONTAL
+        header.gravity = Gravity.CENTER_VERTICAL
+        val plus = TextView(this)
+        plus.text = "+"
+        plus.setTextColor(getColor(R.color.accent))
+        plus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        header.addView(plus)
+        val label = TextView(this)
+        label.text = "New tab"
+        label.setTextColor(getColor(R.color.text_primary))
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        label.setPadding(dp(10), 0, 0, 0)
+        header.addView(label, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        card.addView(header)
+
+        val where = TextView(this)
+        where.text = "Where to?"
+        where.setTextColor(getColor(R.color.text_primary))
+        where.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+        where.setTypeface(where.typeface, android.graphics.Typeface.BOLD)
+        where.setPadding(0, dp(18), 0, 0)
+        card.addView(where)
+
+        val engine = TextView(this)
+        engine.text = when (Prefs.engine) {
+            Prefs.ENGINE_DUCK -> "DuckDuckGo"
+            Prefs.ENGINE_BING -> "Bing"
+            else -> "Google"
+        }
+        engine.setTextColor(getColor(R.color.text_secondary))
+        engine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        card.addView(engine)
+        return card
+    }
+
+    private fun closeTabsSheet() {
+        finishTabsSheet(false)
     }
 
     private fun showTabs() {
@@ -1323,6 +1694,7 @@ class MainActivity : AppCompatActivity() {
                 if (view === currentTab()?.web) {
                     progress.progress = 0
                     progress.visibility = View.VISIBLE
+                    showPill()
                     updateChrome()
                 }
             } catch (e: Throwable) {
@@ -1338,6 +1710,7 @@ class MainActivity : AppCompatActivity() {
             if (url != null && url != "about:blank") db.addHistory(url, view.title ?: "")
             if (view === currentTab()?.web) {
                 progress.visibility = View.GONE
+                showPill()
                 updateChrome()
             }
             if (Prefs.nightMode) {
