@@ -908,6 +908,11 @@ class DownloadService : Service() {
             val total = learnedTotal(connection, append, already, job.total)
             if (total > 0 && job.total != total) db.setJobProgress(job.id, if (append) already else 0L, total)
             var written = if (append) already else 0L
+            // The list and the notification are told twice a second, not on
+            // every read: a write to the database and a new notification for
+            // each few kilobytes cost more than the network on a fast line.
+            var shownAt = System.currentTimeMillis()
+            var shownBytes = written
             java.io.FileOutputStream(temp, append).use { out ->
                 connection.inputStream.use { input ->
                     val buffer = ByteArray(CHUNK)
@@ -917,11 +922,18 @@ class DownloadService : Service() {
                         SpeedLimit.account(read)
                         out.write(buffer, 0, read)
                         written += read
-                        db.setJobProgress(job.id, written, total)
-                        foreground(job.name, speedLine(written, 0, 0))
+                        val now = System.currentTimeMillis()
+                        if (now - shownAt >= 500) {
+                            val speed = (written - shownBytes) * 1000 / (now - shownAt)
+                            db.setJobProgress(job.id, written, total)
+                            foreground(job.name, speedLine(written, total, speed))
+                            shownAt = now
+                            shownBytes = written
+                        }
                     }
                 }
             }
+            db.setJobProgress(job.id, written, total)
             if (!paused() && !cancelled() && total > 0 && written < total) {
                 // The connection ended before the end. A link that expired is
                 // the usual reason: ask the page for a new one and carry on.
