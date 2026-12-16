@@ -51,7 +51,10 @@ class DownloadService : Service() {
             try {
                 val db = Db.get(ctx)
                 db.ensureJobTables()
-                id = db.addJob(url, name, mime, size)
+                // The name on disk is decided here, once, so a queued job can
+                // never carry an encoded name or a missing ending into the file.
+                val disk = Urls.diskName(name, url, mime)
+                id = db.addJob(url, disk, mime, size)
             } catch (e: Throwable) {
                 CrashLog.record(ctx, "recording the download", e)
                 return "Bab could not record the download: " + (e.message ?: e.javaClass.simpleName)

@@ -106,6 +106,60 @@ object PublicStorage {
         return moved
     }
 
+    /**
+     * Files already on the phone that were written under an encoded name or with
+     * no ending at all are renamed to the name they should have had, and the
+     * rows follow them, so tapping still opens the same file.
+     */
+    fun repairNames(context: Context, db: Db): Int {
+        var fixed = 0
+        try {
+            db.jobs().filter { it.status == Jobs.DONE }.forEach { job ->
+                val wanted = Urls.diskName(job.name, job.url, job.mime)
+                if (wanted == job.name) return@forEach
+                val target = job.target
+                try {
+                    when {
+                        target == null -> db.setJobName(job.id, wanted)
+                        target.startsWith("content://") -> {
+                            val values = ContentValues().apply {
+                                put(MediaStore.MediaColumns.DISPLAY_NAME, wanted)
+                            }
+                            val changed = context.contentResolver.update(
+                                android.net.Uri.parse(target),
+                                values,
+                                null,
+                                null
+                            )
+                            if (changed > 0) {
+                                db.setJobName(job.id, wanted)
+                                fixed++
+                            }
+                        }
+                        else -> {
+                            val file = File(target)
+                            if (file.exists()) {
+                                val renamed = File(file.parentFile, wanted)
+                                if (file.renameTo(renamed)) {
+                                    db.setJobTarget(job.id, renamed.absolutePath)
+                                    db.setJobName(job.id, wanted)
+                                    fixed++
+                                }
+                            } else {
+                                db.setJobName(job.id, wanted)
+                            }
+                        }
+                    }
+                } catch (e: Throwable) {
+                    CrashLog.record(context, "renaming a saved file", e)
+                }
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(context, "repairing saved file names", e)
+        }
+        return fixed
+    }
+
     /** True for a path inside the app's own folder, which other apps cannot see. */
     fun isPrivatePath(context: Context, path: String?): Boolean {
         if (path.isNullOrBlank()) return false

@@ -50,7 +50,9 @@ class BrowserApp : Application() {
             try {
                 // Nothing to report on screen: the rows themselves now point at
                 // the new place, which is where he will look.
-                PublicStorage.migrate(this, Db.get(this))
+                val db = Db.get(this)
+                PublicStorage.migrate(this, db)
+                PublicStorage.repairNames(this, db)
             } catch (e: Throwable) {
                 CrashLog.record(this, "moving old downloads", e)
             }

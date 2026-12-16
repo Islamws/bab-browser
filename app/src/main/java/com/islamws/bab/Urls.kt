@@ -101,24 +101,53 @@ object Urls {
      */
     fun fileNameFrom(url: String, contentDisposition: String?, mime: String?): String {
         val fromHeader = fileNameFromDisposition(contentDisposition)
-        if (fromHeader != null) return fromHeader
+        if (fromHeader != null) return diskName(fromHeader, url, mime)
+        return diskName(null, url, mime)
+    }
 
-        val cleaned = url.substringBefore('#').substringBefore('?')
-        var last = cleaned.substringAfterLast('/', "")
-        last = try {
-            URLDecoder.decode(last, "UTF-8")
-        } catch (e: Exception) {
-            last
+    /**
+     * The name a file is actually written under. This is the only place a name
+     * is decided, because a name that is still percent-encoded, or that has no
+     * ending, is a file no other app can make sense of. It decodes, drops
+     * anything a file system refuses, keeps the ending the server gave, and
+     * invents one from the kind of file or the address when there is none.
+     */
+    fun diskName(raw: String?, url: String, mime: String?): String {
+        val fromUrl = url.substringBefore('#').substringBefore('?').substringAfterLast('/')
+        val source = raw?.takeIf { it.isNotBlank() } ?: fromUrl
+        var name = readableName(source).trim()
+        name = name.substringBefore('?').substringBefore('#')
+        name = name.replace(Regex("[\\\\/:*?\"<>|]"), "_")
+        name = name.replace(Regex("\\p{Cntrl}"), "")
+        name = name.replace(Regex("\\s+"), " ").trim().trimEnd('.', ' ')
+
+        var base = name
+        var ext = ""
+        val dot = name.lastIndexOf('.')
+        if (dot > 0) {
+            val tail = name.substring(dot + 1)
+            if (tail.length in 1..6 && tail.all { it.isLetterOrDigit() }) {
+                ext = "." + tail.lowercase()
+                base = name.substring(0, dot).trim()
+            }
         }
-        last = last.replace(Regex("[\\\\/:*?\"<>|]"), "_").trim()
-        val usable = last.isNotEmpty() && last != "." && last.length <= 120 &&
-            !last.matches(Regex("^[0-9]+$")) && last.length >= 3
-        if (usable) {
-            return if (last.contains('.')) last else last + (extensionFor(mime) ?: "")
+        if (ext.isEmpty()) {
+            ext = extensionFor(mime) ?: extensionFromUrl(url) ?: ".bin"
         }
-        val ext = extensionFor(mime) ?: ".bin"
-        val host = host(url).ifEmpty { "bab" }
-        return "$host-download$ext"
+        if (base.isBlank() || base.matches(Regex("^[0-9]+$"))) {
+            base = host(url).ifEmpty { "bab" } + "-download"
+        }
+        if (base.length > 96) base = base.take(96).trimEnd('.', ' ')
+        return base + ext
+    }
+
+    /** The ending the address itself carries, if it carries one. */
+    fun extensionFromUrl(url: String): String? {
+        val last = url.substringBefore('#').substringBefore('?').substringAfterLast('/')
+        val dot = last.lastIndexOf('.')
+        if (dot <= 0 || dot == last.length - 1) return null
+        val tail = last.substring(dot + 1)
+        return if (tail.length in 1..5 && tail.all { it.isLetterOrDigit() }) "." + tail.lowercase() else null
     }
 
     fun fileNameFromDisposition(header: String?): String? {

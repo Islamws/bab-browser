@@ -335,6 +335,17 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         }
     }
 
+    fun setJobName(id: Long, name: String) {
+        try {
+            val cv = ContentValues()
+            cv.put("name", name)
+            cv.put("updated", System.currentTimeMillis())
+            writableDatabase.update("jobs", cv, "id = ?", arrayOf(id.toString()))
+        } catch (e: Exception) {
+            // ignore
+        }
+    }
+
     fun setJobTarget(id: Long, target: String?) {
         try {
             val cv = ContentValues()
