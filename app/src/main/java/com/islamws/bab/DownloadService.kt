@@ -788,7 +788,7 @@ class DownloadService : Service() {
             // a fresh one and carry on from the byte each piece stopped at.
             val fresh = freshAddress(job)
             if (fresh != null) {
-                val sameFile = fresh.second <= 0 || fresh.second == total
+                val sameFile = fresh.size <= 0 || fresh.size == total
                 if (!sameFile) {
                     // A different file came back: nothing already written fits.
                     db.saveParts(job.id, emptyList())
@@ -801,9 +801,10 @@ class DownloadService : Service() {
                 connections[job.id] = 1
                 return downloadFile(
                     job.copy(
-                        url = fresh.first,
-                        total = if (sameFile) total else fresh.second,
-                        agent = fresh.third
+                        url = fresh.url,
+                        total = if (sameFile) total else fresh.size,
+                        agent = fresh.agent,
+                        cookie = fresh.cookie
                     ),
                     temp, allowSingle = false, relinks = relinks + 1
                 )
@@ -857,7 +858,7 @@ class DownloadService : Service() {
                     val fresh = freshAddress(job)
                     if (fresh != null) {
                         return downloadWhole(
-                            job.copy(url = fresh.first, total = fresh.second, agent = fresh.third),
+                            job.copy(url = fresh.url, total = fresh.size, agent = fresh.agent, cookie = fresh.cookie),
                             temp, retry, relinks + 1
                         )
                     }
@@ -901,7 +902,7 @@ class DownloadService : Service() {
                     val fresh = freshAddress(job)
                     if (fresh != null) {
                         return downloadWhole(
-                            job.copy(url = fresh.first, total = total, agent = fresh.third),
+                            job.copy(url = fresh.url, total = total, agent = fresh.agent, cookie = fresh.cookie),
                             temp, retry, relinks + 1
                         )
                     }
@@ -918,7 +919,7 @@ class DownloadService : Service() {
                 val fresh = freshAddress(job)
                 if (fresh != null) {
                     return downloadWhole(
-                        job.copy(url = fresh.first, total = job.total, agent = fresh.third),
+                        job.copy(url = fresh.url, total = job.total, agent = fresh.agent, cookie = fresh.cookie),
                         temp, retry, relinks + 1
                     )
                 }
@@ -989,14 +990,16 @@ class DownloadService : Service() {
             Relink.Minted(null, "asking the page failed: " + (e.message ?: e.javaClass.simpleName))
         }
         db.setJobMint(job.id, result.note)
-        val fresh = result.url ?: return job
+        val jar = result.cookies?.takeIf { it.isNotBlank() }
+        if (jar != null && jar != job.cookie) db.setJobCookie(job.id, jar)
+        val fresh = result.url ?: return if (jar == null) job else job.copy(cookie = jar)
         val size = try {
-            LinkSniffer.probe(fresh, name, job.cookie).size
+            LinkSniffer.probe(fresh, name, jar ?: job.cookie).size
         } catch (e: Throwable) {
             0L
         }
         db.setJobUrl(job.id, fresh, size)
-        return job.copy(url = fresh, total = size)
+        return job.copy(url = fresh, total = size, cookie = jar ?: job.cookie)
     }
 
     /**
@@ -1020,7 +1023,9 @@ class DownloadService : Service() {
      * the job stays on Downloading while this happens, because an expiring link
      * is part of a normal download on this kind of host, not an error.
      */
-    private fun freshAddress(job: Job): Triple<String, Long, String>? {
+    private class Address(val url: String, val size: Long, val agent: String, val cookie: String?)
+
+    private fun freshAddress(job: Job): Address? {
         val current = Agents.effective(job.agent)
         // A desktop name is a name this phone's browser never sends, and some
         // hosts serve only a phone. The fresh address is then minted and used by
@@ -1037,17 +1042,22 @@ class DownloadService : Service() {
             Relink.Minted(null, "asking the page failed: " + (e.message ?: e.javaClass.simpleName))
         }
         db.setJobMint(job.id, result.note)
+        val jar = result.cookies?.takeIf { it.isNotBlank() } ?: job.cookie
         val fresh = result.url
-        if (fresh == null || fresh == job.url) return null
+        if (fresh == null || fresh == job.url) {
+            if (jar != job.cookie) db.setJobCookie(job.id, jar)
+            return null
+        }
         val size = try {
-            LinkSniffer.probe(fresh, name, job.cookie).size
+            LinkSniffer.probe(fresh, name, jar).size
         } catch (e: Throwable) {
             0L
         }
         if (name != current) db.setJobAgent(job.id, name)
+        if (jar != job.cookie) db.setJobCookie(job.id, jar)
         db.setJobUrl(job.id, fresh, size)
         db.setJobStatus(job.id, Jobs.RUNNING, null)
-        return Triple(fresh, size, name)
+        return Address(fresh, size, name, jar)
     }
 
     /** Which try this was, so the card says whether it was the pieces or the one stream. */

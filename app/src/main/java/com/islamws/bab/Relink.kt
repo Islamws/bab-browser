@@ -22,44 +22,124 @@ object Relink {
      * The first fresh address that answers with a real file, or null when the
      * page offers nothing better than what failed.
      */
-    /** An address that was minted, and a plain account of how. */
-    class Minted(val url: String?, val note: String)
+    /** An address that was minted, a plain account of how, and the cookies it used. */
+    class Minted(val url: String?, val note: String, val cookies: String? = null)
+
+    /** Why a mint produced nothing, when the site said so itself. */
+    private const val SECURITY = "security error"
+
+    /** The last answer a request gave, for the card. */
+    @Volatile
+    private var lastCode: String? = null
 
     fun fresh(page: String?, failing: String, agent: String, cookie: String?): Minted {
         val from = page?.takeIf { it.isNotBlank() } ?: originOf(failing)
             ?: return Minted(null, "no page to ask for a fresh address")
-        val html = LinkSniffer.fetchText(from, agent, cookie)
-            ?: return Minted(null, "the page " + from + " did not load")
-        val found = forms(html, from)
-        if (found.isEmpty()) return Minted(null, "the page " + from + " offered no form to mint one")
+        val jar = CookieJar(cookie)
 
-        val candidates = ArrayList<String>()
+        var html = fetch(from, agent, jar)
+            ?: return Minted(null, "the page " + from + " did not load", jar.header())
+        var found = forms(html, from)
+        if (found.isEmpty()) {
+            return Minted(null, "the page " + from + " offered no form to mint one", jar.header())
+        }
+
         var said = ""
-        for (form in found) {
-            val answer = submit(form, from, agent, cookie)
-            if (answer == null) {
-                if (said.isEmpty()) said = "the form answered " + (lastCode ?: "nothing")
-                continue
+        var body = ""
+        var attempt = 0
+        var address: String? = null
+        while (attempt < 2 && address == null) {
+            attempt++
+            for (form in found) {
+                val answer = submit(form, from, agent, jar)
+                if (answer == null) {
+                    if (said.isEmpty()) said = "the form answered " + (lastCode ?: "nothing")
+                    continue
+                }
+                body += answer.body
+                if (answer.address != null) {
+                    address = answer.address
+                    said = "the form answered " + (lastCode ?: "ok") + " and named an address"
+                    break
+                }
+                if (said.isEmpty()) {
+                    said = "the form answered " + (lastCode ?: "ok") + " but named no address"
+                }
             }
-            if (said.isEmpty()) said = "the form answered " + (lastCode ?: "ok") + " and named an address"
-            candidates.add(answer)
+            if (address == null && body.lowercase().contains(SECURITY) && attempt == 1) {
+                // The site says the session was missing or stale, which is not a
+                // refusal of the client: start a new session, then ask once more.
+                said = "the form answered a security error, so Bab started a new session"
+                try {
+                    Thread.sleep(1500L)
+                } catch (ignored: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                }
+                html = fetch(from, agent, jar) ?: ""
+                val again = forms(html, from)
+                if (again.isNotEmpty()) found = again
+            }
         }
-        candidates.addAll(links(html, from))
 
-        for (candidate in candidates.distinct().take(8)) {
-            if (candidate == failing) continue
-            if (!LinkSniffer.isDownloadable(candidate)) continue
-            val probe = LinkSniffer.probe(candidate, agent, cookie)
-            if (probe.ok && probe.size > 0 && LinkSniffer.confirmed(probe, probe.mime)) {
-                return Minted(candidate, said + ", which answers as a file")
+        if (address == null) {
+            for (candidate in links(html, from).distinct().take(8)) {
+                if (candidate == failing || !LinkSniffer.isDownloadable(candidate)) continue
+                if (answersAsFile(candidate, agent, jar)) {
+                    address = candidate
+                    said = if (said.isEmpty()) "an address on the page answers as a file" else said
+                    break
+                }
             }
         }
-        return Minted(null, if (said.isEmpty()) "no address on the page answered as a file" else said + ", but no address answered as a file")
+        if (address == null) {
+            if (body.lowercase().contains(SECURITY)) {
+                return Minted(
+                    null,
+                    "the site answered a security error: the session was missing or stale, not the client",
+                    jar.header()
+                )
+            }
+            return Minted(null, if (said.isEmpty()) "no address answered as a file" else said, jar.header())
+        }
+        if (!answersAsFile(address, agent, jar)) {
+            return Minted(null, said + ", but that address did not answer as a file", jar.header())
+        }
+        return Minted(address, said + ", which answers as a file", jar.header())
     }
 
-    /** The last answer the form gave, for the card. */
-    @Volatile
-    private var lastCode: String? = null
+    private fun answersAsFile(url: String, agent: String, jar: CookieJar): Boolean {
+        val probe = LinkSniffer.probe(url, agent, jar.header())
+        return probe.ok && probe.size > 0 && LinkSniffer.confirmed(probe, probe.mime)
+    }
+
+    /** A page fetch that keeps what the page sets. */
+    private fun fetch(url: String, agent: String, jar: CookieJar): String? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = URL(Urls.encodedRequest(url)).openConnection() as HttpURLConnection
+            connection.connectTimeout = LIMIT_MS
+            connection.readTimeout = LIMIT_MS
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty("User-Agent", agent)
+            connection.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*")
+            jar.header()?.let { connection.setRequestProperty("Cookie", it) }
+            connection.connect()
+            lastCode = connection.responseCode.toString()
+            if (connection.responseCode !in 200..299) return null
+            jar.absorb(connection.headerFields["Set-Cookie"])
+            connection.inputStream.bufferedReader().use { it.readText() }
+        } catch (e: Exception) {
+            null
+        } finally {
+            try {
+                connection?.disconnect()
+            } catch (ignored: Exception) {
+                // already gone
+            }
+        }
+    }
+
+    private class Answer(val address: String?, val body: String)
 
     private fun originOf(url: String): String? {
         val scheme = url.substringBefore("://", "")
@@ -97,7 +177,7 @@ object Relink {
     }
 
     /** Submits one form and answers with the address it leads to, if any. */
-    private fun submit(form: Form, base: String, agent: String, cookie: String?): String? {
+    private fun submit(form: Form, base: String, agent: String, jar: CookieJar): Answer? {
         var connection: HttpURLConnection? = null
         return try {
             val query = form.fields.joinToString("&") { (name, value) ->
@@ -112,7 +192,7 @@ object Relink {
             connection.setRequestProperty("User-Agent", agent)
             connection.setRequestProperty("Referer", base)
             connection.setRequestProperty("Accept", "*/*")
-            if (!cookie.isNullOrEmpty()) connection.setRequestProperty("Cookie", cookie)
+            jar.header()?.let { connection.setRequestProperty("Cookie", it) }
             if (form.post) {
                 connection.doOutput = true
                 connection.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
@@ -120,10 +200,13 @@ object Relink {
             }
             connection.connect()
             lastCode = connection.responseCode.toString()
-            if (connection.responseCode !in 200..399) return null
+            if (connection.responseCode !in 200..399) return Answer(null, "")
+            jar.absorb(connection.headerFields["Set-Cookie"])
             // A form that redirects straight to the file is the common case.
             val landed = connection.url?.toString()
-            if (landed != null && landed != target && LinkSniffer.isDownloadable(landed)) return landed
+            if (landed != null && landed != target && LinkSniffer.isDownloadable(landed)) {
+                return Answer(landed, "")
+            }
             // Only the start of it: a form that answers with the file itself
             // must not be pulled into memory to look for a link in it.
             val body = try {
@@ -142,7 +225,8 @@ object Relink {
             } catch (e: Exception) {
                 ""
             }
-            links(body, landed ?: form.action).firstOrNull()
+            val address = links(body, landed ?: form.action).firstOrNull()
+            Answer(address, body)
         } catch (e: Exception) {
             null
         } finally {

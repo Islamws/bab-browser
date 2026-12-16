@@ -419,6 +419,17 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
 
     fun nextQueued(): Job? = jobs().firstOrNull { it.status == Jobs.QUEUED }
 
+    /** The cookies the job's session really has, page and mint together. */
+    fun setJobCookie(id: Long, cookie: String?) {
+        try {
+            val cv = ContentValues()
+            cv.put("cookie", cookie)
+            writableDatabase.update("jobs", cv, "id = ?", arrayOf(id.toString()))
+        } catch (e: Exception) {
+            // The old cookies still stand.
+        }
+    }
+
     /** How the address in use was minted, in words, for the card. */
     fun setJobMint(id: Long, note: String) {
         try {

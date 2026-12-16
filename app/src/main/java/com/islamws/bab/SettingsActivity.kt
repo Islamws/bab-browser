@@ -116,6 +116,9 @@ class SettingsActivity : AppCompatActivity() {
         row("Page text size", Prefs.textZoom.toString() + "% on every page") { chooseTextSize() }
         row("Reader text size", Prefs.readerSize.toString() + "pt when reader mode is on") { chooseReaderSize() }
         row("Tab appearance", TabStyles.name(Prefs.tabStyle)) { chooseTabStyle() }
+        // A video that will not start leaves nothing to look at; this says what
+        // the player asked for and whether Bab stood in its way.
+        Playback.line()?.let { seen -> row("Last video request", seen) }
         backgroundRow()
 
         section("Shield")

@@ -554,8 +554,13 @@ class MainActivity : AppCompatActivity() {
         s.builtInZoomControls = true
         s.displayZoomControls = false
         s.setSupportZoom(true)
-        s.mediaPlaybackRequiresUserGesture = true
-        s.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+        // He presses play himself; a page's own player must not be stopped by the
+        // engine before it starts.
+        s.mediaPlaybackRequiresUserGesture = false
+        // A page on https whose video comes from an http address is refused
+        // silently by the strict policy: the player sits at 00:00 with nothing
+        // said. A browser plays it, so this one does too.
+        s.mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
         s.javaScriptCanOpenWindowsAutomatically = false
         s.setSupportMultipleWindows(false)
         s.cacheMode = WebSettings.LOAD_DEFAULT
@@ -2105,16 +2110,22 @@ class MainActivity : AppCompatActivity() {
             try {
                 val url = request.url.toString()
                 val host = pageHost
+                val kind = kindOf(request)
                 if (Prefs.adsEnabled && !request.isForMainFrame && host.isNotEmpty()) {
                     val engine = adsEngine()
                     if (engine.size > 0 && !Prefs.adsOffFor(host) &&
-                        engine.blocks(url, host, kindOf(request))
+                        !Playback.isPlayback(url, kind) &&
+                        engine.blocks(url, host, kind)
                     ) {
                         blockedHere++
+                        Playback.note(url, kind, true)
                         refreshChromeSoon()
                         return blockedResponse()
                     }
                 }
+                // Whatever the shield decides, the player's own traffic is
+                // remembered so a video that will not start has a reason to read.
+                Playback.note(url, kind, false)
                 if (LinkSniffer.isDownloadable(url)) {
                     val tab = tabOf(view)
                     if (tab != null && tab.links.add(url)) refreshChromeSoon()
