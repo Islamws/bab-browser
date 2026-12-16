@@ -245,6 +245,29 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
 
     fun job(id: Long): Job? = jobs().firstOrNull { it.id == id }
 
+    /**
+     * A job still marked running means the process died in the middle of it.
+     * It goes back to the queue so it carries on from the part offsets saved
+     * on disk, instead of sitting there looking busy for ever.
+     */
+    fun recoverRunning(): Int {
+        return try {
+            val cv = ContentValues()
+            cv.put("status", Jobs.QUEUED)
+            cv.put("updated", System.currentTimeMillis())
+            writableDatabase.update("jobs", cv, "status = ?", arrayOf(Jobs.RUNNING))
+        } catch (e: Exception) {
+            0
+        }
+    }
+
+    fun hasQueued(): Boolean = try {
+        readableDatabase.rawQuery("SELECT 1 FROM jobs WHERE status = ? LIMIT 1", arrayOf(Jobs.QUEUED))
+            .use { it.moveToFirst() }
+    } catch (e: Exception) {
+        false
+    }
+
     fun nextQueued(): Job? = jobs().firstOrNull { it.status == Jobs.QUEUED }
 
     fun setJobStatus(id: Long, status: String, error: String? = null) {

@@ -63,6 +63,17 @@ class DownloadService : Service() {
 
         fun connectionsFor(id: Long): Int = running?.connections?.get(id) ?: 0
 
+        /** Called when Bab is opened or the phone starts: pick up where we left off. */
+        fun resumeAnythingPending(ctx: Context) {
+            try {
+                val db = Db.get(ctx)
+                db.recoverRunning()
+                if (db.hasQueued()) start(ctx, Intent(ctx, DownloadService::class.java).setAction(ACTION_START))
+            } catch (e: Throwable) {
+                // Nothing queued, or the system would not let us start.
+            }
+        }
+
         private fun action(ctx: Context, what: String, id: Long): Intent =
             Intent(ctx, DownloadService::class.java).setAction(what).putExtra(EXTRA_ID, id)
 
@@ -105,6 +116,10 @@ class DownloadService : Service() {
     @Volatile
     private var soundless = false
 
+    /** Writes the current offsets to disk; used by the monitor and on the way out. */
+    @Volatile
+    private var saveOffsets: (() -> Unit)? = null
+
     private class ThrottledException(val waitSeconds: Long) : Exception("The server asked Bab to slow down")
 
     private class NoRangesException : Exception("The server does not serve pieces")
@@ -118,14 +133,24 @@ class DownloadService : Service() {
         Prefs.init(this)
         db = Db.get(this)
         running = this
+        // A job still marked running here belongs to a process that died.
+        db.recoverRunning()
         createChannel()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {
-        super.onDestroy()
+        // Keep the offsets of whatever was in flight, so the next start carries
+        // on instead of beginning the file again.
+        try {
+            saveOffsets?.invoke()
+        } catch (e: Throwable) {
+            // ignore
+        }
+        saveOffsets = null
         if (running === this) running = null
+        super.onDestroy()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -245,6 +270,7 @@ class DownloadService : Service() {
         val latch = CountDownLatch(parts.size)
         var failed = false
         var noRanges = false
+        saveOffsets = { db.saveParts(job.id, parts.map { it.toPart() }) }
         val monitor = startMonitor(job, done, total)
 
         parts.forEach { part ->
@@ -328,6 +354,7 @@ class DownloadService : Service() {
 
         latch.await()
         monitor.interrupt()
+        saveOffsets = null
         try {
             file.close()
         } catch (e: Exception) {
@@ -617,6 +644,11 @@ class DownloadService : Service() {
                     lastBytes = now
                     lastTime = time
                     db.setJobProgress(job.id, now, total)
+                    try {
+                        saveOffsets?.invoke()
+                    } catch (e: Throwable) {
+                        // The offsets are saved again a second later.
+                    }
                     foreground(job.name, speedLine(now, total, speed))
                 }
             } catch (e: InterruptedException) {
