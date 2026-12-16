@@ -79,6 +79,11 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<BackdropView>(R.id.backdrop)?.refresh()
         Night.applyBars(this)
         build()
+        when (intent?.getStringExtra("open")) {
+            "passwords" -> showPasswords()
+            "lists" -> showLists()
+            "update" -> updateLists()
+        }
     }
 
     override fun onResume() {
@@ -90,6 +95,8 @@ class SettingsActivity : AppCompatActivity() {
         container.removeAllViews()
         findViewById<BackdropView>(R.id.backdrop)?.refresh()
         val crash = CrashLog.last(this)
+
+        section("Browsing")
         switchRow("Night mode", "Dark pages; off keeps a site's own colours", Prefs.nightMode) { on ->
             Night.set(on)
         }
@@ -101,12 +108,12 @@ class SettingsActivity : AppCompatActivity() {
         switchRow("Desktop site everywhere", "Off by default; you can set it per site", Prefs.desktopDefault) { on ->
             Prefs.desktopDefault = on
         }
-        backgroundRow()
+        row("Page text size", Prefs.textZoom.toString() + "% on every page") { chooseTextSize() }
+        row("Reader text size", Prefs.readerSize.toString() + "pt when reader mode is on") { chooseReaderSize() }
         row("Tab appearance", TabStyles.name(Prefs.tabStyle)) { chooseTabStyle() }
-        row(
-            "Connections per download",
-            if (Prefs.connections == 0) "Bab decides, up to 16" else "Fixed at ${Prefs.connections}"
-        ) { chooseConnections() }
+        backgroundRow()
+
+        section("Shield")
         row(
             "Ad blocking",
             if (Prefs.adsEnabled) "On" else "Off"
@@ -115,6 +122,15 @@ class SettingsActivity : AppCompatActivity() {
             build()
             toast(if (Prefs.adsEnabled) "Ad blocking on" else "Ad blocking off")
         }
+        row("Sites where it is off", adsOffSummary()) { showAdsOffSites() }
+        row("Update ad lists", "Fetched now, not shipped with the app") { updateLists() }
+        row("Which lists Bab uses", "Third-party lists, their own licence lines") { showLists() }
+
+        section("Downloads")
+        row(
+            "Connections per download",
+            if (Prefs.connections == 0) "Bab decides, up to 16" else "Fixed at ${Prefs.connections}"
+        ) { chooseConnections() }
         row(
             "Maximum speed",
             if (Prefs.maxSpeedKb <= 0) "No limit" else Prefs.maxSpeedKb.toString() + " KB/s for everything together"
@@ -123,8 +139,17 @@ class SettingsActivity : AppCompatActivity() {
             "Save downloads in",
             PublicStorage.whereNow(this)
         ) { chooseFolder() }
-        row("Update ad lists", "Fetched now, not shipped with the app") { updateLists() }
-        row("Which lists Bab uses", "Third-party lists, their own licence lines") { showLists() }
+        row("Open the download list", "Everything saved, still going, and failed") {
+            startActivity(Intent(this, DownloadsActivity::class.java))
+        }
+
+        section("Your stuff")
+        row("Bookmarks", db.bookmarkCount().toString() + " saved") {
+            openLibrary(LibraryActivity.MODE_BOOKMARKS)
+        }
+        row("History", db.historyCount().toString() + " pages visited") {
+            openLibrary(LibraryActivity.MODE_HISTORY)
+        }
         row(
             "Saved passwords",
             savedPasswordsSummary()
@@ -136,12 +161,109 @@ class SettingsActivity : AppCompatActivity() {
         row("Clear history", "Removes the pages you visited") {
             db.clearHistory()
             toast("History cleared")
+            build()
         }
+
+        section("About")
         row(
             "Last crash",
             if (crash == null) "No errors recorded" else firstLineOf(crash)
         ) { showCrash(crash) }
         row("Bab ${BuildConfig.VERSION_NAME}", "Build ${BuildConfig.VERSION_CODE}") {}
+    }
+
+    /** A quiet heading, so the list reads in parts instead of one long column. */
+    private fun section(title: String) {
+        val heading = TextView(this)
+        heading.text = title
+        heading.setTextColor(getColor(R.color.text_secondary))
+        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        heading.letterSpacing = 0.06f
+        heading.setPadding(dp(20), dp(18), dp(20), dp(6))
+        container.addView(heading)
+    }
+
+    /** The page text size every page opens at, the same scale the panel shows. */
+    private fun chooseTextSize() {
+        val sheet = Panel.sheet(this)
+        sheet.title("Page text size")
+        var percent = QuickPanel.TEXT_MIN
+        while (percent <= QuickPanel.TEXT_MAX) {
+            val value = percent
+            sheet.row(
+                value.toString() + "%",
+                sub = when {
+                    value == 100 -> "Normal"
+                    value < 100 -> "Smaller than normal"
+                    else -> "Larger than normal"
+                },
+                trailing = if (Prefs.textZoom == value) "Used" else null
+            ) {
+                Prefs.textZoom = value
+                build()
+                toast("Text size " + value + "%")
+            }
+            percent += 10
+        }
+        sheet.show()
+    }
+
+    private fun chooseReaderSize() {
+        val sheet = Panel.sheet(this)
+        sheet.title("Reader text size")
+        for (size in 14..28 step 2) {
+            sheet.row(
+                size.toString() + "pt",
+                trailing = if (Prefs.readerSize == size) "Used" else null
+            ) {
+                Prefs.readerSize = size
+                build()
+                toast("Reader text " + size + "pt")
+            }
+        }
+        sheet.show()
+    }
+
+    private fun adsOffSummary(): String {
+        val off = adsOffSites()
+        return when {
+            off.isEmpty() -> "Every site is covered"
+            off.size == 1 -> off[0]
+            else -> off.size.toString() + " sites, the first is " + off[0]
+        }
+    }
+
+    private fun adsOffSites(): List<String> {
+        val set = Prefs.adsOffForSet()
+        return set.sorted()
+    }
+
+    /** The sites he switched the shield off for, each one back on with a tap. */
+    private fun showAdsOffSites() {
+        val sheet = Panel.sheet(this)
+        sheet.title("Sites where the shield is off")
+        val off = adsOffSites()
+        if (off.isEmpty()) {
+            sheet.row("None", sub = "Every site gets the shield") {}
+        } else {
+            off.forEach { host ->
+                sheet.row(host, sub = "Tap to turn the shield back on") {
+                    Prefs.setAdsOffFor(host, false)
+                    build()
+                }
+            }
+            sheet.row("Turn it back on everywhere") {
+                off.forEach { host -> Prefs.setAdsOffFor(host, false) }
+                build()
+            }
+        }
+        sheet.show()
+    }
+
+    private fun openLibrary(mode: String) {
+        val intent = Intent(this, LibraryActivity::class.java)
+        intent.putExtra("mode", mode)
+        startActivity(intent)
     }
 
     /** The line worth reading first: what went wrong, not the timestamp. */

@@ -136,6 +136,20 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
 
     fun bookmarks(): List<Entry> = query("SELECT url, title, created FROM bookmarks ORDER BY created DESC")
 
+    /** How many bookmarks he has, for the line in Settings. */
+    fun bookmarkCount(): Int = count("bookmarks")
+
+    /** How many pages are in the history, for the line in Settings. */
+    fun historyCount(): Int = count("history")
+
+    private fun count(table: String): Int = try {
+        readableDatabase.rawQuery("SELECT COUNT(*) FROM " + table, null).use { cursor ->
+            if (cursor.moveToFirst()) cursor.getInt(0) else 0
+        }
+    } catch (e: Throwable) {
+        0
+    }
+
     fun setDesktop(host: String, on: Boolean) {
         if (host.isEmpty()) return
         try {

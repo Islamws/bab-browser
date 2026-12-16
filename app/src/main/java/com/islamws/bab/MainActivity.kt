@@ -2,6 +2,7 @@ package com.islamws.bab
 
 import android.annotation.SuppressLint
 import android.app.DownloadManager
+import android.print.PrintManager
 import android.app.PictureInPictureParams
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -112,6 +113,7 @@ class MainActivity : AppCompatActivity() {
 
     private inner class Tab(val id: Int) {
         lateinit var web: WebView
+        var pinned: Boolean = false
         var title: String = ""
         var url: String = ""
         var icon: android.graphics.Bitmap? = null
@@ -409,6 +411,11 @@ class MainActivity : AppCompatActivity() {
         backButton.setOnClickListener { goBack() }
         backButton.setOnLongClickListener { goForward(); true }
         findViewById<View>(R.id.menuButton).setOnClickListener { showMenu() }
+        findViewById<View>(R.id.searchButton).setOnClickListener { openAddress() }
+        findViewById<View>(R.id.searchButton).setOnLongClickListener {
+            showQuickPanel()
+            true
+        }
         tabCount.setOnClickListener { openTabsSheet() }
 
         // A tap and a long press are told apart by the view itself. The gesture
@@ -520,7 +527,7 @@ class MainActivity : AppCompatActivity() {
         s.javaScriptCanOpenWindowsAutomatically = false
         s.setSupportMultipleWindows(false)
         s.cacheMode = WebSettings.LOAD_DEFAULT
-        s.textZoom = 100
+        s.textZoom = Prefs.textZoom
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             // Bab darkens pages with its own script, which leaves pictures alone.
             // The WebView's own darkening on top of that is what turns a page
@@ -737,6 +744,151 @@ class MainActivity : AppCompatActivity() {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.hideSoftInputFromWindow(addressInput.windowToken, 0)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
+    }
+
+    /**
+     * What a long press on the magnifier opens: every shortcut in one card.
+     * It reads the page's own state, so desktop, reader, the bookmark and the
+     * pin show whether they are on rather than just sitting there.
+     */
+    private fun showQuickPanel() {
+        try {
+            val tab = currentTab() ?: return
+            val url = tab.web.url ?: ""
+            val host = Urls.host(url)
+            val state = QuickPanel.State(
+                host = host,
+                bookmarked = url.isNotEmpty() && url != "about:blank" && db.isBookmarked(url),
+                pinned = tab.pinned,
+                desktop = host.isNotEmpty() && db.isDesktop(host),
+                reader = inReader,
+                textPercent = Prefs.textZoom
+            )
+            QuickPanel.show(
+                this,
+                state,
+                { action -> quickAction(action) },
+                { percent -> setPageTextSize(percent) }
+            )
+        } catch (e: Throwable) {
+            CrashLog.record(this, "opening the quick panel", e)
+            toast("The panel could not open")
+        }
+    }
+
+    private fun quickAction(action: String) {
+        val tab = currentTab() ?: return
+        val url = tab.web.url ?: ""
+        val host = Urls.host(url)
+        when (action) {
+            QuickPanel.BOOKMARK -> {
+                if (url.isEmpty() || url == "about:blank") {
+                    toast("Nothing to bookmark yet.")
+                } else if (db.isBookmarked(url)) {
+                    db.removeBookmark(url)
+                    toast("Bookmark removed")
+                } else {
+                    db.addBookmark(url, tab.web.title ?: url)
+                    toast("Bookmarked")
+                }
+            }
+            QuickPanel.PIN -> {
+                tab.pinned = !tab.pinned
+                if (tab.pinned) {
+                    val at = tabs.indexOf(tab)
+                    if (at > 0) {
+                        tabs.removeAt(at)
+                        tabs.add(0, tab)
+                        current = 0
+                    }
+                }
+                fillTabsSheet()
+                toast(if (tab.pinned) "Tab pinned" else "Tab unpinned")
+            }
+            QuickPanel.DESKTOP -> toggleDesktop(host)
+            QuickPanel.READER -> toggleReader()
+            QuickPanel.SETTINGS -> startActivity(Intent(this, SettingsActivity::class.java))
+            QuickPanel.SHIELD -> showShield(host)
+            QuickPanel.NEW_TAB -> newTab(null)
+            QuickPanel.SHARE -> if (url.isEmpty()) toast("Nothing to share yet.") else share(url)
+            QuickPanel.COPY -> if (url.isEmpty()) toast("Nothing to copy yet.") else copy(url)
+            QuickPanel.FIND -> openFind()
+            QuickPanel.TRANSLATE -> translatePage(url)
+            QuickPanel.PDF -> saveAsPdf()
+            QuickPanel.RELOAD -> tab.web.reload()
+            QuickPanel.PRIVATE -> openPrivate()
+            QuickPanel.BOOKMARKS -> openLibrary(LibraryActivity.MODE_BOOKMARKS)
+            QuickPanel.HISTORY -> openLibrary(LibraryActivity.MODE_HISTORY)
+            QuickPanel.DOWNLOADS -> startActivity(Intent(this, DownloadsActivity::class.java))
+            QuickPanel.PASSWORDS -> openSettingsSection("passwords")
+            QuickPanel.EDIT -> openAddress()
+        }
+    }
+
+    /** The shield: whether it is on, what it stopped here, and the site's own switch. */
+    private fun showShield(host: String) {
+        val sheet = Panel.sheet(this)
+        sheet.title("Shield")
+        sheet.row(
+            "Ad blocking",
+            sub = if (Prefs.adsEnabled) "On for every site" else "Off for every site"
+        ) {
+            toggleAds(host)
+            showShield(host)
+        }
+        sheet.row(
+            "Stopped on this page",
+            sub = if (blockedHere == 0) "Nothing yet" else blockedHere.toString() + " requests"
+        ) {}
+        if (Prefs.adsEnabled && host.isNotEmpty()) {
+            sheet.row(
+                "Ads on " + host,
+                sub = if (Prefs.adsOffFor(host)) "Off here" else "On here"
+            ) {
+                Prefs.setAdsOffFor(host, !Prefs.adsOffFor(host))
+                currentTab()?.web?.reload()
+            }
+        }
+        sheet.row("Which lists Bab uses", sub = "Third-party lists, their own licence lines") {
+            openSettingsSection("lists")
+        }
+        sheet.show()
+    }
+
+    private fun openSettingsSection(section: String) {
+        val intent = Intent(this, SettingsActivity::class.java)
+        intent.putExtra("open", section)
+        startActivity(intent)
+    }
+
+    /** Translates the page he is on into his own language. */
+    private fun translatePage(url: String) {
+        if (!url.startsWith("http")) {
+            toast("Open a page first.")
+            return
+        }
+        val phone = java.util.Locale.getDefault().language
+        val target = if (phone.isEmpty() || phone == "en") "ar" else phone
+        newTab("https://translate.google.com/translate?sl=auto&tl=" + target + "&u=" + Uri.encode(url))
+    }
+
+    /** The system print screen, where "Save as PDF" lives. */
+    private fun saveAsPdf() {
+        val tab = currentTab() ?: return
+        try {
+            val name = tab.web.title?.ifBlank { null } ?: Urls.host(tab.web.url ?: "").ifBlank { "Bab page" }
+            val manager = getSystemService(Context.PRINT_SERVICE) as PrintManager
+            manager.print(name, tab.web.createPrintDocumentAdapter(name), null)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "opening the print screen", e)
+            toast("Bab could not open the print screen")
+        }
+    }
+
+    /** The text size he picks holds for every page, now and after a restart. */
+    private fun setPageTextSize(percent: Int) {
+        Prefs.textZoom = percent
+        tabs.forEach { it.web.settings.textZoom = Prefs.textZoom }
     }
 
     private fun showMenu() {
@@ -1088,7 +1240,7 @@ class MainActivity : AppCompatActivity() {
             val sub = Urls.prettyReadable(tab.web.url).ifEmpty { "Empty tab" }
             val icon = tab.icon ?: Favicons.cached(this, host) ?: Favicons.letter(host, 48)
             cards.addView(
-                tabCard(label, sub, host, icon, index == current) {
+                tabCard(label, sub, host, icon, index == current, tab.pinned) {
                     selectTab(index)
                     closeTabsSheet()
                 }
@@ -1109,6 +1261,7 @@ class MainActivity : AppCompatActivity() {
         host: String,
         icon: android.graphics.Bitmap?,
         isCurrent: Boolean,
+        isPinned: Boolean,
         onOpen: () -> Unit
     ): LinearLayout {
         val card = LinearLayout(this)
@@ -1147,6 +1300,13 @@ class MainActivity : AppCompatActivity() {
         title.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
         title.textAlignment = View.TEXT_ALIGNMENT_VIEW_END
         header.addView(title, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        if (isPinned) {
+            val pin = ImageView(this)
+            pin.setImageResource(R.drawable.ic_pin)
+            pin.setColorFilter(getColor(R.color.accent))
+            pin.setPadding(dp(6), dp(6), dp(6), dp(6))
+            header.addView(pin, LinearLayout.LayoutParams(dp(20), dp(20)))
+        }
         if (isCurrent) {
             val now = TextView(this)
             now.text = "Now"
@@ -2053,6 +2213,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
         if (tabs.size > 1) {
+            if (currentTab()?.pinned == true) {
+                toast("This tab is pinned. Unpin it in the panel to close it.")
+                return
+            }
             closeTab(current)
             return
         }

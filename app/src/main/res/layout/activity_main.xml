@@ -176,6 +176,15 @@
                 android:tint="@color/text_primary" />
 
             <ImageView
+                android:id="@+id/searchButton"
+                android:layout_width="34dp"
+                android:layout_height="40dp"
+                android:contentDescription="Search"
+                android:padding="7dp"
+                android:src="@drawable/ic_search"
+                android:tint="@color/text_secondary" />
+
+            <ImageView
                 android:id="@+id/siteIcon"
                 android:layout_width="18dp"
                 android:layout_height="18dp"
@@ -188,7 +197,7 @@
                 android:id="@+id/pillTitle"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
-                android:maxWidth="190dp"
+                android:maxWidth="150dp"
                 android:minWidth="60dp"
                 android:ellipsize="middle"
                 android:gravity="center_vertical"

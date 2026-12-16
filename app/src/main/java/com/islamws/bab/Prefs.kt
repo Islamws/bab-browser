@@ -63,6 +63,9 @@ object Prefs {
     /** Sites where he turned blocking off; keyed by host. */
     fun adsOffFor(host: String): Boolean = sp.getStringSet("ads_off", emptySet())?.contains(host) ?: false
 
+    /** Every site he switched the shield off for. */
+    fun adsOffForSet(): Set<String> = HashSet(sp.getStringSet("ads_off", emptySet()) ?: emptySet())
+
     fun setAdsOffFor(host: String, off: Boolean) {
         val now = HashSet(sp.getStringSet("ads_off", emptySet()) ?: emptySet())
         if (off) now.add(host) else now.remove(host)
@@ -121,7 +124,12 @@ object Prefs {
 
     var readerSize: Int
         get() = sp.getInt("reader_size", 18)
-        set(value) = sp.edit().putInt("reader_size", value).apply()
+        set(value) = sp.edit().putInt("reader_size", value.coerceIn(12, 30)).apply()
+
+    /** Page text size in percent, 50 to 200. Every page opens at this size. */
+    var textZoom: Int
+        get() = sp.getInt("text_zoom", 100).coerceIn(50, 200)
+        set(value) = sp.edit().putInt("text_zoom", value.coerceIn(50, 200)).apply()
 
     /** Open tabs are remembered as a newline separated list of URLs. */
     var lastTabs: String

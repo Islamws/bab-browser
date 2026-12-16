@@ -57,6 +57,8 @@ class PrivateActivity : AppCompatActivity() {
         settings.displayZoomControls = false
         settings.mediaPlaybackRequiresUserGesture = true
         settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        // The size he picked holds in a private tab too.
+        settings.textZoom = Prefs.textZoom
         web.setBackgroundColor(Color.parseColor("#121216"))
 
         web.webViewClient = object : WebViewClient() {
