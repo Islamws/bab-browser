@@ -35,6 +35,9 @@ class DownloadService : Service() {
 
     companion object {
         const val ACTION_START = "com.islamws.bab.action.START"
+
+        /** A five minute link on a long file needs a new one every few minutes. */
+        const val MAX_RELINKS = 60
         const val ACTION_PAUSE = "com.islamws.bab.action.PAUSE"
         const val ACTION_RESUME = "com.islamws.bab.action.RESUME"
         const val ACTION_CANCEL = "com.islamws.bab.action.CANCEL"
@@ -148,6 +151,12 @@ class DownloadService : Service() {
     private val jobIdThread = ThreadLocal<Long>()
 
     /** The job this thread is running, or -1 when it is running none. */
+    /** How many fresh addresses a job needed, for the finished row. */
+    private val relinkCount = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+
+    /** Whether the file came down one stream or several. */
+    private val streamCount = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+
     private var runningJob: Long
         get() = jobIdThread.get() ?: -1L
         set(value) {
@@ -214,6 +223,7 @@ class DownloadService : Service() {
     }
 
     private class ThrottledException(val waitSeconds: Long) : Exception("The server asked Bab to slow down")
+
 
     private class NoRangesException : Exception("The server does not serve pieces")
 
@@ -311,7 +321,7 @@ class DownloadService : Service() {
                 }
             }
 
-            else -> ensureRunning()
+            else -> ensureRunning(urgent = id > 0)
         }
         return START_NOT_STICKY
     }
@@ -321,8 +331,11 @@ class DownloadService : Service() {
      * waiting. A thread takes one job at a time and stops when the queue is
      * empty; the service stops itself when the last one is done.
      */
-    private fun ensureRunning() {
-        val allowed = Prefs.maxConcurrent.coerceIn(1, 4)
+    private fun ensureRunning(urgent: Boolean = false) {
+        // A page hands out an address that lives for minutes, so a job that has
+        // just been created cannot wait behind another one: it gets one thread
+        // of its own straight away.
+        val allowed = Prefs.maxConcurrent.coerceIn(1, 4) + if (urgent) 1 else 0
         synchronized(workers) {
             workers.removeAll { !it.isAlive }
             // Only when no thread of ours is alive: a job that is really running
@@ -467,13 +480,22 @@ class DownloadService : Service() {
             }
             return
         }
+        if (!temp.exists() || temp.length() <= 0L) {
+            // An empty file in the gallery looks like his content and is not.
+            db.setJobStatus(job.id, Jobs.FAILED, "Nothing arrived, so nothing was saved")
+            return
+        }
         val uri = publish(job, temp)
         db.setJobTarget(job.id, uri)
         db.setJobProgress(job.id, temp.length(), temp.length())
         db.setJobStatus(
             job.id,
             Jobs.DONE,
-            if (isSoundless()) "Saved without sound: " + (soundlessReason.get() ?: "the sound track could not be joined") else null
+            if (isSoundless()) {
+                "Saved without sound: " + (soundlessReason.get() ?: "the sound track could not be joined")
+            } else {
+                howItCame(job)
+            }
         )
         Prefs.rememberFinished(job.url)
         notifyFinished(job)
@@ -485,11 +507,14 @@ class DownloadService : Service() {
         job: Job,
         temp: File,
         allowSingle: Boolean = true,
-        relinked: Boolean = false
+        relinks: Int = 0
     ): Boolean {
-        val probe = LinkSniffer.probe(job.url, Agents.effective(job.agent), job.cookie)
-        val total = if (job.total > 0) job.total else probe.size
-        if (total <= 0) return downloadWhole(job, temp, retry = !allowSingle)
+        relinkCount[job.id] = relinks
+        // No second probe: the prompt already asked, and the address may live
+        // only minutes. An unknown size is not a reason to wait - the transfer
+        // starts, and the size is learned from the answer when it comes.
+        val total = job.total
+        if (total <= 0) return downloadWhole(job, temp)
 
         // One connection to begin with, whatever he allows: a host that refuses
         // a crowd serves one browser, and a working slow download beats a fast
@@ -558,7 +583,7 @@ class DownloadService : Service() {
                                     throw NoRangesException()
                                 }
                                 if (code !in 200..299) {
-                                    if (code == 403 || code == 401) refused = true
+                                    if (recoverable(code)) refused = true
                                     db.setJobRequest(
                                         job.id,
                                         Urls.encodedRequest(job.url),
@@ -569,7 +594,9 @@ class DownloadService : Service() {
                                             "bytes=$from-${piece.end}"
                                         )
                                     )
-                                    db.setJobStatus(job.id, Jobs.FAILED, "The server answered " + code)
+                                    // A refused or expired address is not a
+                                    // failure while the page can hand out a new
+                                    // one: the row stays on Downloading.
                                     throw RefusedException(code)
                                 }
                                 db.setJobRequest(
@@ -742,36 +769,42 @@ class DownloadService : Service() {
             }
             return downloadFile(job, temp, allowSingle = false)
         }
-        if (refused && !relinked) {
-            // Still refused as one plain browser: ask the page for a new address
-            // once, the way a reload would, and try that before giving up.
-            val fresh = try {
-                Relink.fresh(job.referer, job.url, Agents.effective(job.agent), job.cookie)
-            } catch (e: Throwable) {
-                null
-            }
-            if (fresh != null && fresh != job.url) {
-                val size = try {
-                    LinkSniffer.probe(fresh, Agents.effective(job.agent), job.cookie).size
-                } catch (e: Throwable) {
-                    0L
+        if (refused && relinks < MAX_RELINKS) {
+            // The address lives minutes, not for the whole file: ask the page for
+            // a fresh one and carry on from the byte each piece stopped at.
+            val fresh = freshAddress(job)
+            if (fresh != null) {
+                val sameFile = fresh.second <= 0 || fresh.second == total
+                if (!sameFile) {
+                    // A different file came back: nothing already written fits.
+                    db.saveParts(job.id, emptyList())
+                    try {
+                        temp.delete()
+                    } catch (ignored: Throwable) {
+                        // A half written file is no use.
+                    }
                 }
-                db.setJobUrl(job.id, fresh, size)
                 connections[job.id] = 1
-                db.saveParts(job.id, emptyList())
-                try {
-                    temp.delete()
-                } catch (ignored: Throwable) {
-                    // A half written file is no use.
-                }
-                return downloadFile(job.copy(url = fresh, total = size), temp, allowSingle = false, relinked = true)
+                return downloadFile(
+                    job.copy(url = fresh.first, total = if (sameFile) total else fresh.second),
+                    temp, allowSingle = false, relinks = relinks + 1
+                )
             }
+            db.setJobStatus(
+                job.id, Jobs.FAILED,
+                "The link was refused and the page had no fresh one to offer"
+            )
+            return false
         }
         if (failed) {
             db.setJobStatus(job.id, Jobs.FAILED, "The connection kept dropping")
             return false
         }
-        if (temp.length() < total * 95 / 100) {
+        if (done.get() <= 0L) {
+            db.setJobStatus(job.id, Jobs.FAILED, "Nothing arrived, so there was nothing to save")
+            return false
+        }
+        if (total > 0 && temp.length() < total * 95 / 100) {
             db.setJobStatus(job.id, Jobs.FAILED, "The connection stopped before the end")
             return false
         }
@@ -782,11 +815,15 @@ class DownloadService : Service() {
         job: Job,
         temp: File,
         retry: Boolean = false,
-        relinked: Boolean = false
+        relinks: Int = 0
     ): Boolean {
+        relinkCount[job.id] = relinks
         var connection: HttpURLConnection? = null
+        // What is already on disk is kept: a link that expires mid-file must cost
+        // the next request, not the whole file.
+        val already = if (temp.exists()) temp.length() else 0L
         return try {
-            connection = open(job)
+            connection = open(job, if (already > 0) "bytes=$already-" else null)
             track(connection)
             connection.connect()
             val wholeCode = connection.responseCode
@@ -795,25 +832,13 @@ class DownloadService : Service() {
                     job.id, Urls.encodedRequest(job.url), wholeCode, bodyStart(connection),
                     RequestSummary.of(job.referer, Agents.effective(job.agent), job.cookie, null, attempt(retry))
                 )
-                db.setJobStatus(job.id, Jobs.FAILED, "The server answered " + wholeCode)
-                if ((wholeCode == 403 || wholeCode == 401) && !relinked) {
-                    // The page hands out a fresh signed address each time it is
-                    // loaded. Ask it once, the way a reload would, and try that.
-                    val fresh = try {
-                        Relink.fresh(job.referer, job.url, Agents.effective(job.agent), job.cookie)
-                    } catch (e: Throwable) {
-                        null
-                    }
-                    if (fresh != null && fresh != job.url) {
-                        val size = try {
-                            LinkSniffer.probe(fresh, Agents.effective(job.agent), job.cookie).size
-                        } catch (e: Throwable) {
-                            0L
-                        }
-                        db.setJobUrl(job.id, fresh, size)
-                        return downloadWhole(job.copy(url = fresh, total = size), temp, retry, relinked = true)
+                if (recoverable(wholeCode) && relinks < MAX_RELINKS) {
+                    val fresh = freshAddress(job)
+                    if (fresh != null) {
+                        return downloadWhole(job.copy(url = fresh.first, total = fresh.second), temp, retry, relinks + 1)
                     }
                 }
+                db.setJobStatus(job.id, Jobs.FAILED, "The server answered " + wholeCode)
                 return false
             }
             db.setJobRequest(
@@ -827,8 +852,11 @@ class DownloadService : Service() {
                 )
                 return false
             }
-            var written = 0L
-            temp.outputStream().use { out ->
+            val append = already > 0 && wholeCode == 206
+            val total = learnedTotal(connection, append, already, job.total)
+            if (total > 0 && job.total != total) db.setJobProgress(job.id, if (append) already else 0L, total)
+            var written = if (append) already else 0L
+            java.io.FileOutputStream(temp, append).use { out ->
                 connection.inputStream.use { input ->
                     val buffer = ByteArray(CHUNK)
                     while (!paused() && !cancelled()) {
@@ -837,13 +865,34 @@ class DownloadService : Service() {
                         SpeedLimit.account(read)
                         out.write(buffer, 0, read)
                         written += read
-                        db.setJobProgress(job.id, written, 0)
+                        db.setJobProgress(job.id, written, total)
                         foreground(job.name, speedLine(written, 0, 0))
                     }
                 }
             }
+            if (!paused() && !cancelled() && total > 0 && written < total) {
+                // The connection ended before the end. A link that expired is
+                // the usual reason: ask the page for a new one and carry on.
+                if (relinks < MAX_RELINKS) {
+                    val fresh = freshAddress(job)
+                    if (fresh != null) {
+                        return downloadWhole(job.copy(url = fresh.first, total = total), temp, retry, relinks + 1)
+                    }
+                }
+            }
+            if (!paused() && !cancelled() && written <= 0) {
+                // An answer that carries no bytes is not a saved file.
+                db.setJobStatus(job.id, Jobs.FAILED, "The server sent no file, only an empty answer")
+                return false
+            }
             !paused() && !cancelled()
         } catch (e: Exception) {
+            if (!paused() && !cancelled() && relinks < MAX_RELINKS && temp.exists() && temp.length() > 0) {
+                val fresh = freshAddress(job)
+                if (fresh != null) {
+                    return downloadWhole(job.copy(url = fresh.first, total = job.total), temp, retry, relinks + 1)
+                }
+            }
             false
         } finally {
             connection?.let {
@@ -855,6 +904,69 @@ class DownloadService : Service() {
                 }
             }
         }
+    }
+
+    /**
+     * The size, from whatever the answer carries: Content-Range for a resumed or
+     * ranged answer, Content-Length for a whole one. Zero when it does not say,
+     * which is a normal state and never a reason to stop.
+     */
+    private fun learnedTotal(connection: HttpURLConnection, append: Boolean, already: Long, known: Long): Long {
+        if (known > 0) return known
+        val range = connection.getHeaderField("Content-Range")
+        if (range != null) {
+            val size = range.substringAfterLast('/', "").trim().toLongOrNull() ?: 0L
+            if (size > 0) return size
+        }
+        val length = connection.getHeaderField("Content-Length")?.trim()?.toLongOrNull() ?: 0L
+        if (length > 0) return if (append) already + length else length
+        return 0L
+    }
+
+    /**
+     * A plain account of the transfer, kept on the finished row: one stream or
+     * several, and how many fresh addresses it took. That is what says whether
+     * a download survived on the single connection or on a relink.
+     */
+    private fun howItCame(job: Job): String? {
+        val relinks = relinkCount.remove(job.id) ?: 0
+        val connections = connections[job.id] ?: 0
+        val parts = ArrayList<String>()
+        parts.add(
+            when {
+                connections <= 1 -> "one connection"
+                else -> connections.toString() + " connections"
+            }
+        )
+        if (relinks == 1) parts.add("one fresh address")
+        if (relinks > 1) parts.add(relinks.toString() + " fresh addresses")
+        return parts.joinToString(", ")
+    }
+
+    /** An address that has expired or been refused, rather than a file that is gone. */
+    private fun recoverable(code: Int): Boolean =
+        code == 401 || code == 403 || code == 404 || code == 410
+
+    /**
+     * A fresh address from the page, and the size that comes with it. Kept quiet:
+     * the job stays on Downloading while this happens, because an expiring link
+     * is part of a normal download on this kind of host, not an error.
+     */
+    private fun freshAddress(job: Job): Pair<String, Long>? {
+        val fresh = try {
+            Relink.fresh(job.referer, job.url, Agents.effective(job.agent), job.cookie)
+        } catch (e: Throwable) {
+            null
+        }
+        if (fresh == null || fresh == job.url) return null
+        val size = try {
+            LinkSniffer.probe(fresh, Agents.effective(job.agent), job.cookie).size
+        } catch (e: Throwable) {
+            0L
+        }
+        db.setJobUrl(job.id, fresh, size)
+        db.setJobStatus(job.id, Jobs.RUNNING, null)
+        return fresh to size
     }
 
     /** Which try this was, so the card says whether it was the pieces or the one stream. */

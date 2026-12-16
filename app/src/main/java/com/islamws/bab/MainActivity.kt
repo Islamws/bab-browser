@@ -1861,7 +1861,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun pageCookie(url: String): String? = try {
-        CookieManager.getInstance().getCookie(url)
+        val manager = CookieManager.getInstance()
+        val page = currentTab()?.web?.url
+        val parts = ArrayList<String>()
+        if (!page.isNullOrBlank()) manager.getCookie(page)?.let { parts.add(it) }
+        manager.getCookie(url)?.let { parts.add(it) }
+        val all = parts.joinToString("; ").split("; ")
+            .filter { it.isNotBlank() }
+            .distinctBy { it.substringBefore('=') }
+        if (all.isEmpty()) null else all.joinToString("; ")
     } catch (e: Throwable) {
         null
     }

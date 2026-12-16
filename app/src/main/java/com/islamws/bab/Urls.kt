@@ -240,21 +240,67 @@ object Urls {
     fun readableName(raw: String?): String {
         if (raw == null || raw.isBlank()) return ""
         var name: String = raw
+        // An escape can lose its leading sign on the way to us, which leaves
+        // "D8%AA%D8%B1..." - still an encoded name, so it is put back before
+        // decoding rather than shown to him as it is.
+        if (Regex("^[0-9A-Fa-f]{2}(%[0-9A-Fa-f]{2})+").containsMatchIn(name)) name = "%" + name
         // Some servers encode a name twice, so one pass leaves "%D8%AA..." on
         // disk and the player shows that instead of the name. Decode until it
         // stops changing, a few passes at most.
+        val encoded = name.contains('%')
         for (pass in 0 until 3) {
             if (!name.contains('%')) break
-            val next = try {
-                URLDecoder.decode(name, "UTF-8")
-            } catch (e: Exception) {
-                break
-            }
+            val next = decodeEscapes(name)
             if (next == name) break
             name = next
         }
+        // In an encoded name a plus stands for a space; in a plain one it is a
+        // plus, as in "C++.pdf".
+        if (encoded) name = name.replace('+', ' ')
         return name
     }
+
+    /**
+     * Percent escapes decoded as UTF-8, without touching anything that is not an
+     * escape: a name with a real percent in it ("50%off") is left alone, and a
+     * run that does not decode to real text keeps its original spelling.
+     */
+    fun decodeEscapes(text: String): String {
+        val out = StringBuilder()
+        val bytes = java.io.ByteArrayOutputStream()
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c == '%' && i + 2 < text.length + 0 && i + 2 <= text.length - 1 &&
+                isHex(text[i + 1]) && isHex(text[i + 2])
+            ) {
+                bytes.write(text.substring(i + 1, i + 3).toInt(16))
+                i += 3
+                continue
+            }
+            if (bytes.size() > 0) {
+                out.append(decodeRun(bytes.toByteArray()))
+                bytes.reset()
+            }
+            out.append(c)
+            i++
+        }
+        if (bytes.size() > 0) out.append(decodeRun(bytes.toByteArray()))
+        return out.toString()
+    }
+
+    private fun decodeRun(run: ByteArray): String {
+        val text = String(run, Charsets.UTF_8)
+        // A broken run is not text: keep the bytes as they were spelled.
+        return if (text.contains('\uFFFD')) {
+            run.joinToString("") { String.format("%%%02X", it) }
+        } else {
+            text
+        }
+    }
+
+    private fun isHex(c: Char): Boolean =
+        (c in '0'..'9') || (c in 'a'..'f') || (c in 'A'..'F')
 
     /**
      * What a name should read like on screen. Servers hand over slugs: dashes

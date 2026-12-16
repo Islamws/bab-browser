@@ -237,3 +237,39 @@ class UrlsTest {
         assertTrue(Urls.diskName(null, raw, "video/mp4").contains("[SHOOF.VIP]"))
     }
 }
+
+class NamesStillEncodedTest {
+
+    @org.junit.Test
+    fun arabicNameArrivesReadable() {
+        org.junit.Assert.assertEquals(
+            "ترجمة فيلم",
+            Urls.readableName("%D8%AA%D8%B1%D8%AC%D9%85%D8%A9%20%D9%81%D9%8A%D9%84%D9%85")
+        )
+    }
+
+    @org.junit.Test
+    fun aNameThatLostItsFirstEscapeIsStillDecoded() {
+        org.junit.Assert.assertEquals("ترج", Urls.readableName("D8%AA%D8%B1%D8%AC"))
+    }
+
+    @org.junit.Test
+    fun aNameEncodedTwiceIsDecodedAllTheWay() {
+        org.junit.Assert.assertEquals("ترج", Urls.readableName("%25D8%25AA%25D8%25B1%25D8%25AC"))
+    }
+
+    @org.junit.Test
+    fun aSpaceEscapeBecomesASpace() {
+        org.junit.Assert.assertEquals("report final.pdf", Urls.readableName("report%20final.pdf"))
+    }
+
+    @org.junit.Test
+    fun aRealPercentIsLeftAlone() {
+        org.junit.Assert.assertEquals("50%off.txt", Urls.readableName("50%off.txt"))
+    }
+
+    @org.junit.Test
+    fun plainNamesAreUntouched() {
+        org.junit.Assert.assertEquals("Bab 1.0.59.zip", Urls.readableName("Bab 1.0.59.zip"))
+    }
+}
