@@ -315,6 +315,15 @@ class DownloadsActivity : AppCompatActivity() {
     private fun open(job: Job) {
         try {
             val target = job.target
+            if (target != null && Archives.isArchive(job.name, job.mime)) {
+                // An archive is Bab's own to show: the list inside, extract, install.
+                val intent = Intent(this, ArchiveActivity::class.java)
+                intent.putExtra("name", job.name)
+                intent.putExtra("target", target)
+                intent.putExtra("mime", job.mime)
+                startActivity(intent)
+                return
+            }
             if (target != null && target.startsWith("content://")) {
                 val intent = Intent(Intent.ACTION_VIEW)
                 intent.setDataAndType(Uri.parse(target), job.mime ?: "*/*")

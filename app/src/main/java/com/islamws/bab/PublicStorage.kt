@@ -140,7 +140,7 @@ object PublicStorage {
     }
 
     /** The same, inside the tree he picked: a folder for the archive, then its files. */
-    private fun saveBytesIntoTree(
+    fun saveBytesIntoTree(
         context: Context,
         tree: String,
         subfolder: String,
