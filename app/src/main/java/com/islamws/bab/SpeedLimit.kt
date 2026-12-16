@@ -8,31 +8,40 @@ package com.islamws.bab
  */
 object SpeedLimit {
 
-    private var windowStart = System.currentTimeMillis()
-    private var windowBytes = 0L
+    private var tokens = 0.0
+    private var last = System.currentTimeMillis()
 
     /** Bytes per second he allowed, or 0 for no limit. */
     fun perSecond(): Long = Prefs.maxSpeedKb.toLong() * 1024L
 
-    /** Waits, if needed, so the average stays under the ceiling. */
+    /**
+     * Waits until the bytes just read fit under the ceiling. A bucket refilled
+     * by the clock, so a slow limit holds even though a read is much bigger
+     * than one second's worth of it, and the wait is taken in short steps so a
+     * pause still lands quickly.
+     */
     fun account(bytes: Int) {
         val budget = perSecond()
         if (budget <= 0 || bytes <= 0) return
-        val now = System.currentTimeMillis()
-        synchronized(this) {
-            if (now - windowStart > 1000) {
-                windowStart = now
-                windowBytes = 0
+        var remaining = bytes
+        while (remaining > 0) {
+            var wait: Long
+            synchronized(this) {
+                val now = System.currentTimeMillis()
+                val elapsed = (now - last).coerceAtLeast(0L)
+                tokens = (tokens + elapsed * budget / 1000.0).coerceAtMost(budget.toDouble())
+                last = now
+                val take = minOf(remaining.toDouble(), tokens)
+                tokens -= take
+                remaining -= take.toInt()
+                wait = if (remaining > 0) millisFor(remaining.toLong(), budget) else 0L
             }
-            windowBytes += bytes
-            val allowedMillis = windowBytes * 1000 / budget
-            val spent = now - windowStart
-            if (allowedMillis > spent) {
-                val wait = allowedMillis - spent
+            if (wait > 0) {
                 try {
-                    Thread.sleep(wait.coerceAtMost(250))
+                    Thread.sleep(wait.coerceIn(1L, 200L))
                 } catch (e: InterruptedException) {
                     Thread.currentThread().interrupt()
+                    return
                 }
             }
         }

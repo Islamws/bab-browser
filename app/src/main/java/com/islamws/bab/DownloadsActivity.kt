@@ -73,7 +73,7 @@ class DownloadsActivity : AppCompatActivity() {
         Night.applyBars(this)
             list = findViewById(R.id.list)
             empty = findViewById(R.id.empty)
-            empty?.text = "Nothing downloaded yet. Files Bab saves go to Downloads/Bab on the phone."
+            empty?.text = "Nothing downloaded yet. Files Bab saves go to " + PublicStorage.whereNow(this) + " on the phone."
             findViewById<ImageView>(R.id.back)?.setOnClickListener { finish() }
             findViewById<TextView>(R.id.folder)?.setOnClickListener { openFolderApp() }
             filters = findViewById(R.id.filters)
@@ -136,7 +136,7 @@ class DownloadsActivity : AppCompatActivity() {
         drawFilters(rows)
         empty?.visibility = if (shown.isEmpty()) View.VISIBLE else View.GONE
         empty?.text = if (rows.isEmpty()) {
-            "Nothing downloaded yet. Files Bab saves go to Downloads/Bab on the phone."
+            "Nothing downloaded yet. Files Bab saves go to " + PublicStorage.whereNow(this) + " on the phone."
         } else {
             "Nothing in this filter."
         }
@@ -329,7 +329,7 @@ class DownloadsActivity : AppCompatActivity() {
                 startActivity(intent)
                 return
             }
-            toast("The file is in Downloads/Bab")
+            toast("The file is in " + PublicStorage.whereNow(this))
         } catch (e: Throwable) {
             toast("No app can open that file")
         }
@@ -368,7 +368,7 @@ class DownloadsActivity : AppCompatActivity() {
                 }
                 else -> Unit
             }
-            sheet.rowIcon("Where it went", JobText.location(job), R.drawable.ic_folder) { showPath(job) }
+            sheet.rowIcon("Where it went", JobText.location(job, PublicStorage.whereNow(this)), R.drawable.ic_folder) { showPath(job) }
             sheet.rowIcon("Copy the link", null, R.drawable.ic_copy) { copy(job.url) }
             if (!done) {
                 sheet.rowIcon("Cancel this download", null, R.drawable.ic_close) {
@@ -398,8 +398,8 @@ class DownloadsActivity : AppCompatActivity() {
     private fun showPath(job: Job) {
         try {
             val sheet = Panel.sheet(this).title("Where it went")
-            sheet.row(JobText.location(job), sub = if (job.target == null) null else "Tap to copy") {
-                copy(JobText.location(job))
+            sheet.row(JobText.location(job, PublicStorage.whereNow(this)), sub = if (job.target == null) null else "Tap to copy") {
+                copy(JobText.location(job, PublicStorage.whereNow(this)))
             }
             sheet.show()
         } catch (e: Throwable) {
@@ -421,7 +421,7 @@ class DownloadsActivity : AppCompatActivity() {
                     intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 else -> {
-                    toast("The file is in Downloads/Bab")
+                    toast("The file is in " + PublicStorage.whereNow(this))
                     return
                 }
             }

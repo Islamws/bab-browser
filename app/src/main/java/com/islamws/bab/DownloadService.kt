@@ -334,7 +334,7 @@ class DownloadService : Service() {
             return
         }
         if (!ok) {
-            if (job.status != Jobs.FAILED) {
+            if (db.job(job.id)?.status != Jobs.FAILED) {
                 db.setJobStatus(job.id, Jobs.FAILED, "The server did not send the file")
             }
             return
@@ -411,7 +411,6 @@ class DownloadService : Service() {
                                 val buffer = ByteArray(CHUNK)
                                 while (!paused && !cancelled) {
                                     val read = input.read(buffer)
-                        if (read > 0) SpeedLimit.account(read)
                                     if (read > 0) SpeedLimit.account(read)
                                     if (read <= 0) break
                                     synchronized(lock) {
@@ -478,8 +477,15 @@ class DownloadService : Service() {
             temp.delete()
             return downloadWhole(job, temp)
         }
-        if (failed) return false
-        return temp.length() >= total * 95 / 100
+        if (failed) {
+            db.setJobStatus(job.id, Jobs.FAILED, "The connection kept dropping")
+            return false
+        }
+        if (temp.length() < total * 95 / 100) {
+            db.setJobStatus(job.id, Jobs.FAILED, "The connection stopped before the end")
+            return false
+        }
+        return true
     }
 
     /** A file whose size the server will not tell us: one stream, no resume. */
@@ -501,6 +507,7 @@ class DownloadService : Service() {
                     while (!paused && !cancelled) {
                         val read = input.read(buffer)
                         if (read <= 0) break
+                        SpeedLimit.account(read)
                         out.write(buffer, 0, read)
                         written += read
                         db.setJobProgress(job.id, written, 0)
@@ -595,7 +602,15 @@ class DownloadService : Service() {
                 try {
                     connection.connect()
                     if (connection.responseCode !in 200..299) return false
-                    connection.inputStream.use { it.copyTo(out, CHUNK) }
+                    connection.inputStream.use { input ->
+                        val buffer = ByteArray(CHUNK)
+                        while (!paused && !cancelled) {
+                            val read = input.read(buffer)
+                            if (read <= 0) break
+                            SpeedLimit.account(read)
+                            out.write(buffer, 0, read)
+                        }
+                    }
                 } finally {
                     live.remove(connection)
                     try {
@@ -726,7 +741,7 @@ class DownloadService : Service() {
         val notification = NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download_done)
             .setContentTitle(job.name)
-            .setContentText("Saved to Downloads/Bab")
+            .setContentText("Saved to " + PublicStorage.whereNow(this))
             .setAutoCancel(true)
             .setContentIntent(
                 PendingIntent.getActivity(
@@ -774,13 +789,17 @@ class DownloadService : Service() {
     private fun summaryIfBusy() {
         try {
             val running = db.jobs().filter { it.status == Jobs.RUNNING }
-            if (running.size < 2) return
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (running.size < 2) {
+                // One download left, or none: its own notification says enough.
+                manager.cancel(NOTIFICATION_ID + 2)
+                return
+            }
             val total = running.sumOf { it.total.coerceAtLeast(0) }
             val done = running.sumOf { it.done }
             val text = running.size.toString() + " downloads" +
                 if (total > 0) "   ·   " + (done * 100 / total) + "%" else ""
             val notification = build("Bab is downloading", text, 0, 0, true)
-            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             manager.notify(NOTIFICATION_ID + 2, notification)
         } catch (e: Throwable) {
             CrashLog.record(this, "showing the download summary", e)

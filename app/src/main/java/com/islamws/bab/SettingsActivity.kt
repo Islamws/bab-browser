@@ -121,7 +121,7 @@ class SettingsActivity : AppCompatActivity() {
         ) { chooseSpeed() }
         row(
             "Save downloads in",
-            if (Prefs.saveFolder.isEmpty()) PublicStorage.where() else "The folder you picked"
+            PublicStorage.whereNow(this)
         ) { chooseFolder() }
         row("Update ad lists", "Fetched now, not shipped with the app") { updateLists() }
         row("Which lists Bab uses", "Third-party lists, their own licence lines") { showLists() }

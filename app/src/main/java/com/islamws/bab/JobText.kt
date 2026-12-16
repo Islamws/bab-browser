@@ -114,11 +114,11 @@ object JobText {
     }
 
     /** Where the file is, in words he can act on. */
-    fun location(job: Job): String {
+    fun location(job: Job, where: String = "Downloads/Bab"): String {
         val target = job.target
         return when {
             target == null -> "Not saved yet"
-            target.startsWith("content://") -> "Downloads/Bab/" + Urls.readableName(job.name)
+            target.startsWith("content://") -> where + "/" + Urls.readableName(job.name)
             target.contains("/Android/data/") -> "Bab's own folder, other apps cannot see it: " + target
             else -> target
         }

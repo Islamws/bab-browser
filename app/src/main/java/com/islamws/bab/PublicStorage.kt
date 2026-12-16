@@ -2,6 +2,8 @@ package com.islamws.bab
 
 import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
+import android.provider.DocumentsContract
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -21,6 +23,20 @@ object PublicStorage {
 
     /** Where a file should end up, in words. */
     fun where(): String = "Downloads/" + FOLDER
+
+    /** Where a file goes now: the folder he picked, or Downloads/Bab. */
+    fun whereNow(context: Context): String {
+        val chosen = Prefs.saveFolder
+        if (chosen.isEmpty()) return where()
+        val name = try {
+            DocumentsContract.getTreeDocumentId(Uri.parse(chosen))
+                .substringAfterLast(':')
+                .substringAfterLast('/')
+        } catch (e: Throwable) {
+            ""
+        }
+        return if (name.isEmpty()) "the folder you picked" else name
+    }
 
     /** Publishes a finished file into the public Downloads folder, or the folder he picked. */
     fun save(context: Context, source: File, name: String, mime: String?): String? {
