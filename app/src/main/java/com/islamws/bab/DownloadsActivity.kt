@@ -610,20 +610,18 @@ class DownloadsActivity : AppCompatActivity() {
     }
 
     /**
-     * A pasted address, or a whole list of them, without opening the page first.
-     * The sheet says what it understood before a single request goes out, and one
-     * bad line never fails the rest.
+     * Everything a download needs, in one sheet over the list: the address, the
+     * page it came from, the name it will take, the room there is for it, where
+     * it will land, and whether to wait for Wi-Fi.
+     *
+     * It is the same glass panel as every other sheet in the app, so the page
+     * behind it stays visible through it.
      */
     private fun addLinkSheet() {
         val sheet = Panel.sheet(this)
-        sheet.title("Add a link")
-        val field = android.widget.EditText(this)
-        field.hint = "Paste one address, or several, one per line"
-        field.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
-        field.setMinLines(3)
-        field.setMaxLines(6)
-        field.setPadding(dp(6), dp(10), dp(6), dp(10))
-        field.setTextColor(getColor(R.color.text_primary))
+        sheet.title("Download file")
+
+        val field = field("Paste one address, or several, one per line", 2)
         try {
             val clip = getSystemService(android.content.ClipboardManager::class.java)
                 ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
@@ -632,11 +630,94 @@ class DownloadsActivity : AppCompatActivity() {
             // Nothing on the clipboard is not a problem.
         }
         sheet.view(field)
+        sheet.view(
+            actions(
+                "Paste" to {
+                    try {
+                        val clip = getSystemService(android.content.ClipboardManager::class.java)
+                            ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+                        if (clip.isNullOrBlank()) toast("Nothing to paste") else field.setText(clip)
+                    } catch (e: Throwable) {
+                        toast("Nothing to paste")
+                    }
+                },
+                "Copy" to {
+                    try {
+                        getSystemService(android.content.ClipboardManager::class.java)
+                            ?.setPrimaryClip(ClipData.newPlainText("link", field.text?.toString().orEmpty()))
+                        toast("Copied")
+                    } catch (e: Throwable) {
+                        toast("Could not copy")
+                    }
+                },
+                "Share" to {
+                    val text = field.text?.toString().orEmpty()
+                    if (text.isBlank()) {
+                        toast("Nothing to share")
+                    } else {
+                        try {
+                            startActivity(
+                                Intent.createChooser(
+                                    Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text),
+                                    "Share the link"
+                                )
+                            )
+                        } catch (e: Throwable) {
+                            toast("Nothing answered")
+                        }
+                    }
+                }
+            )
+        )
+
         val understood = TextView(this)
-        understood.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+        understood.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         understood.setTextColor(getColor(R.color.text_secondary))
-        understood.setPadding(dp(6), dp(8), dp(6), dp(4))
+        understood.setPadding(dp(18), dp(6), dp(18), dp(4))
         sheet.view(understood)
+
+        // The page he started from: the referer a hotlink-protected server asks
+        // for, and the same one the downloader already sends.
+        sheet.view(caption("Download/Referrer page link"))
+        val referrer = field("Leave empty if not sure", 1)
+        sheet.view(referrer)
+
+        sheet.view(caption("Save as"))
+        val nameRow = LinearLayout(this)
+        nameRow.orientation = LinearLayout.HORIZONTAL
+        val name = field("File name", 1)
+        val ending = field("Extension", 1)
+        nameRow.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f))
+        nameRow.addView(ending, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        sheet.view(nameRow)
+
+        val sizeLine = TextView(this)
+        sizeLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        sizeLine.setTextColor(getColor(R.color.text_secondary))
+        sizeLine.setPadding(dp(18), dp(10), dp(18), dp(6))
+        sheet.view(sizeLine)
+
+        val folderLine = TextView(this)
+        folderLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        folderLine.setTextColor(getColor(R.color.text_primary))
+        folderLine.setPadding(dp(18), dp(6), dp(18), dp(6))
+        folderLine.text = "Saving to: " + folderPath()
+        sheet.view(folderLine)
+        sheet.row("Change the save location", sub = "Pick a folder on this phone") {
+            try {
+                pickSaveFolder.launch(null)
+            } catch (e: Throwable) {
+                toast("No folder picker answered")
+            }
+        }
+
+        val wifi = android.widget.CheckBox(this)
+        wifi.text = "Wi-Fi only"
+        wifi.isChecked = Prefs.wifiOnly
+        wifi.setTextColor(getColor(R.color.text_primary))
+        wifi.setPadding(dp(14), dp(8), dp(14), dp(8))
+        wifi.setOnCheckedChangeListener { _, checked -> Prefs.wifiOnly = checked }
+        sheet.view(wifi)
 
         val known = try {
             (db?.jobs()?.map { it.url } ?: emptyList()) + Prefs.lastTabs.split("\n")
@@ -644,41 +725,180 @@ class DownloadsActivity : AppCompatActivity() {
             emptyList()
         }
         fun read() = PasteLinks.read(field.text?.toString(), known)
-        fun refresh() {
+
+        // One address can be measured before it starts; a batch cannot, and says
+        // nothing rather than guessing.
+        fun measure() {
             val found = read()
-            understood.text = if (found.links.isEmpty()) {
-                "Nothing to queue yet"
-            } else {
-                PasteLinks.summary(found) + "\n" + found.links.take(4).joinToString("\n") { url ->
-                    Urls.displayName(Urls.fileNameFrom(url, null, null), Urls.host(url))
+            val single = found.links.singleOrNull()
+            sizeLine.text = storageLine(0)
+            if (single == null) return
+            val agent = Prefs.pageAgent.takeIf { it.isNotBlank() }
+            Thread {
+                val size = try {
+                    LinkSniffer.probe(single, agent).size
+                } catch (e: Throwable) {
+                    0L
                 }
+                if (size > 0) runOnUiThread { sizeLine.text = storageLine(size) }
+            }.start()
+        }
+
+        fun fillNames() {
+            val found = read()
+            val single = found.links.singleOrNull()
+            // A name belongs to one file: a batch keeps each link's own name.
+            nameRow.visibility = if (single == null && found.links.size > 1) View.GONE else View.VISIBLE
+            if (single != null) {
+                val suggested = Urls.fileNameFrom(single, null, null)
+                name.setText(suggested.substringBeforeLast('.', suggested))
+                ending.setText(suggested.substringAfterLast('.', ""))
             }
         }
+
+        var typed = 0L
         field.addTextChangedListener(object : android.text.TextWatcher {
-            override fun afterTextChanged(text: android.text.Editable?) = refresh()
+            override fun afterTextChanged(text: android.text.Editable?) {
+                val found = read()
+                understood.text = if (found.links.isEmpty()) {
+                    "Nothing to add yet"
+                } else {
+                    PasteLinks.summary(found) + "\n" + found.links.take(4).joinToString("\n") { url ->
+                        Urls.displayName(Urls.fileNameFrom(url, null, null), Urls.host(url))
+                    }
+                }
+                // A name and a size are only worth asking about once he stops
+                // typing, so a half-typed address is never measured.
+                typed++
+                val mine = typed
+                Handler(Looper.getMainLooper()).postDelayed({
+                    if (mine == typed) {
+                        fillNames()
+                        measure()
+                    }
+                }, 600)
+            }
             override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
             override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
         })
-        refresh()
+        understood.text = "Nothing to add yet"
+        fillNames()
+        measure()
 
-        sheet.row("Queue them") {
+        sheet.row("Add") {
             val found = read()
             if (found.links.isEmpty()) {
-                toast("Nothing to queue")
+                toast("Nothing to add")
                 return@row
             }
-            queueLinks(found.links)
+            val single = found.links.singleOrNull()
+            val typedName = if (single != null) {
+                SaveAs.name(name.text?.toString(), ending.text?.toString())
+            } else {
+                null
+            }
+            queueLinks(found.links, referrer.text?.toString()?.trim(), typedName)
             sheet.dismiss()
         }
+        sheet.row("Cancel") { sheet.dismiss() }
         sheet.show()
     }
+
+    /** A plain text box in the sheet's own hand. */
+    private fun field(hint: String, lines: Int): android.widget.EditText {
+        val edit = android.widget.EditText(this)
+        edit.hint = hint
+        edit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        edit.setMinLines(lines)
+        edit.setMaxLines(lines + 2)
+        edit.setPadding(dp(18), dp(8), dp(18), dp(8))
+        edit.setTextColor(getColor(R.color.text_primary))
+        edit.setHintTextColor(getColor(R.color.text_secondary))
+        return edit
+    }
+
+    /** A quiet heading over a field. */
+    private fun caption(text: String): TextView {
+        val label = TextView(this)
+        label.text = text
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        label.setTextColor(getColor(R.color.text_secondary))
+        label.setPadding(dp(18), dp(10), dp(18), 0)
+        return label
+    }
+
+    /** The small actions beside the address field. */
+    private fun actions(vararg pairs: Pair<String, () -> Unit>): LinearLayout {
+        val row = LinearLayout(this)
+        row.orientation = LinearLayout.HORIZONTAL
+        row.setPadding(dp(12), dp(2), dp(12), dp(2))
+        pairs.forEach { (label, run) ->
+            val button = TextView(this)
+            button.text = label
+            button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            button.setTextColor(getColor(R.color.accent))
+            button.gravity = Gravity.CENTER
+            button.setPadding(dp(8), dp(10), dp(8), dp(10))
+            val touch = TypedValue()
+            theme.resolveAttribute(android.R.attr.selectableItemBackground, touch, true)
+            button.setBackgroundResource(touch.resourceId)
+            button.setOnClickListener { run() }
+            row.addView(button)
+        }
+        return row
+    }
+
+    /** The room there is, and how much of it is free, with the file's own size when known. */
+    private fun storageLine(estimate: Long): String {
+        val free: Long
+        val total: Long
+        try {
+            val stat = android.os.StatFs(android.os.Environment.getExternalStorageDirectory().absolutePath)
+            free = stat.availableBytes
+            total = stat.totalBytes
+        } catch (e: Throwable) {
+            return if (estimate > 0) "The file is about " + JobText.size(estimate) else "Storage: unknown"
+        }
+        if (total <= 0) return if (estimate > 0) "The file is about " + JobText.size(estimate) else "Storage: unknown"
+        val share = free * 100 / total
+        val base = "Storage: " + JobText.size(free) + " free of " + JobText.size(total) + " (" + share + "% free)"
+        return if (estimate > 0) base + "\nThe file is about " + JobText.size(estimate) else base
+    }
+
+    /** Where a finished file will land, in words he can act on. */
+    private fun folderPath(): String {
+        val chosen = Prefs.saveFolder
+        if (chosen.isEmpty()) return "Downloads/Bab, in the folder for the file's kind"
+        return try {
+            val uri = Uri.parse(chosen)
+            android.provider.DocumentsContract.getTreeDocumentId(uri) ?: chosen
+        } catch (e: Throwable) {
+            chosen
+        }
+    }
+
+    private val pickSaveFolder =
+        registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
+            if (uri != null) {
+                try {
+                    contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    )
+                } catch (e: Throwable) {
+                    CrashLog.record(this, "keeping the chosen folder", e)
+                }
+                Prefs.saveFolder = uri.toString()
+                toast("Downloads go to the folder you picked")
+            }
+        }
 
     /**
      * Each address is queued on its own: a file goes straight to the downloader,
      * a page goes through the same sniffer the browser uses, and a page with
      * nothing on it says so on its own line instead of failing the paste.
      */
-    private fun queueLinks(links: List<String>) {
+    private fun queueLinks(links: List<String>, referer: String? = null, name: String? = null) {
         // The name the last page was loaded with, so a pasted link is asked for
         // the way the browser would ask.
         val agent = Prefs.pageAgent.takeIf { it.isNotBlank() }
@@ -689,11 +909,11 @@ class DownloadsActivity : AppCompatActivity() {
             if (posts.size > 1) toast("TikTok links are chosen one at a time")
             tiktokSheet(posts.first())
             links.filter { !TikTok.isPost(it) }.takeIf { it.isNotEmpty() }?.let { rest ->
-                queueFiles(rest, agent)
+                queueFiles(rest, agent, referer, name)
             }
             return
         }
-        queueFiles(links, agent)
+        queueFiles(links, agent, referer, name)
     }
 
     /** The posts whose choices are being read, so a slow page cannot double up. */
@@ -813,14 +1033,16 @@ class DownloadsActivity : AppCompatActivity() {
         toast(trouble ?: TikTokAsk.said(option, post.photos.size))
     }
 
-    private fun queueFiles(links: List<String>, agent: String?) {
+    private fun queueFiles(links: List<String>, agent: String?, referer: String? = null, typedName: String? = null) {
         var queued = 0
         var failed = 0
         links.forEach { url ->
             try {
                 if (LinkSniffer.isDownloadable(url) || LinkSniffer.isStream(url)) {
-                    val name = Urls.fileNameFrom(url, null, null)
-                    DownloadService.enqueue(this, url, name, null, 0, agent = agent)
+                    // His own name when he typed one, otherwise the one the
+                    // address suggests.
+                    val name = typedName ?: Urls.fileNameFrom(url, null, null)
+                    DownloadService.enqueue(this, url, name, null, 0, referer, agent)
                     queued++
                 } else {
                     val found = PageLinks.find(url, agent)
@@ -828,7 +1050,7 @@ class DownloadsActivity : AppCompatActivity() {
                         failed++
                     } else {
                         DownloadService.enqueue(
-                            this, found, Urls.fileNameFrom(found, null, null), null, 0, agent = agent
+                            this, found, typedName ?: Urls.fileNameFrom(found, null, null), null, 0, referer, agent
                         )
                         queued++
                     }
