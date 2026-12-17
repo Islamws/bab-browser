@@ -12,8 +12,9 @@ class ShadeLinesTest {
         status: String,
         done: Long = 0,
         total: Long = 0,
-        error: String? = null
-    ) = Job(id, "https://a.example/x", name, "video/mp4", total, done, status, error, null, 0)
+        error: String? = null,
+        updated: Long = 0
+    ) = Job(id, "https://a.example/x", name, "video/mp4", total, done, status, error, null, 0, updated = updated)
 
     @Test
     fun aFinishedLineReadsLikeHisReference() {
@@ -64,6 +65,51 @@ class ShadeLinesTest {
         // two endings.
         assertEquals("failed.mp4", lines[1].name)
         assertEquals("done.mp4", lines.last().name)
+    }
+
+    @Test
+    fun aFinishedLineNeverReadsZero() {
+        // The row was left holding a zero counter when the file was handed on;
+        // a whole file must not be called 0%.
+        val right = ShadeLines.right(job(6, "bab-1.0.84.zip", Jobs.DONE, 0, 2_700_000))
+        assertTrue(right, right.contains("100%"))
+        assertTrue(right, !right.startsWith("0%"))
+        assertTrue(right, right.contains("Completed"))
+        // A finished job with no size at all says nothing about a percentage
+        // rather than inventing one.
+        val unknown = ShadeLines.right(job(7, "mystery", Jobs.DONE, 0, 0))
+        assertTrue(unknown, !unknown.contains("%"))
+        assertTrue(unknown, unknown.contains("Completed"))
+    }
+
+    @Test
+    fun onlyTheLastFinishedDownloadIsShown() {
+        val jobs = (1..6).map { job(it.toLong(), "file" + it + ".zip", Jobs.DONE, 100, 100, updated = it * 1000L) }
+        val shown = ShadeLines.shown(jobs)
+        assertEquals(1, shown.size)
+        assertEquals("file6.zip", shown.single().name)
+        val (lines, more) = ShadeLines.lines(jobs)
+        assertEquals(1, lines.size)
+        assertEquals(0, more)
+        assertEquals("One download finished", ShadeLines.title(jobs))
+    }
+
+    @Test
+    fun failuresAndWhatIsMovingAreAllKept() {
+        val jobs = listOf(
+            job(1, "moving.mp4", Jobs.RUNNING, 5, 10, updated = 10),
+            job(2, "failed-a.mp4", Jobs.FAILED, 5, 10, "404", updated = 20),
+            job(3, "failed-b.mp4", Jobs.FAILED, 5, 10, "403", updated = 30),
+            job(4, "old-done.zip", Jobs.DONE, 100, 100, updated = 40),
+            job(5, "new-done.zip", Jobs.DONE, 100, 100, updated = 50)
+        )
+        val shown = ShadeLines.shown(jobs)
+        assertEquals(4, shown.size)
+        assertTrue(shown.any { it.name == "moving.mp4" })
+        assertTrue(shown.any { it.name == "failed-a.mp4" })
+        assertTrue(shown.any { it.name == "failed-b.mp4" })
+        assertTrue(shown.any { it.name == "new-done.zip" })
+        assertTrue(shown.none { it.name == "old-done.zip" })
     }
 
     @Test

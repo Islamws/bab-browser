@@ -589,10 +589,13 @@ class DownloadService : Service() {
                 return
             }
             val name = Urls.withEnding(job.name, "m4a")
+            // Measured before the file is handed on: saving it takes the file
+            // away, and a row that reads its length afterwards reads zero.
+            val finished = sound.length()
             db.setJobNameMime(job.id, name, "audio/mp4")
             val uri = publish(job.copy(name = name, mime = "audio/mp4"), sound)
             db.setJobTarget(job.id, uri)
-            db.setJobProgress(job.id, sound.length(), sound.length())
+            db.setJobProgress(job.id, finished, finished)
             db.setJobStatus(job.id, Jobs.DONE, howItCame(job))
             // The address is not remembered as a finished file: what he saved is
             // the sound out of it, so the film itself is still his to download.
@@ -610,9 +613,13 @@ class DownloadService : Service() {
         } else {
             job
         }
+        // Measured before the file is handed on: saving it takes the file away,
+        // and a row that reads its length afterwards reads zero, which is how a
+        // finished download came to say "0% | Completed".
+        val finished = temp.length()
         val uri = publish(saved, temp)
         db.setJobTarget(job.id, uri)
-        db.setJobProgress(job.id, temp.length(), temp.length())
+        db.setJobProgress(job.id, finished, finished)
         db.setJobStatus(
             job.id,
             Jobs.DONE,

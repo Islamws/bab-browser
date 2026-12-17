@@ -341,7 +341,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         try {
             readableDatabase.rawQuery(
                 "SELECT id, url, name, mime, total, done, status, error, target, created, " +
-                    "referer, agent, cookie, sent_url, status_code, body_snippet, req_headers, page_agent, mint, remux FROM jobs " +
+                    "referer, agent, cookie, sent_url, status_code, body_snippet, req_headers, page_agent, mint, remux, " +
+                    "updated FROM jobs " +
                     "ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, created DESC",
                 null
             ).use { c ->
@@ -353,7 +354,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
                             c.getString(7), c.getString(8), c.getLong(9),
                             c.getString(10), c.getString(11), c.getString(12),
                             c.getString(13), c.getInt(14), c.getString(15), c.getString(16), c.getString(17), c.getString(18),
-                            c.getString(19)
+                            c.getString(19), c.getLong(20)
                         )
                     )
                 }

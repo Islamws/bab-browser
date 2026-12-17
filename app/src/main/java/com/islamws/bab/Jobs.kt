@@ -36,7 +36,9 @@ data class Job(
     /** How the address in use was minted, in words. */
     val mint: String? = null,
     /** What to do with the file once it arrives: [Remux.SOUND] keeps only the sound. */
-    val remux: String? = null
+    val remux: String? = null,
+    /** When the row last changed: the newest finish is the one the shade shows. */
+    val updated: Long = 0
 )
 
 data class Part(val idx: Int, val start: Long, val end: Long, val done: Long)

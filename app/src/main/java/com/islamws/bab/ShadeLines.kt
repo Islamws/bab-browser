@@ -4,8 +4,12 @@ package com.islamws.bab
  * The one download notification, as lines.
  *
  * One row per job: the name on the left, and on the right the percentage, the
- * size and a word for what it is doing. A long list shows the first few and says
- * how many more there are, rather than growing until the shade is useless.
+ * size and a word for what it is doing.
+ *
+ * What it shows is chosen rather than everything: whatever is moving or waiting,
+ * every failure, and only the download that finished last. A finished download
+ * is news, not a history - the list in the app is where the history lives - so
+ * completed lines never pile up in the shade.
  */
 object ShadeLines {
 
@@ -25,26 +29,43 @@ object ShadeLines {
     /** "100% | 2.7 MB | Completed" */
     fun right(job: Job): String {
         val parts = ArrayList<String>()
-        val percent = Progress.percent(job.done, job.total)
+        // A finished file is whole, whatever counter the row was left holding:
+        // "0% | Completed" is a lie the shade has no business telling.
+        val percent = when {
+            job.status == Jobs.DONE -> if (job.total > 0 || job.done > 0) 100 else -1
+            else -> Progress.percent(job.done, job.total)
+        }
         if (percent >= 0) {
             parts.add(percent.toString() + "%")
         } else if (job.done > 0) {
             parts.add(JobText.size(job.done))
         }
-        val size = if (job.total > 0) job.total else job.done
+        val size = maxOf(job.total, job.done)
         if (size > 0) parts.add(JobText.size(size))
         parts.add(word(job))
         return parts.joinToString(" | ")
     }
 
+    /**
+     * What the shade is about: everything moving or waiting, every failure, and
+     * the one download that finished last. Nothing else - a list of twelve
+     * finished files is history, and history belongs in the app.
+     */
+    fun shown(jobs: List<Job>): List<Job> {
+        val moving = jobs.filter { it.status != Jobs.DONE && it.status != Jobs.FAILED }
+        val failed = jobs.filter { it.status == Jobs.FAILED }
+        val last = jobs.filter { it.status == Jobs.DONE }.maxByOrNull { it.updated }
+        return moving + failed + listOfNotNull(last)
+    }
+
     /** The lines to show, and how many were left out. */
     fun lines(jobs: List<Job>, max: Int = SHOWN): Pair<List<Line>, Int> {
         if (jobs.isEmpty()) return emptyList<Line>() to 0
-        val ordered = jobs.sortedWith(
+        val ordered = shown(jobs).sortedWith(
             compareBy<Job> { rank(it) }.thenByDescending { it.id }
         )
-        val shown = ordered.take(max).map { Line(it.name, right(it), Progress.percent(it.done, it.total)) }
-        return shown to (ordered.size - shown.size)
+        val cut = ordered.take(max).map { Line(it.name, right(it), Progress.percent(it.done, it.total)) }
+        return cut to (ordered.size - cut.size)
     }
 
     /** What he cares about first: what is moving, then what is waiting, then endings. */
@@ -57,9 +78,10 @@ object ShadeLines {
     }
 
     fun title(jobs: List<Job>): String {
-        val running = jobs.count { it.status == Jobs.RUNNING }
-        val done = jobs.count { it.status == Jobs.DONE }
-        val failed = jobs.count { it.status == Jobs.FAILED }
+        val shown = shown(jobs)
+        val running = shown.count { it.status == Jobs.RUNNING }
+        val done = shown.count { it.status == Jobs.DONE }
+        val failed = shown.count { it.status == Jobs.FAILED }
         return when {
             running > 0 -> if (running == 1) "Downloading 1 file" else "Downloading " + running + " files"
             failed > 0 && done > 0 -> done.toString() + " finished, " + failed + " failed"
