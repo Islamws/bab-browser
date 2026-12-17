@@ -20,6 +20,13 @@ import android.webkit.WebViewClient
  * produces is exchanged for a token. All of that happens inside this hidden
  * page, and what comes back to the app is the sound's address and its name.
  *
+ * No single player answers for every video: the one that answers with plain
+ * addresses refuses some of them outright, and another answers where it will
+ * not. So the video is asked of several players in turn, and the first one that
+ * names a sound with an address wins. When none does, every player's own answer
+ * comes back with the result, so the row can say what YouTube actually said
+ * rather than one flat "not available".
+ *
  * The view is never seen. It is attached to the window for the length of one
  * read - a detached WebView does not reliably run scripts - and thrown away
  * afterwards.
@@ -27,13 +34,22 @@ import android.webkit.WebViewClient
 object YouTubeWeb {
 
     /** How long one read may take before it is called off. The page's own work is the slow part. */
-    private const val LIMIT = 60000L
+    private const val LIMIT = 90000L
 
     /** How often the page is asked whether it has an answer yet. */
     private const val STEP = 400L
 
+    /** One player's answer, kept so the row can say which player said what. */
+    class Attempt(val client: String, val status: String, val reason: String)
+
     /** What one read found: the sound, or the step it stopped at and why. */
-    class Look(val sound: YouTube.Sound?, val step: String, val problem: String?, val page: String)
+    class Look(
+        val sound: YouTube.Sound?,
+        val step: String,
+        val problem: String?,
+        val page: String,
+        val tried: List<Attempt> = emptyList()
+    )
 
     /**
      * Reads the sound of this video. The answer arrives on the main thread, and
@@ -75,6 +91,14 @@ object YouTubeWeb {
                 val page = MiniJson.text(state?.get("page")).orEmpty()
                 if (MiniJson.text(state?.get("state")) == "done") {
                     val problem = MiniJson.text(state?.get("problem"))
+                    val tried = MiniJson.list(state?.get("tried")).mapNotNull { row ->
+                        val one = row as? Map<*, *> ?: return@mapNotNull null
+                        Attempt(
+                            MiniJson.text(one["client"]).orEmpty(),
+                            MiniJson.text(one["status"]).orEmpty(),
+                            MiniJson.text(one["reason"]).orEmpty()
+                        )
+                    }
                     val sound = (state?.get("sound") as? Map<*, *>)?.let { found ->
                         val url = MiniJson.text(found["url"])
                         if (url.isNullOrBlank()) null else YouTube.Sound(
@@ -86,7 +110,7 @@ object YouTubeWeb {
                             MiniJson.number(found["seconds"])?.toInt() ?: 0
                         )
                     }
-                    finish(Look(sound, step, problem, page))
+                    finish(Look(sound, step, problem, page, tried))
                     return@evaluateJavascript
                 }
                 main.postDelayed({ poll(target) }, STEP)
@@ -152,26 +176,45 @@ object YouTubeWeb {
     /**
      * The whole read, run inside YouTube's own page.
      *
-     * In order: the page's challenge program is taken from a fresh copy of the
-     * page, loaded through a policy the page allows, and run; the proof it
-     * returns is exchanged for a twelve-hour integrity token; a proof for this
-     * video is minted from that token without another round trip; and the player
-     * is asked for the video as the client that answers with plain addresses.
+     * In order: the visitor the page is known by (asked for directly when the
+     * page does not carry one), the page's challenge program taken from a fresh
+     * copy of the page, loaded through a policy the page allows, and run; the
+     * proof it returns exchanged for a twelve-hour integrity token; a proof for
+     * this video minted from that token without another round trip; and the
+     * player asked for the video as each player in turn until one names a sound
+     * with an address.
      *
-     * Every step writes itself down, so a read that stops says where it stopped.
+     * Every step and every player's answer writes itself down, so a read that
+     * stops says exactly where it stopped and what YouTube said.
      */
     private val SCRIPT = """
 (function(){
   if (window.__babYt) return "started";
-  var out = window.__babYt = {state:"running", step:"page", page:(document.title||"").slice(0,120)};
+  var out = window.__babYt = {state:"running", step:"page", page:(document.title||"").slice(0,120), tried:[]};
   var vid = "__VID__";
+  var key = (window.ytcfg && ytcfg.get && ytcfg.get("INNERTUBE_API_KEY")) || "AIzaSyAO_FJ2SlqU8Q4STEHLGCilw_Y9_11qcW8";
+  var ver = (window.ytcfg && ytcfg.get && ytcfg.get("INNERTUBE_CLIENT_VERSION")) || "2.20241202.07.00";
   function stop(step, e){
     out.state = "done";
     out.step = step;
     out.problem = String((e && (e.message || e)) || "failed").slice(0, 220);
   }
+  function visitor(){
+    var known = (window.ytcfg && ytcfg.get) ? ytcfg.get("VISITOR_DATA") : null;
+    if (known) return Promise.resolve(String(known));
+    return fetch("https://www.youtube.com/youtubei/v1/visitor_id?prettyPrint=false&key=" + key, {
+      method: "POST",
+      headers: {"Content-Type": "application/json", "X-Youtube-Client-Name": "1", "X-Youtube-Client-Version": ver},
+      body: JSON.stringify({context: {client: {clientName: "WEB", clientVersion: ver, hl: "en", gl: "US"}}})
+    }).then(function(r){ return r.json(); }).then(function(j){
+      var v = j && j.responseContext && j.responseContext.visitorData;
+      return v ? decodeURIComponent(v) : null;
+    }).catch(function(){ return null; });
+  }
   (async function(){
     try {
+      var vd = await visitor();
+      out.step = "visitor";
       var html = await (await fetch("https://www.youtube.com/", {credentials:"include"})).text();
       var at = html.indexOf("ytAtN({'R':");
       if (at < 0) throw new Error("the page carried no challenge");
@@ -187,10 +230,7 @@ object YouTubeWeb {
       var bg = data.bgChallenge || (data.R && data.R.bgChallenge);
       if (!bg || !bg.program) throw new Error("the challenge carried no program");
       out.step = "challenge";
-      var cfg = (window.ytcfg && ytcfg.get) ? ytcfg : null;
-      var event = cfg ? cfg.get("EVENT_ID") : null;
-      var visitor = cfg ? cfg.get("VISITOR_DATA") : null;
-      window.yt = {config_: {EVENT_ID: event}};
+      window.yt = {config_: {EVENT_ID: (window.ytcfg && ytcfg.get) ? ytcfg.get("EVENT_ID") : null}};
       var source = bg.interpreterUrl.privateDoNotAccessOrElseTrustedResourceUrlWrappedValue;
       if (source.indexOf("//") === 0) source = "https:" + source;
       var policy = null;
@@ -244,42 +284,81 @@ object YouTubeWeb {
       for (var i = 0; i < minted.length; i++) text += String.fromCharCode(minted[i]);
       var pot = btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+${'$'}/, "");
       out.step = "proof";
-      var client = {clientName: "ANDROID_TESTSUITE", clientVersion: "1.9", androidSdkVersion: 30,
-        osName: "Android", osVersion: "11", hl: "en", gl: "US"};
-      if (visitor) client.visitorData = visitor;
-      var answer = await fetch("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
-        method: "POST",
-        headers: {"Content-Type": "application/json", "X-Youtube-Client-Name": "30", "X-Youtube-Client-Version": "1.9"},
-        body: JSON.stringify({
-          context: {client: client},
-          videoId: vid,
-          contentCheckOk: true,
-          racyCheckOk: true,
-          serviceIntegrityDimensions: {poToken: pot}
-        })
-      });
-      out.step = "player " + answer.status;
-      var player = await answer.json();
-      var state = player.playabilityStatus || {};
-      if (state.status !== "OK") {
-        throw new Error((state.reason || state.status || "the video is not playable").slice(0, 200));
+      var players = [
+        {name: "ANDROID_TESTSUITE", version: "1.9", id: "30",
+          extra: {androidSdkVersion: 30, osName: "Android", osVersion: "11"}},
+        {name: "TVHTML5", version: "7.20241201.18.00", id: "7", extra: {}},
+        {name: "ANDROID_VR", version: "1.60.19", id: "28",
+          extra: {androidSdkVersion: 32, osName: "Android", osVersion: "12", deviceMake: "Oculus", deviceModel: "Quest 3"}},
+        {name: "TVHTML5_SIMPLY_EMBEDDED_PLAYER", version: "2.0", id: "85", extra: {}, embed: true}
+      ];
+      var firstReason = null;
+      for (var p = 0; p < players.length; p++) {
+        var one = players[p];
+        var client = {clientName: one.name, clientVersion: one.version, hl: "en", gl: "US"};
+        if (vd) client.visitorData = vd;
+        for (var k in one.extra) client[k] = one.extra[k];
+        var context = {client: client};
+        if (one.embed) context.thirdParty = {embedUrl: "https://www.youtube.com/"};
+        var headers = {"Content-Type": "application/json", "X-Youtube-Client-Name": one.id, "X-Youtube-Client-Version": one.version};
+        if (vd) headers["X-Goog-Visitor-Id"] = vd;
+        var answer = null;
+        try {
+          answer = await fetch("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
+            method: "POST",
+            headers: headers,
+            body: JSON.stringify({
+              context: context,
+              videoId: vid,
+              contentCheckOk: true,
+              racyCheckOk: true,
+              serviceIntegrityDimensions: {poToken: pot}
+            })
+          });
+        } catch (e) {
+          out.tried.push({client: one.name, status: "no answer", reason: String(e).slice(0, 90)});
+          continue;
+        }
+        out.step = "player " + one.name + " " + answer.status;
+        var player = null;
+        try { player = await answer.json(); } catch (e) { player = null; }
+        if (!player) {
+          out.tried.push({client: one.name, status: "no answer", reason: "the player sent nothing back"});
+          continue;
+        }
+        var state = player.playabilityStatus || {};
+        var formats = (player.streamingData && player.streamingData.adaptiveFormats) || [];
+        var pick = null;
+        for (var k2 = 0; k2 < formats.length; k2++) {
+          if (formats[k2].itag === 140 && formats[k2].url) { pick = formats[k2]; break; }
+        }
+        if (!pick) for (var k3 = 0; k3 < formats.length; k3++) {
+          var f = formats[k3];
+          if (f.url && f.mimeType && f.mimeType.indexOf("audio/") === 0) { pick = f; break; }
+        }
+        out.tried.push({
+          client: one.name,
+          status: state.status || String(answer.status),
+          reason: String(state.reason || (pick ? "a sound with an address" : "no sound with an address")).slice(0, 120)
+        });
+        if (!firstReason && state.status && state.status !== "OK") firstReason = state.reason || state.status;
+        if (!pick) continue;
+        var details = player.videoDetails || {};
+        out.sound = {
+          url: pick.url,
+          mime: pick.mimeType || "audio/mp4",
+          size: parseInt(pick.contentLength || "0", 10) || 0,
+          title: details.title || "",
+          author: details.author || "",
+          seconds: parseInt(details.lengthSeconds || "0", 10) || 0
+        };
+        out.step = "done";
+        out.state = "done";
+        return;
       }
-      var formats = (player.streamingData && player.streamingData.adaptiveFormats) || [];
-      var pick = null;
-      for (var k = 0; k < formats.length; k++) { if (formats[k].itag === 140 && formats[k].url) { pick = formats[k]; break; } }
-      if (!pick) for (var k = 0; k < formats.length; k++) { if (formats[k].itag === 139 && formats[k].url) { pick = formats[k]; break; } }
-      if (!pick) throw new Error("the player named no sound with an address");
-      var details = player.videoDetails || {};
-      out.sound = {
-        url: pick.url,
-        mime: pick.mimeType || "audio/mp4",
-        size: parseInt(pick.contentLength || "0", 10) || 0,
-        title: details.title || "",
-        author: details.author || "",
-        seconds: parseInt(details.lengthSeconds || "0", 10) || 0
-      };
-      out.step = "done";
       out.state = "done";
+      out.step = "players";
+      out.problem = firstReason || "no player named a sound with an address";
     } catch (e) { stop(out.step, e); }
   })();
   return "started";

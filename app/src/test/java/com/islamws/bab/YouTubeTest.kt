@@ -80,4 +80,65 @@ class YouTubeTest {
         assertEquals("0:00", YouTube.clock(0))
         assertEquals("1:02:03", YouTube.clock(3723))
     }
+
+    @Test
+    fun aRefusalSaysWhatThePlayersSaid() {
+        val refused = YouTubeWeb.Look(
+            null, "players", "This video is not available",
+            "Matensaneesh - YouTube",
+            listOf(
+                YouTubeWeb.Attempt("ANDROID_TESTSUITE", "UNPLAYABLE", "This video is not available"),
+                YouTubeWeb.Attempt("TVHTML5", "LOGIN_REQUIRED", "Sign in to confirm you're not a bot")
+            )
+        )
+        val said = YouTubeAsk.why(refused)
+        assertTrue(said, said.startsWith("YouTube says this video is not available"))
+        assertTrue(said, said.contains("2 players tried"))
+    }
+
+    @Test
+    fun aRobotCheckReadsAsOne() {
+        val look = YouTubeWeb.Look(
+            null, "players", "Sign in to confirm you're not a bot", "",
+            listOf(YouTubeWeb.Attempt("TVHTML5", "LOGIN_REQUIRED", "Sign in to confirm you're not a bot"))
+        )
+        assertEquals("YouTube asked Bab to prove it is not a robot (1 player tried)", YouTubeAsk.why(look))
+    }
+
+    @Test
+    fun aPageThatNeverLoadedSaysSoRatherThanBlamingTheVideo() {
+        val look = YouTubeWeb.Look(null, "page", "the page would not load", "")
+        assertEquals("The YouTube page did not load, so the video could not be read", YouTubeAsk.why(look))
+    }
+
+    @Test
+    fun theRecordKeepsEveryPlayersAnswer() {
+        val look = YouTubeWeb.Look(
+            YouTube.Sound("https://x/y", "audio/mp4", 309288, "Matensaneesh", "Bahaa Sultan", 259),
+            "done", null, "Matensaneesh - YouTube",
+            listOf(YouTubeWeb.Attempt("ANDROID_TESTSUITE", "UNPLAYABLE", "This video is not available"),
+                YouTubeWeb.Attempt("TVHTML5", "OK", "a sound with an address"))
+        )
+        val record = YouTube.record("tLLh5y7yUek", look)
+        assertTrue(record, record.contains("video: tLLh5y7yUek"))
+        assertTrue(record, record.contains("player ANDROID_TESTSUITE: UNPLAYABLE - This video is not available"))
+        assertTrue(record, record.contains("player TVHTML5: OK - a sound with an address"))
+        assertTrue(record, record.contains("sound: audio/mp4, 309288 bytes"))
+        assertEquals("Last YouTube video read: the sound was found", YouTube.summary(record))
+    }
+
+    @Test
+    fun theSettingsRowShowsTheFirstThingAPlayerSaid() {
+        val record = YouTube.record(
+            "tLLh5y7yUek",
+            YouTubeWeb.Look(null, "players", "This video is not available", "",
+                listOf(YouTubeWeb.Attempt("ANDROID_TESTSUITE", "UNPLAYABLE", "This video is not available")))
+        )
+        assertEquals(
+            "Last YouTube video read: ANDROID_TESTSUITE: UNPLAYABLE - This video is not available",
+            YouTube.summary(record)
+        )
+        assertNull(YouTube.summary(null))
+        assertNull(YouTube.summary("  "))
+    }
 }

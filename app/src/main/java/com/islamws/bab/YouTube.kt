@@ -136,6 +136,39 @@ object YouTube {
         return parts.joinToString(" · ")
     }
 
+    /**
+     * What was asked of YouTube and what came back, one line per player, so a
+     * refusal on his phone is diagnosable from the record instead of from the
+     * one sentence the toast could hold.
+     */
+    fun record(id: String, look: YouTubeWeb.Look): String {
+        val lines = ArrayList<String>()
+        lines.add("video: " + id)
+        if (look.page.isNotBlank()) lines.add("page: " + look.page)
+        lines.add("stopped at: " + look.step)
+        look.tried.forEach { one ->
+            lines.add(
+                "player " + one.client + ": " + one.status +
+                    (if (one.reason.isBlank()) "" else " - " + one.reason)
+            )
+        }
+        val sound = look.sound
+        lines.add(
+            if (sound == null) "sound: none"
+            else "sound: " + sound.mime + ", " + sound.size + " bytes, " + sound.title
+        )
+        return lines.joinToString("\n")
+    }
+
+    /** The one line the settings row shows for the last video Bab tried to read. */
+    fun summary(text: String?): String? {
+        val record = text?.takeIf { it.isNotBlank() } ?: return null
+        val sound = record.lines().firstOrNull { it.startsWith("sound: ") }
+        if (sound != null && sound != "sound: none") return "Last YouTube video read: the sound was found"
+        val first = record.lines().firstOrNull { it.startsWith("player ") }
+        return "Last YouTube video read: " + (first?.removePrefix("player ") ?: "nothing was recorded")
+    }
+
     /** A length as minutes and seconds, the way a video's length reads. */
     fun clock(seconds: Int): String {
         if (seconds <= 0) return "0:00"

@@ -134,6 +134,9 @@ class SettingsActivity : AppCompatActivity() {
         TikTok.summary(Prefs.tiktokLast)?.let { seen ->
             row("Last TikTok post read", seen) { showTikTokRecord() }
         }
+        YouTube.summary(Prefs.youtubeLast)?.let { seen ->
+            row("Last YouTube video read", seen) { showYouTubeRecord() }
+        }
         backgroundRow()
 
         section("Shield")
@@ -484,6 +487,22 @@ class SettingsActivity : AppCompatActivity() {
      * diagnosable from the request that met it: the status, the address it ended
      * at, the cookies it held and the first line of what came back.
      */
+    /** What each player answered the last time Bab tried a YouTube video. */
+    private fun showYouTubeRecord() {
+        val text = Prefs.youtubeLast ?: return
+        val sheet = Panel.sheet(this)
+        sheet.title("Last YouTube video read")
+        val body = TextView(this)
+        body.text = text
+        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        body.setTextColor(getColor(R.color.text_secondary))
+        body.setPadding(dp(16), dp(4), dp(16), dp(12))
+        body.setTextIsSelectable(true)
+        sheet.view(body)
+        sheet.row("Close") {}
+        sheet.show()
+    }
+
     private fun showTikTokRecord() {
         val text = Prefs.tiktokLast ?: return
         val sheet = Panel.sheet(this)
