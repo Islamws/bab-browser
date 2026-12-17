@@ -88,6 +88,7 @@ class DownloadsActivity : AppCompatActivity() {
             findViewById<TextView>(R.id.pauseAll)?.setOnClickListener { toggleAll() }
             findViewById<TextView>(R.id.search)?.setOnClickListener { askForSearch() }
             findViewById<TextView>(R.id.later)?.setOnClickListener { scheduleSheet(null) }
+            findViewById<TextView>(R.id.addLink)?.setOnClickListener { addLinkSheet() }
             findViewById<TextView>(R.id.selectAll)?.setOnClickListener { selectAllShown() }
             findViewById<TextView>(R.id.selResume)?.setOnClickListener { resumePicked() }
             findViewById<TextView>(R.id.selPause)?.setOnClickListener { pausePicked() }
@@ -606,6 +607,113 @@ class DownloadsActivity : AppCompatActivity() {
         } catch (ignored: Throwable) {
             finish()
         }
+    }
+
+    /**
+     * A pasted address, or a whole list of them, without opening the page first.
+     * The sheet says what it understood before a single request goes out, and one
+     * bad line never fails the rest.
+     */
+    private fun addLinkSheet() {
+        val sheet = Panel.sheet(this)
+        sheet.title("Add a link")
+        val field = android.widget.EditText(this)
+        field.hint = "Paste one address, or several, one per line"
+        field.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 14f)
+        field.setMinLines(3)
+        field.setMaxLines(6)
+        field.setPadding(dp(6), dp(10), dp(6), dp(10))
+        field.setTextColor(getColor(R.color.text_primary))
+        try {
+            val clip = getSystemService(android.content.ClipboardManager::class.java)
+                ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+            if (!clip.isNullOrBlank() && clip.startsWith("http")) field.setText(clip)
+        } catch (e: Throwable) {
+            // Nothing on the clipboard is not a problem.
+        }
+        sheet.view(field)
+        val understood = TextView(this)
+        understood.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 12f)
+        understood.setTextColor(getColor(R.color.text_secondary))
+        understood.setPadding(dp(6), dp(8), dp(6), dp(4))
+        sheet.view(understood)
+
+        val known = try {
+            (db?.jobs()?.map { it.url } ?: emptyList()) + Prefs.lastTabs.split("\n")
+        } catch (e: Throwable) {
+            emptyList()
+        }
+        fun read() = PasteLinks.read(field.text?.toString(), known)
+        fun refresh() {
+            val found = read()
+            understood.text = if (found.links.isEmpty()) {
+                "Nothing to queue yet"
+            } else {
+                PasteLinks.summary(found) + "\n" + found.links.take(4).joinToString("\n") { url ->
+                    Urls.displayName(Urls.fileNameFrom(url, null, null), Urls.host(url))
+                }
+            }
+        }
+        field.addTextChangedListener(object : android.text.TextWatcher {
+            override fun afterTextChanged(text: android.text.Editable?) = refresh()
+            override fun beforeTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+            override fun onTextChanged(a: CharSequence?, b: Int, c: Int, d: Int) {}
+        })
+        refresh()
+
+        sheet.row("Queue them") {
+            val found = read()
+            if (found.links.isEmpty()) {
+                toast("Nothing to queue")
+                return@row
+            }
+            queueLinks(found.links)
+            sheet.dismiss()
+        }
+        sheet.show()
+    }
+
+    /**
+     * Each address is queued on its own: a file goes straight to the downloader,
+     * a page goes through the same sniffer the browser uses, and a page with
+     * nothing on it says so on its own line instead of failing the paste.
+     */
+    private fun queueLinks(links: List<String>) {
+        // The name the last page was loaded with, so a pasted link is asked for
+        // the way the browser would ask.
+        val agent = Prefs.pageAgent.takeIf { it.isNotBlank() }
+        var queued = 0
+        var failed = 0
+        links.forEach { url ->
+            try {
+                if (LinkSniffer.isDownloadable(url) || LinkSniffer.isStream(url)) {
+                    val name = Urls.fileNameFrom(url, null, null)
+                    DownloadService.enqueue(this, url, name, null, 0, agent = agent)
+                    queued++
+                } else {
+                    val found = PageLinks.find(url, agent)
+                    if (found == null) {
+                        failed++
+                    } else {
+                        DownloadService.enqueue(
+                            this, found, Urls.fileNameFrom(found, null, null), null, 0, agent = agent
+                        )
+                        queued++
+                    }
+                }
+            } catch (e: Throwable) {
+                failed++
+                CrashLog.record(this, "queueing a pasted link", e)
+            }
+        }
+        reload()
+        toast(
+            when {
+                queued == 0 -> "Nothing was added"
+                failed == 0 -> "Added " + queued + " to the list"
+                else -> "Added " + queued + ", and " + failed + " had nothing to download"
+            }
+        )
     }
 
     private fun openFolderApp() {

@@ -229,6 +229,11 @@ object Prefs {
         get() = sp.getString("schedules", "") ?: ""
         set(value) = sp.edit().putString("schedules", value).apply()
 
+    /** The name the last page was loaded with, for a pasted link. */
+    var pageAgent: String
+        get() = sp.getString("page_agent", "") ?: ""
+        set(value) = sp.edit().putString("page_agent", value).apply()
+
     /** Downloads wait for Wi-Fi when this is on. */
     var wifiOnly: Boolean
         get() = sp.getBoolean("wifi_only", false)

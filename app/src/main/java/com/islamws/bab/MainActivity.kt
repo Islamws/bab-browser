@@ -2329,6 +2329,28 @@ class MainActivity : AppCompatActivity() {
                     return@runOnUiThread
                 }
                 val sheet = Panel.sheet(this).title("On this page")
+                if (offers.size > 1) {
+                    // An episode run in one action instead of one per link.
+                    sheet.row(
+                        "Download all " + offers.size,
+                        sub = "Every confirmed link on this page, at once"
+                    ) {
+                        var queued = 0
+                        offers.forEach { offer ->
+                            try {
+                                DownloadService.enqueue(
+                                    this, offer.url,
+                                    Urls.fileNameFrom(offer.url, null, offer.mime),
+                                    offer.mime, offer.size, agent = agent
+                                )
+                                queued++
+                            } catch (e: Throwable) {
+                                CrashLog.record(this, "queueing a page's links", e)
+                            }
+                        }
+                        toast("Added " + queued + " to the list")
+                    }
+                }
                 offers.take(20).forEach { offer ->
                     sheet.row(offer.label, sub = offer.detail) {
                         askDownload(
@@ -2800,6 +2822,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 return
             }
+            if (!url.isNullOrBlank()) Prefs.pageAgent = view.settings.userAgentString ?: ""
             // A new page starts with no touch of his on it. The card is not
             // dismissed here: a load in another tab is not him moving on, and
             // taking the card away the moment it appeared looked like nothing

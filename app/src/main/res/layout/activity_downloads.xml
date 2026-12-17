@@ -62,6 +62,15 @@
             android:textSize="12sp" />
 
         <TextView
+            android:id="@+id/addLink"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:padding="8dp"
+            android:text="Add link"
+            android:textColor="@color/accent"
+            android:textSize="12sp" />
+
+        <TextView
             android:id="@+id/later"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
