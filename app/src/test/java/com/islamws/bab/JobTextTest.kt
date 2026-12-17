@@ -1,6 +1,7 @@
 package com.islamws.bab
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -104,6 +105,19 @@ class JobTextTest {
             video,
             JobText.iconFor(named("stream", "video/mp4"))
         )
+    }
+
+    @Test
+    fun aStreamBabLeavesAloneSaysWhyInPlainWords() {
+        val drm = JobText.closedStream(StreamPlaylist.Block.DRM)
+        val other = JobText.closedStream(StreamPlaylist.Block.OTHER)
+        assertTrue("DRM has to be named as DRM: " + drm, drm.contains("DRM"))
+        assertFalse("plain encryption is not DRM: " + other, other.contains("DRM"))
+        assertTrue(other, other.contains("encrypted"))
+        assertTrue(drm, drm.contains("leaves it alone"))
+        assertTrue(other, other.contains("leaves it alone"))
+        assertTrue(JobText.closedSound(StreamPlaylist.Block.DRM).contains("DRM"))
+        assertFalse(JobText.closedSound(StreamPlaylist.Block.OTHER).contains("DRM"))
     }
 
     @Test

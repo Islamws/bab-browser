@@ -76,9 +76,58 @@ class StreamPlaylistTest {
     }
 
     @Test
-    fun encryptionIsNoticed() {
-        assertTrue(StreamPlaylist.isEncrypted("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n"))
-        assertFalse(StreamPlaylist.isEncrypted("#EXTM3U\n#EXT-X-KEY:METHOD=NONE\n"))
+    fun aPlainAesKeyIsOpenedAndNothingElseIs() {
+        assertNull(StreamPlaylist.block("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\"\n"))
+        assertNull(StreamPlaylist.block("#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"key\",KEYFORMAT=\"identity\"\n"))
+        assertNull(StreamPlaylist.block("#EXTM3U\n#EXT-X-KEY:METHOD=NONE\n"))
+        assertNull(StreamPlaylist.block("#EXTM3U\n#EXTINF:10,\na.ts\n"))
+    }
+
+    @Test
+    fun aKeyOnlyTheSitesPlayerCanAskForIsNamedDrm() {
+        // FairPlay, Widevine and PlayReady all keep the key behind their own player.
+        val fairplay = "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"skd://abc\"," +
+            "KEYFORMAT=\"com.apple.streamingkeydelivery\",KEYFORMATVERSIONS=\"1\"\n#EXTINF:4,\na.ts\n"
+        assertEquals(StreamPlaylist.Block.DRM, StreamPlaylist.block(fairplay))
+        val widevine = "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"data:text/plain;base64,AAAA\"," +
+            "KEYFORMAT=\"urn:uuid:edef8ba9-79ec-483f-9f5f-a1b3c4b5d6e7\"\n#EXTINF:4,\na.ts\n"
+        assertEquals(StreamPlaylist.Block.DRM, StreamPlaylist.block(widevine))
+        val session = "#EXTM3U\n#EXT-X-SESSION-KEY:METHOD=SAMPLE-AES,URI=\"skd://x\"," +
+            "KEYFORMAT=\"com.apple.streamingkeydelivery\"\n#EXT-X-STREAM-INF:BANDWIDTH=800000\nv.m3u8\n"
+        assertEquals(StreamPlaylist.Block.DRM, StreamPlaylist.block(session))
+    }
+
+    @Test
+    fun anEncryptionBabDoesNotOpenIsSaidPlainlyAndNotCalledDrm() {
+        val sample = "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"key\"\n#EXTINF:4,\na.ts\n"
+        assertEquals(StreamPlaylist.Block.OTHER, StreamPlaylist.block(sample))
+        val unknown = "#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES-CTR,URI=\"key\"\n#EXTINF:4,\na.ts\n"
+        assertEquals(StreamPlaylist.Block.OTHER, StreamPlaylist.block(unknown))
+    }
+
+    @Test
+    fun aPartCarriesTheKeyAboveItAndItsOwnNumber() {
+        val playlist = """
+            #EXTM3U
+            #EXT-X-MEDIA-SEQUENCE:41
+            #EXT-X-KEY:METHOD=AES-128,URI="k1"
+            #EXTINF:4,
+            a.ts
+            #EXTINF:4,
+            b.ts
+            #EXT-X-KEY:METHOD=AES-128,URI="k2",IV=0x0102
+            #EXTINF:4,
+            c.ts
+        """.trimIndent()
+        val parts = StreamPlaylist.parts(playlist)
+        assertEquals(listOf("a.ts", "b.ts", "c.ts"), parts.map { it.uri })
+        assertEquals(listOf(41L, 42L, 43L), parts.map { it.sequence })
+        assertEquals("k1", parts[0].key?.uri)
+        assertEquals("k1", parts[1].key?.uri)
+        assertEquals("k2", parts[2].key?.uri)
+        assertNull(parts[0].key?.iv)
+        assertEquals(16, parts[2].key?.iv?.size)
+        assertEquals(2, parts[2].key?.iv?.last()?.toInt())
     }
 
     @Test

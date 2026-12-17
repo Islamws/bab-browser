@@ -13,6 +13,7 @@ import android.os.Environment
 import android.os.IBinder
 import android.provider.MediaStore
 import androidx.core.app.NotificationCompat
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
@@ -1215,6 +1216,11 @@ class DownloadService : Service() {
             )
             return false
         }
+        val closed = StreamPlaylist.block(playlist)
+        if (closed != null) {
+            refuseEncrypted(job, closed)
+            return false
+        }
         var chosen = playlist
         var base = job.url
         var soundUrl: String? = null
@@ -1236,27 +1242,35 @@ class DownloadService : Service() {
             chosen = inner
         }
 
-        if (StreamPlaylist.isEncrypted(chosen)) {
-            db.setJobStatus(job.id, Jobs.FAILED, "This stream is encrypted, so Bab leaves it alone")
+        // The playlist the picture actually comes from may be closed even when
+        // the master above it was not, so it is asked again here.
+        val chosenClosed = StreamPlaylist.block(chosen)
+        if (chosenClosed != null) {
+            refuseEncrypted(job, chosenClosed)
             return false
         }
-        val segments = StreamPlaylist.segments(chosen)
-        if (segments.isEmpty()) {
+        val parts = StreamPlaylist.parts(chosen)
+        if (parts.isEmpty()) {
             db.setJobStatus(job.id, Jobs.FAILED, "The stream's playlist listed no parts to fetch")
             return false
         }
 
         val picture = File(temp.parentFile, temp.name + ".video")
-        if (!saveSegments(job, base, segments, picture, "picture")) return false
+        if (!saveSegments(job, base, parts, picture, "picture")) return false
 
         val sound = soundUrl?.let { url ->
             val soundPlaylist = fetch(url)
-            val soundSegments = soundPlaylist?.let { StreamPlaylist.segments(it) } ?: emptyList()
-            if (soundSegments.isEmpty()) {
+            val soundBlock = soundPlaylist?.let { StreamPlaylist.block(it) }
+            val soundParts = soundPlaylist?.takeIf { soundBlock == null }
+                ?.let { StreamPlaylist.parts(it) } ?: emptyList()
+            if (soundParts.isEmpty()) {
+                // A sound track Bab cannot open is left out and said so, rather
+                // than the picture he can have being thrown away with it.
+                if (soundBlock != null) markSoundless(JobText.closedSound(soundBlock))
                 null
             } else {
                 val soundFile = File(temp.parentFile, temp.name + ".sound")
-                if (saveSegments(job, url, soundSegments, soundFile, "sound")) soundFile else null
+                if (saveSegments(job, url, soundParts, soundFile, "sound")) soundFile else null
             }
         }
 
@@ -1280,18 +1294,75 @@ class DownloadService : Service() {
         return picture.renameTo(temp) && !paused(job.id) && !cancelled(job.id)
     }
 
+    /** Says why an encrypted stream is left alone, naming DRM when it is DRM. */
+    private fun refuseEncrypted(job: Job, block: StreamPlaylist.Block) {
+        db.setJobStatus(job.id, Jobs.FAILED, JobText.closedStream(block))
+    }
+
+    /**
+     * The 16 bytes a playlist names as its key, asked for with the job's own
+     * identity and cookies: a key is served to the same player the parts are.
+     * Fetched once per address and kept for the job, because a playlist can
+     * change key and every part under one key would otherwise ask again.
+     */
+    private fun keyBytes(job: Job, url: String, cache: MutableMap<String, ByteArray>): ByteArray? {
+        cache[url]?.let { return it }
+        var connection: HttpURLConnection? = null
+        val bytes = try {
+            connection = open(job, null, url)
+            connection.connect()
+            if (connection.responseCode !in 200..299) {
+                null
+            } else {
+                connection.inputStream.use { input ->
+                    // One byte over the size of a key: more than sixteen is not
+                    // a plain key, and reading the seventeenth says so cheaply.
+                    val buffer = ByteArray(HlsAes.KEY_BYTES + 1)
+                    var read = 0
+                    while (read < buffer.size) {
+                        val step = input.read(buffer, read, buffer.size - read)
+                        if (step <= 0) break
+                        read += step
+                    }
+                    if (read == HlsAes.KEY_BYTES) buffer.copyOf(read) else null
+                }
+            }
+        } catch (e: Exception) {
+            null
+        } finally {
+            connection?.let {
+                try {
+                    it.disconnect()
+                } catch (ignored: Exception) {
+                    // already gone
+                }
+            }
+        }
+        if (bytes != null) cache[url] = bytes
+        return bytes
+    }
+
+    /** How a key is named to him: its own last piece of address, not a URL. */
+    private fun keyName(url: String): String {
+        val last = url.substringBefore('?').substringAfterLast('/')
+        return if (last.isEmpty()) Urls.host(url) else last
+    }
+
     /** Downloads one playlist's parts into a single file. */
     private fun saveSegments(
         job: Job,
         startBase: String,
-        segments: List<String>,
+        parts: List<StreamPlaylist.Part>,
         target: File,
         label: String
     ): Boolean {
         var base = startBase
         var relinks = 0
+        // The keys this playlist uses, asked for once each. A playlist that
+        // changes key carries several, and each part is opened with its own.
+        val keys = HashMap<String, ByteArray>()
         target.outputStream().use { out ->
-            for ((index, segment) in segments.withIndex()) {
+            for ((index, part) in parts.withIndex()) {
                 if (paused(job.id) || cancelled(job.id)) return false
                 var attempt = 0
                 var done = false
@@ -1299,19 +1370,68 @@ class DownloadService : Service() {
                     if (paused(job.id) || cancelled(job.id)) return false
                     var connection: HttpURLConnection? = null
                     try {
-                        connection = open(job, null, resolve(base, segment))
+                        // The key is asked for before the part, so a stream whose
+                        // key will not come says so by name instead of failing at
+                        // the end with the bytes of an unopened part on disk.
+                        val key = part.key
+                        val keyUrl = key?.let { resolve(base, it.uri) }
+                        val keyLabel = keyUrl?.let { keyName(it) } ?: ""
+                        val secret = keyUrl?.let { keyBytes(job, it, keys) }
+                        if (keyUrl != null && secret == null) {
+                            db.setJobStatus(
+                                job.id, Jobs.FAILED,
+                                "The stream's key did not load: " + keyLabel
+                            )
+                            return false
+                        }
+                        connection = open(job, null, resolve(base, part.uri))
                         track(job.id, connection)
                         connection.connect()
                         val code = connection.responseCode
                         if (code in 200..299) {
-                            connection.inputStream.use { input ->
-                                val buffer = ByteArray(CHUNK)
-                                while (Transfer.continues(paused(job.id), cancelled(job.id), false)) {
-                                    val read = input.read(buffer)
-                                    if (read <= 0) break
-                                    SpeedLimit.account(read)
-                                    out.write(buffer, 0, read)
+                            if (secret == null) {
+                                connection.inputStream.use { input ->
+                                    val buffer = ByteArray(CHUNK)
+                                    while (Transfer.continues(paused(job.id), cancelled(job.id), false)) {
+                                        val read = input.read(buffer)
+                                        if (read <= 0) break
+                                        SpeedLimit.account(read)
+                                        out.write(buffer, 0, read)
+                                    }
                                 }
+                            } else {
+                                // A part's padding sits at its end, so an encrypted
+                                // part is read whole before it is opened; only the
+                                // parts that carry a key take this path.
+                                val sealed = ByteArrayOutputStream()
+                                connection.inputStream.use { input ->
+                                    val buffer = ByteArray(CHUNK)
+                                    while (Transfer.continues(paused(job.id), cancelled(job.id), false)) {
+                                        val read = input.read(buffer)
+                                        if (read <= 0) break
+                                        SpeedLimit.account(read)
+                                        sealed.write(buffer, 0, read)
+                                    }
+                                }
+                                if (paused(job.id) || cancelled(job.id)) return false
+                                val iv = key?.iv ?: HlsAes.ivFor(part.sequence)
+                                val plain = if (part.init) {
+                                    // The decoder setup is opened when the key turns
+                                    // it into an MP4 box and kept as it came when it
+                                    // does not: some packagers leave it clear.
+                                    HlsAes.initBytes(sealed.toByteArray(), secret, iv)
+                                } else {
+                                    HlsAes.decrypt(sealed.toByteArray(), secret, iv)
+                                }
+                                if (plain == null) {
+                                    db.setJobStatus(
+                                        job.id, Jobs.FAILED,
+                                        "The stream's key would not open part " + (index + 1) +
+                                            " of " + parts.size + ": " + keyLabel
+                                    )
+                                    return false
+                                }
+                                out.write(plain)
                             }
                             done = true
                         } else if (recoverable(code) && relinks < MAX_RELINKS) {
@@ -1323,7 +1443,7 @@ class DownloadService : Service() {
                                 db.setJobStatus(
                                     job.id, Jobs.FAILED,
                                     "The stream's address was refused at part " + (index + 1) +
-                                        " of " + segments.size + ", and the page had no fresh one"
+                                        " of " + parts.size + ", and the page had no fresh one"
                                 )
                                 return false
                             }
@@ -1334,7 +1454,7 @@ class DownloadService : Service() {
                             db.setJobStatus(
                                 job.id, Jobs.FAILED,
                                 "The server answered " + code + " at part " + (index + 1) +
-                                    " of " + segments.size
+                                    " of " + parts.size
                             )
                             return false
                         }
@@ -1345,7 +1465,7 @@ class DownloadService : Service() {
                             db.setJobStatus(
                                 job.id, Jobs.FAILED,
                                 "The connection kept dropping at part " + (index + 1) +
-                                    " of " + segments.size
+                                    " of " + parts.size
                             )
                             return false
                         }
@@ -1365,8 +1485,8 @@ class DownloadService : Service() {
                         }
                     }
                 }
-                db.setJobProgress(job.id, (index + 1).toLong(), segments.size.toLong())
-                foreground(job.name, label + "  ·  " + (index + 1) + " of " + segments.size)
+                db.setJobProgress(job.id, (index + 1).toLong(), parts.size.toLong())
+                foreground(job.name, label + "  ·  " + (index + 1) + " of " + parts.size)
             }
         }
         return !paused(job.id) && !cancelled(job.id)

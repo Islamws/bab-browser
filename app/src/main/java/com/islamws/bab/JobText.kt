@@ -141,6 +141,25 @@ object JobText {
         }
     }
 
+    /**
+     * Why a stream is left alone. DRM is named as DRM so he knows at once there
+     * is nothing to wait for; anything else is said plainly, without jargon.
+     */
+    fun closedStream(block: StreamPlaylist.Block): String =
+        if (block == StreamPlaylist.Block.DRM) {
+            "This stream is DRM protected, so Bab leaves it alone"
+        } else {
+            "This stream is encrypted, so Bab leaves it alone"
+        }
+
+    /** The same, for a sound track Bab could not open while the picture was fine. */
+    fun closedSound(block: StreamPlaylist.Block): String =
+        if (block == StreamPlaylist.Block.DRM) {
+            "the sound track is DRM protected"
+        } else {
+            "the sound track is encrypted"
+        }
+
     /** Where the file is, in words he can act on. */
     fun location(job: Job, where: String = "Downloads/Bab"): String {
         val target = job.target

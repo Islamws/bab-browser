@@ -23,10 +23,49 @@ object StreamPlaylist {
         val audio: Map<String, Audio>
     )
 
+    /** An #EXT-X-KEY in force over the parts below it: a plain AES-128 key only. */
+    class Key(val uri: String, val iv: ByteArray?)
+
+    /**
+     * One part of a stream: where it is, the part number that names it, the key
+     * over it, and whether it is the decoder setup rather than film.
+     */
+    class Part(val uri: String, val sequence: Long, val key: Key?, val init: Boolean = false)
+
+    /** Why a stream cannot be opened. */
+    enum class Block {
+        /** A key only the site's own player can ask for. */
+        DRM,
+
+        /** Encrypted in a way Bab does not open, but not with a locked key. */
+        OTHER
+    }
+
     fun isMaster(text: String): Boolean = text.contains("#EXT-X-STREAM-INF")
 
-    fun isEncrypted(text: String): Boolean =
-        text.contains("#EXT-X-KEY") && !text.contains("METHOD=NONE")
+    /**
+     * Whether the stream is closed to Bab: null when its parts are plain or
+     * simply not encrypted, DRM when the key belongs to a system only a site's
+     * player can talk to, OTHER for an encryption Bab does not open.
+     */
+    fun block(text: String): Block? {
+        for (line in text.lines().map { it.trim() }) {
+            if (!line.startsWith("#EXT-X-KEY") && !line.startsWith("#EXT-X-SESSION-KEY")) continue
+            val attributes = attributes(line)
+            val method = attributes["METHOD"] ?: continue
+            if (method.equals("NONE", true)) continue
+            val format = attributes["KEYFORMAT"]
+            if (method.equals("AES-128", true) && plainKey(format)) continue
+            // A key a FairPlay or Widevine player would fetch is DRM by name;
+            // anything else is encryption Bab does not open, and says so plainly.
+            return if (!plainKey(format)) Block.DRM else Block.OTHER
+        }
+        return null
+    }
+
+    /** A key that arrives as itself, not one a FairPlay or Widevine player fetches. */
+    private fun plainKey(format: String?): Boolean =
+        format == null || format.isEmpty() || format.equals("identity", true)
 
     fun parseMaster(text: String): Master {
         val lines = text.lines().map { it.trim() }
@@ -90,24 +129,52 @@ object StreamPlaylist {
         return best to sound
     }
 
-    /** The initialisation segment of an fMP4 stream, when it declares one. */
-    fun mapUri(text: String): String? =
-        text.lines().map { it.trim() }
-            .firstOrNull { it.startsWith("#EXT-X-MAP") }
-            ?.let { line -> Regex("URI=\"([^\"]+)\"").find(line)?.groupValues?.get(1) }
+    /** The parts of a stream, in order, without their keys. */
+    fun segments(text: String): List<String> = parts(text).map { it.uri }
 
     /**
-     * The parts of a stream, in order. A fragmented MP4 stream keeps its decoder
-     * setup in an #EXT-X-MAP segment, and a file joined without it has no moov,
-     * so it is put first instead of being dropped with the other # lines.
+     * The parts of a stream, in order, each with the key in force over it.
+     *
+     * A fragmented MP4 stream keeps its decoder setup in an #EXT-X-MAP segment,
+     * and a file joined without it has no moov, so it is put first instead of
+     * being dropped with the other # lines. A playlist may change key part way
+     * through, so a key is carried down from the tag above it rather than taken
+     * once for the whole list.
      */
-    fun segments(text: String): List<String> {
-        val parts = ArrayList<String>()
-        mapUri(text)?.let { parts.add(it) }
-        text.lines().map { it.trim() }
-            .filter { it.isNotEmpty() && !it.startsWith("#") }
-            .forEach { parts.add(it) }
-        return parts
+    fun parts(text: String): List<Part> {
+        val lines = text.lines().map { it.trim() }
+        var sequence = lines.firstOrNull { it.startsWith("#EXT-X-MEDIA-SEQUENCE") }
+            ?.substringAfter(':', "")?.trim()?.toLongOrNull() ?: 0L
+        var key: Key? = null
+        var init: Part? = null
+        val out = ArrayList<Part>()
+
+        for (line in lines) {
+            when {
+                line.startsWith("#EXT-X-KEY") -> key = keyIn(line)
+                line.startsWith("#EXT-X-MAP") -> {
+                    val uri = Regex("URI=\"([^\"]+)\"").find(line)?.groupValues?.get(1)
+                    // The init section has no number of its own, so the first
+                    // part's stands in for it when the key names no IV.
+                    if (uri != null) init = Part(uri, sequence, key, init = true)
+                }
+                line.isEmpty() || line.startsWith("#") -> Unit
+                else -> {
+                    out.add(Part(line, sequence, key))
+                    sequence++
+                }
+            }
+        }
+        return if (init == null) out else listOf(init) + out
+    }
+
+    /** The key a tag puts in force, or null when it turns encryption off. */
+    private fun keyIn(line: String): Key? {
+        val attributes = attributes(line)
+        val method = attributes["METHOD"] ?: return null
+        if (method.equals("NONE", true)) return null
+        val uri = attributes["URI"] ?: return null
+        return Key(uri, attributes["IV"]?.let { HlsAes.ivFrom(it) })
     }
 
     private fun attributes(line: String): Map<String, String> {
