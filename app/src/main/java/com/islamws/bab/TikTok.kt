@@ -1,5 +1,7 @@
 package com.islamws.bab
 
+import java.net.HttpURLConnection
+
 /**
  * A TikTok post, read from the page's own data.
  *
@@ -42,6 +44,120 @@ object TikTok {
     const val NOT_A_POST = "TikTok did not send this post, so Bab could not read it"
     const val NOT_AVAILABLE =
         "This TikTok post is not available: it may be private, deleted, or not shown in this country"
+    const val NO_ANSWER = "TikTok did not answer, so the post could not be read"
+    const val CHECK = "TikTok asked for a check, so Bab could not read the post"
+
+    /**
+     * The name the post page is asked with. TikTok's mobile page is a shell that
+     * carries no post at all - its data is fetched afterwards by its own scripts -
+     * while the desktop page carries the post inside it. So this one page is read
+     * as a desktop browser would read it; the rest of Bab keeps the browser's own
+     * name, because a file is minted for the client that asked for the page.
+     */
+    const val DESKTOP =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) " +
+            "Chrome/159.0.0.0 Safari/537.36"
+
+    /** A post page as it arrived, with the address it ended at and the cookies it set. */
+    class Page(val url: String, val html: String, val cookie: String?, val code: Int)
+
+    /**
+     * Asks TikTok for the post, following a short link first: a vt. or vm.
+     * address answers with a redirect and an empty body, so a fetch that stops
+     * there has nothing to read. The cookies the page sets are kept, because
+     * the media servers ask for them before they will serve the film.
+     */
+    fun fetch(url: String, cookie: String?): Page? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = Net.open(Urls.encodedRequest(url)).apply {
+                connectTimeout = 15000
+                readTimeout = 20000
+                instanceFollowRedirects = true
+            }
+            connection.setRequestProperty("User-Agent", DESKTOP)
+            connection.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
+            connection.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
+            cookie?.takeIf { it.isNotBlank() }?.let { connection.setRequestProperty("Cookie", it) }
+            connection.connect()
+            val code = connection.responseCode
+            val body = if (code in 200..299) {
+                connection.inputStream.bufferedReader().use { it.readText() }
+            } else {
+                ""
+            }
+            // The page's own cookies, which the media servers ask for before
+            // they will serve the film. Read by name rather than by one spelling
+            // of the header, because the casing is not guaranteed.
+            val jar = CookieJar(cookie)
+            val setCookies = connection.headerFields.entries
+                .filter { it.key.equals("Set-Cookie", ignoreCase = true) }
+                .flatMap { it.value ?: emptyList() }
+            jar.absorb(setCookies)
+            Page(connection.url?.toString() ?: url, body, jar.header() ?: cookie, code)
+        } catch (e: Exception) {
+            null
+        } finally {
+            try {
+                connection?.disconnect()
+            } catch (ignored: Exception) {
+                // already gone
+            }
+        }
+    }
+
+    /**
+     * Whether the page that came back is TikTok's check rather than a post: a
+     * refusal, or a page that says it wants to be sure it is talking to a person.
+     */
+    fun askedForACheck(page: Page): Boolean {
+        if (page.code == 403 || page.code == 429) return true
+        if (page.html.isEmpty()) return false
+        if (page.html.contains("__UNIVERSAL_DATA_FOR_REHYDRATION__")) return false
+        val text = page.html.lowercase()
+        return text.contains("captcha") || text.contains("verify") || text.contains("challenge")
+    }
+
+    /**
+     * The reason to show him when a page was fetched but no post came out of it.
+     * A page that carried a reason of its own keeps it; a page that carried
+     * nothing is told apart by TikTok's embed answer, so "asked for a check" and
+     * "this post is not there" are never confused for one another.
+     */
+    fun why(page: Page?, read: Read?, exists: () -> Boolean): Read? {
+        if (page == null) return Read.Refused(NO_ANSWER)
+        if (read is Read.Found) return read
+        val refused = read as? Read.Refused
+        if (refused != null && refused.reason != NOT_A_POST) return refused
+        return Read.Refused(if (askedForACheck(page) || exists()) CHECK else NOT_AVAILABLE)
+    }
+
+    /**
+     * Asks TikTok's own embed answer whether the post exists. It answers for a
+     * public post without cookies, so it tells a dead link apart from a page Bab
+     * was not allowed to read: true when the post is there.
+     */
+    fun exists(url: String): Boolean {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = Net.open(Urls.encodedRequest("https://www.tiktok.com/oembed?url=" + url))
+            connection.connectTimeout = 8000
+            connection.readTimeout = 8000
+            connection.instanceFollowRedirects = true
+            connection.setRequestProperty("User-Agent", DESKTOP)
+            connection.setRequestProperty("Accept", "application/json")
+            connection.connect()
+            connection.responseCode in 200..299
+        } catch (e: Exception) {
+            false
+        } finally {
+            try {
+                connection?.disconnect()
+            } catch (ignored: Exception) {
+                // already gone
+            }
+        }
+    }
 
     private val postHost = Regex("^https?://([a-z0-9-]+\\.)*tiktok\\.com/", RegexOption.IGNORE_CASE)
     private val shortHost = Regex("^https?://(vt|vm)\\.tiktok\\.com/", RegexOption.IGNORE_CASE)
@@ -49,7 +165,7 @@ object TikTok {
         "<script[^>]*id=\"__UNIVERSAL_DATA_FOR_REHYDRATION__\"[^>]*>(.*?)</script>",
         setOf(RegexOption.DOT_MATCHES_ALL, RegexOption.IGNORE_CASE)
     )
-    private val videoKey = Regex("^[a-z0-9]+_(\\d+)p_(\\d+)$", RegexOption.IGNORE_CASE)
+    private val videoKey = Regex("_(\\d+)p_", RegexOption.IGNORE_CASE)
 
     fun isPost(url: String): Boolean = postHost.containsMatchIn(url) || shortHost.containsMatchIn(url)
 

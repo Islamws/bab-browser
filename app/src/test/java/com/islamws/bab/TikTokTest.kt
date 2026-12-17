@@ -117,6 +117,61 @@ class TikTokTest {
     }
 
     @Test
+    fun aCheckIsToldApartFromAPostThatIsNotThere() {
+        val post = TikTok.Page("https://www.tiktok.com/@a/video/7301234567890123456", page(videoPost), "ttwid=x", 200)
+        assertFalse(TikTok.askedForACheck(post))
+        assertTrue(TikTok.why(post, TikTok.read(post.html, post.url)) { false } is TikTok.Read.Found)
+
+        // A page that came back as a challenge, not a post.
+        val challenge = TikTok.Page("https://www.tiktok.com/@a/video/1", "<html>Please verify you are a person</html>", null, 200)
+        assertTrue(TikTok.askedForACheck(challenge))
+        assertEquals(
+            TikTok.CHECK,
+            (TikTok.why(challenge, TikTok.read(challenge.html, challenge.url)) { false } as TikTok.Read.Refused).reason
+        )
+
+        // A page with nothing on it, where the post itself is gone.
+        val empty = TikTok.Page("https://www.tiktok.com/@a/video/1", "<html><body>hello</body></html>", null, 200)
+        assertFalse(TikTok.askedForACheck(empty))
+        assertEquals(
+            TikTok.NOT_AVAILABLE,
+            (TikTok.why(empty, TikTok.read(empty.html, empty.url)) { false } as TikTok.Read.Refused).reason
+        )
+        // ... but if TikTok's own embed answer says the post is there, it was a check.
+        assertEquals(
+            TikTok.CHECK,
+            (TikTok.why(empty, TikTok.read(empty.html, empty.url)) { true } as TikTok.Read.Refused).reason
+        )
+
+        // A refusal with a reason of its own keeps it.
+        val denied = page("""{"__DEFAULT_SCOPE__":{"webapp.video-detail":{"statusCode":10204}}}""")
+        val refused = TikTok.Page("https://www.tiktok.com/@a/video/1", denied, null, 200)
+        assertEquals(
+            TikTok.NOT_AVAILABLE,
+            (TikTok.why(refused, TikTok.read(refused.html, refused.url)) { true } as TikTok.Read.Refused).reason
+        )
+
+        // Nothing came back at all.
+        assertEquals(TikTok.NO_ANSWER, (TikTok.why(null, null) { true } as TikTok.Read.Refused).reason)
+        assertTrue(TikTok.askedForACheck(TikTok.Page("https://www.tiktok.com/x", "", null, 403)))
+    }
+
+    @Test
+    fun aQualityKeyIsReadWhereverItsNumberSits() {
+        // TikTok writes long keys, not only the short "bytevc1_1080p_123" shape.
+        val long = """
+            {"__DEFAULT_SCOPE__":{"webapp.video-detail":{"statusCode":0,"itemInfo":{"itemStruct":{
+            "id":"4","video":{"width":1080,"height":1920,"bitrateInfo":[
+              {"PlayAddr":{"UrlKey":"v26044gc0000dcc3kunog65upn6ga810_h264_540p_1462049","UrlList":["https://cdn.example/540.mp4"]}},
+              {"PlayAddr":{"UrlKey":"v26044gc0000dcc3kunog65upn6ga810_bytevc1_720p_792397","UrlList":["https://cdn.example/720.mp4"]}}
+            ]}}}}}
+        """.trimIndent()
+        val post = (TikTok.read(page(long)) as TikTok.Read.Found).post
+        assertEquals(listOf("720p", "540p"), post.copies.map { it.label })
+        assertEquals(720, post.copies.first().height)
+    }
+
+    @Test
     fun onlyTikTokAddressesAreTreatedAsPosts() {
         assertTrue(TikTok.isPost("https://www.tiktok.com/@someone/video/7301234567890123456"))
         assertTrue(TikTok.isPost("https://vm.tiktok.com/ZMabc123/"))

@@ -705,26 +705,28 @@ class DownloadsActivity : AppCompatActivity() {
      */
     private fun tiktokSheet(url: String) {
         if (!readingPost.compareAndSet(false, true)) return
-        val agent = Prefs.pageAgent.takeIf { it.isNotBlank() }
         // The browser's own cookies for TikTok, read here because the cookie
         // store is asked on the thread that owns the page.
-        val cookie = pageCookies("https://www.tiktok.com/")
+        val browser = pageCookies("https://www.tiktok.com/")
         toast("Reading the post…")
         Thread {
-            val html = try {
-                LinkSniffer.fetchText(url, agent, cookie)
+            val page = try {
+                TikTok.fetch(url, browser)
             } catch (e: Throwable) {
                 null
             }
-            val read = html?.let { TikTok.read(it, url) }
+            val read = page?.let { TikTok.read(it.html, it.url) }
+            // Decided here, off the UI thread: telling a dead link apart from a
+            // check costs one more request, and a request never runs on the UI.
+            val reason = TikTok.why(page, read) { TikTok.exists(page?.url ?: url) }
             runOnUiThread {
                 readingPost.set(false)
-                showTikTokChoices(url, agent, cookie, read)
+                showTikTokChoices(url, page, reason)
             }
         }.start()
     }
 
-    private fun showTikTokChoices(url: String, agent: String?, cookie: String?, read: TikTok.Read?) {
+    private fun showTikTokChoices(url: String, page: TikTok.Page?, read: TikTok.Read?) {
         when (read) {
             null -> toast(TikTok.NOT_A_POST)
             is TikTok.Read.Refused -> toast(read.reason)
@@ -735,11 +737,15 @@ class DownloadsActivity : AppCompatActivity() {
                     toast("This post had nothing to save")
                     return
                 }
-                val id = TikTok.postId(url) ?: "post"
+                // The post's own address and the cookies its page set: the media
+                // servers ask for both before they will serve the film.
+                val referer = page?.url ?: url
+                val cookie = page?.cookie
+                val id = TikTok.postId(referer) ?: "post"
                 val only = TikTokAsk.only(post)
                 if (only != null) {
                     // One thing on offer: say what it is and go, no sheet.
-                    chooseTikTok(id, agent, cookie, post, only)
+                    chooseTikTok(id, cookie, referer, post, only)
                     return
                 }
                 val sheet = Panel.sheet(this)
@@ -748,7 +754,7 @@ class DownloadsActivity : AppCompatActivity() {
                     // The first row is the best copy without a watermark: the
                     // default he gets if he takes the marked one.
                     sheet.row(option.label, option.detail, if (index == 0) "Best" else null) {
-                        chooseTikTok(id, agent, cookie, post, option)
+                        chooseTikTok(id, cookie, referer, post, option)
                     }
                 }
                 sheet.show()
@@ -764,8 +770,10 @@ class DownloadsActivity : AppCompatActivity() {
     }
 
     /** Queues the one thing he chose, with the identity, cookies and referer TikTok asks for. */
-    private fun chooseTikTok(id: String, agent: String?, cookie: String?, post: TikTok.Post, option: TikTokAsk.Option) {
-        val referer = "https://www.tiktok.com/"
+    private fun chooseTikTok(id: String, cookie: String?, referer: String, post: TikTok.Post, option: TikTokAsk.Option) {
+        // The name the post page was read with, and the post itself as referer:
+        // TikTok's media servers refuse a request without either.
+        val agent = TikTok.DESKTOP
         val mime = TikTokAsk.mime(option)
         var trouble: String? = null
         try {

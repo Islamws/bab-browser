@@ -266,7 +266,10 @@ class MainActivity : AppCompatActivity() {
         wireTabsDrag()
         wireFind()
         findViewById<View>(R.id.pipButton).setOnClickListener { enterPip() }
-        linkBadge.setOnClickListener { showLinks() }
+        // The arrow is the door to the download manager; holding it still offers
+        // the links on the page he is reading, which is what it used to do on a tap.
+        linkBadge.setOnClickListener { startActivity(Intent(this, DownloadsActivity::class.java)) }
+        linkBadge.setOnLongClickListener { showLinks(); true }
         findViewById<View>(R.id.addressGo).setOnClickListener { submitAddress() }
         findViewById<View>(R.id.addressClose).setOnClickListener { closeAddress() }
         addressInput.addTextChangedListener(object : android.text.TextWatcher {
@@ -597,7 +600,11 @@ class MainActivity : AppCompatActivity() {
             tabCount.contentDescription = tabs.size.toString() + " tabs"
         }
         backButton.alpha = if (tab.web.canGoBack()) 1f else 0.35f
-        linkBadge.visibility = if (tab.links.isEmpty()) View.GONE else View.VISIBLE
+        // Always there, because the manager is always worth reaching; the accent
+        // colour is the sign that this page has links to offer on a hold.
+        linkBadge.visibility = View.VISIBLE
+        linkBadge.contentDescription = Arrow.WHAT_IT_IS
+        linkBadge.setColorFilter(getColor(Arrow.tintRes(tab.links.isNotEmpty())))
         pillTitle.contentDescription = if (tab.title.isEmpty()) host else tab.title
     }
 
