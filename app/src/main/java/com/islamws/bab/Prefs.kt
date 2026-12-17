@@ -229,6 +229,11 @@ object Prefs {
         get() = sp.getString("schedules", "") ?: ""
         set(value) = sp.edit().putString("schedules", value).apply()
 
+    /** Asked once for the notification permission, never nagged. */
+    var notificationAsked: Boolean
+        get() = sp.getBoolean("notification_asked", false)
+        set(value) = sp.edit().putBoolean("notification_asked", value).apply()
+
     /** True when the last run ended in a crash, so this start is a safe one. */
     var crashedLastRun: Boolean
         get() = sp.getBoolean("crashed_last_run", false)

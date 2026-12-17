@@ -82,6 +82,12 @@ class MainActivity : AppCompatActivity() {
     private var tabsScroll: ScrollView? = null
     private var tabsCountLine: TextView? = null
 
+    /** The tab whose sound owns the notification, and the ones making any. */
+    private var soundOwner: Int = -1
+    private val soundTabs = HashSet<Int>()
+    private val mediaTicker = android.os.Handler(android.os.Looper.getMainLooper())
+    private var mediaWatchOn = false
+
     /** When a sign-in was last handed to a browser, so a loop cannot storm. */
     private var lastHandoffAt: Long = 0L
 
@@ -165,6 +171,11 @@ class MainActivity : AppCompatActivity() {
         var icon: android.graphics.Bitmap? = null
         val links: MutableSet<String> =
             java.util.Collections.synchronizedSet(LinkedHashSet<String>())
+        /** True while this tab's page is making sound. */
+        var sound: Boolean = false
+
+        fun hasSound(): Boolean = sound
+
         /** The extensions added at the very start of every page in this tab. */
         var startScript: ScriptHandler? = null
         var extensionsRevision: Int = -1
@@ -755,6 +766,14 @@ class MainActivity : AppCompatActivity() {
     private fun closeTab(index: Int) {
         if (index < 0 || index >= tabs.size) return
         val tab = tabs.removeAt(index)
+        // Closing the tab that is making sound stops the sound: that is what
+        // makes the notification trustworthy.
+        if (tab.id == soundOwner) {
+            soundTabs.remove(tab.id)
+            soundOwner = -1
+            PlaybackService.stop(this)
+        }
+        soundTabs.remove(tab.id)
         (tab.web.parent as? ViewGroup)?.removeView(tab.web)
         tab.web.stopLoading()
         tab.web.destroy()
@@ -1613,6 +1632,126 @@ class MainActivity : AppCompatActivity() {
         selectTab(tabs.size - 1)
         fillTabsSheet()
         toast("Reopened " + minOf(pages.size, 12) + " tabs")
+    }
+
+    /**
+     * The page is asked what it is playing once a second, because a WebView has
+     * no media callback. The tab that started playing last owns the
+     * notification; when nothing is playing anywhere, it goes away.
+     */
+    private fun watchSound() {
+        if (mediaWatchOn) return
+        mediaWatchOn = true
+        PlaybackService.commands = { command ->
+            runOnUiThread { sendToPage(command) }
+        }
+        mediaTicker.postDelayed(mediaTick, 1000L)
+    }
+
+    private val mediaTick = object : Runnable {
+        override fun run() {
+            try {
+                askEveryTab()
+            } catch (e: Throwable) {
+                CrashLog.record(this@MainActivity, "reading what a page is playing", e)
+            }
+            mediaTicker.postDelayed(this, 1000L)
+        }
+    }
+
+    private fun askEveryTab() {
+        val candidates = ArrayList<Tab>()
+        tabs.forEach { tab ->
+            if (tab.id == soundOwner || soundTabs.contains(tab.id) || tab === currentTab() || tab.hasSound()) {
+                candidates.add(tab)
+            }
+        }
+        candidates.take(6).forEach { tab ->
+            try {
+                tab.web.evaluateJavascript(MediaProbe.JS) { raw ->
+                    val state = MediaProbe.parse(raw) ?: return@evaluateJavascript
+                    onSound(tab, state)
+                }
+            } catch (e: Throwable) {
+                // A tab that will not answer is a tab that is not playing.
+            }
+        }
+    }
+
+    private fun onSound(tab: Tab, state: MediaProbe.State) {
+        val loud = state.playing && !state.muted
+        if (loud) {
+            soundTabs.add(tab.id)
+            soundOwner = tab.id
+            tab.sound = true
+            askForNotificationPermission()
+            PlaybackService.update(
+                this,
+                title = state.title.ifBlank { Urls.pretty(tab.web.url) },
+                host = Urls.host(tab.web.url),
+                artwork = state.artwork,
+                playing = true,
+                position = state.position,
+                duration = state.duration
+            )
+            watchSound()
+        } else {
+            soundTabs.remove(tab.id)
+            tab.sound = false
+            if (soundOwner == tab.id) {
+                val other = tabs.firstOrNull { it.id != tab.id && soundTabs.contains(it.id) }
+                if (other != null) {
+                    soundOwner = other.id
+                } else {
+                    soundOwner = -1
+                    PlaybackService.stop(this)
+                }
+            }
+        }
+    }
+
+    /** One command from the notification, sent into the page that owns it. */
+    private fun sendToPage(command: String) {
+        val owner = tabs.firstOrNull { it.id == soundOwner } ?: currentTab() ?: return
+        val js = when {
+            command == PlaybackService.CMD_PLAY -> MediaProbe.PLAY
+            command == PlaybackService.CMD_PAUSE -> MediaProbe.PAUSE
+            command == PlaybackService.CMD_BACK -> MediaProbe.seekBy(-10_000)
+            command == PlaybackService.CMD_FORWARD -> MediaProbe.seekBy(30_000)
+            command.startsWith("seek:") -> {
+                val at = command.removePrefix("seek:").toLongOrNull() ?: return
+                "(function(){var e=document.querySelectorAll('video,audio');" +
+                    "for(var i=0;i<e.length;i++){try{e[i].currentTime=" + (at / 1000.0) + ";}catch(x){}} return 'ok';})()"
+            }
+            command == PlaybackService.CMD_STOP -> MediaProbe.STOP
+            else -> return
+        }
+        try {
+            owner.web.evaluateJavascript(js, null)
+            if (command == PlaybackService.CMD_STOP) {
+                soundTabs.remove(owner.id)
+                owner.sound = false
+                soundOwner = -1
+                PlaybackService.stop(this)
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "sending a command to the page", e)
+        }
+    }
+
+    /** Android 13 wants to be asked once; refusing only costs the shade controls. */
+    private fun askForNotificationPermission() {
+        if (android.os.Build.VERSION.SDK_INT < 33) return
+        try {
+            if (checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS) ==
+                android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) return
+            if (Prefs.notificationAsked) return
+            Prefs.notificationAsked = true
+            requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 71)
+        } catch (e: Throwable) {
+            // The sound still stops when the tab closes.
+        }
     }
 
     /** The cards, the new-tab card and the count line, in the app's own shapes. */
