@@ -117,6 +117,21 @@ class TikTokTest {
     }
 
     @Test
+    fun theRecordSaysWhatWasSentAndWhatCameBack() {
+        val record = """
+            headers sent: User-Agent, Accept, Accept-Language, sec-ch-ua, sec-fetch-mode
+            front page: 200, cookies tt_chain_token,tt_csrf_token,ttwid
+            post page: 403 at https://www.tiktok.com/@a/video/1, cookies ttwid,tt_csrf_token
+            cookies after: ttwid, tt_csrf_token, tt_chain_token
+            answer: <!DOCTYPE html><html><head><title>Verify</title></head>
+        """.trimIndent()
+        val said = TikTok.summary(record)
+        assertEquals("Last TikTok post read: answer 403, cookies ttwid, tt_csrf_token, tt_chain_token", said)
+        assertNull(TikTok.summary(null))
+        assertNull(TikTok.summary("   "))
+    }
+
+    @Test
     fun aCheckIsToldApartFromAPostThatIsNotThere() {
         val post = TikTok.Page("https://www.tiktok.com/@a/video/7301234567890123456", page(videoPost), "ttwid=x", 200)
         assertFalse(TikTok.askedForACheck(post))

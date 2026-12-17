@@ -131,6 +131,9 @@ class SettingsActivity : AppCompatActivity() {
         Playback.lastPopup()?.let { seen -> row("Last popup the page asked for", seen) }
         Playback.lastPageError()?.let { seen -> row("Last page error", seen) }
         GoogleSignIn.line()?.let { seen -> row("Last sign-in handoff", seen) }
+        TikTok.summary(Prefs.tiktokLast)?.let { seen ->
+            row("Last TikTok post read", seen) { showTikTokRecord() }
+        }
         backgroundRow()
 
         section("Shield")
@@ -474,6 +477,26 @@ class SettingsActivity : AppCompatActivity() {
     private fun colourName(value: Int): String {
         val match = palette.firstOrNull { it.second == value }
         return match?.first ?: "Colour"
+    }
+
+    /**
+     * Everything the last TikTok read sent and got, because a challenge is only
+     * diagnosable from the request that met it: the status, the address it ended
+     * at, the cookies it held and the first line of what came back.
+     */
+    private fun showTikTokRecord() {
+        val text = Prefs.tiktokLast ?: return
+        val sheet = Panel.sheet(this)
+        sheet.title("Last TikTok post read")
+        val body = TextView(this)
+        body.text = text
+        body.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        body.setTextColor(getColor(R.color.text_secondary))
+        body.setPadding(dp(16), dp(4), dp(16), dp(12))
+        body.setTextIsSelectable(true)
+        sheet.view(body)
+        sheet.row("Close") {}
+        sheet.show()
     }
 
     private fun row(title: String, sub: String?, onClick: (() -> Unit)? = null): LinearLayout {

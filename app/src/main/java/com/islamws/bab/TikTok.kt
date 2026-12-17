@@ -59,15 +59,64 @@ object TikTok {
             "Chrome/159.0.0.0 Safari/537.36"
 
     /** A post page as it arrived, with the address it ended at and the cookies it set. */
-    class Page(val url: String, val html: String, val cookie: String?, val code: Int)
+    class Page(
+        val url: String,
+        val html: String,
+        val cookie: String?,
+        val code: Int,
+        /** What was asked and what came back, in the words the diagnostics show. */
+        val record: String = ""
+    )
+
+    const val HOME = "https://www.tiktok.com/"
+
+    /**
+     * The headers a desktop Chrome puts on a page it is navigating to. A bot
+     * check keys on these being absent, because a bare HTTP client looks exactly
+     * like a client with nothing to declare.
+     */
+    private val browserHeaders = linkedMapOf(
+        "User-Agent" to DESKTOP,
+        "Accept" to "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+        "Accept-Language" to "en-US,en;q=0.9",
+        "sec-ch-ua" to "\"Chromium\";v=\"159\", \"Google Chrome\";v=\"159\", \"Not-A.Brand\";v=\"24\"",
+        "sec-ch-ua-mobile" to "?0",
+        "sec-ch-ua-platform" to "\"Windows\"",
+        "Sec-Fetch-Site" to "none",
+        "Sec-Fetch-Mode" to "navigate",
+        "Sec-Fetch-User" to "?1",
+        "Sec-Fetch-Dest" to "document",
+        "Upgrade-Insecure-Requests" to "1"
+    )
+
+    /** One answer, with the address it ended at. */
+    private class Answer(val url: String, val code: Int, val body: String)
 
     /**
      * Asks TikTok for the post, following a short link first: a vt. or vm.
      * address answers with a redirect and an empty body, so a fetch that stops
      * there has nothing to read. The cookies the page sets are kept, because
      * the media servers ask for them before they will serve the film.
+     *
+     * The front page is asked for first with the same client. A client that has
+     * never touched tiktok.com can be challenged before it holds any cookie at
+     * all, so the cookies are warmed before the post is asked for.
      */
     fun fetch(url: String, cookie: String?): Page? {
+        val jar = CookieJar(cookie)
+        val record = StringBuilder()
+        record.append("headers sent: ").append(browserHeaders.keys.joinToString(", ")).append('\n')
+        ask(HOME, jar, record, "front page")
+        val answer = ask(url, jar, record, "post page") ?: return null
+        val cookies = jar.header()
+        record.append("cookies after: ").append(if (cookies.isNullOrBlank()) "none" else jar.names().joinToString(", ")).append('\n')
+        val head = answer.body.trim().take(240).replace(Regex("\\s+"), " ")
+        record.append("answer: ").append(if (head.isEmpty()) "(empty body)" else head)
+        return Page(answer.url, answer.body, cookies ?: cookie, answer.code, record.toString())
+    }
+
+    /** One request, its cookies folded into the jar and its answer written down. */
+    private fun ask(url: String, jar: CookieJar, record: StringBuilder, what: String): Answer? {
         var connection: HttpURLConnection? = null
         return try {
             connection = Net.open(Urls.encodedRequest(url)).apply {
@@ -75,27 +124,31 @@ object TikTok {
                 readTimeout = 20000
                 instanceFollowRedirects = true
             }
-            connection.setRequestProperty("User-Agent", DESKTOP)
-            connection.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*;q=0.8")
-            connection.setRequestProperty("Accept-Language", "en-US,en;q=0.9")
-            cookie?.takeIf { it.isNotBlank() }?.let { connection.setRequestProperty("Cookie", it) }
+            browserHeaders.forEach { (name, value) -> connection.setRequestProperty(name, value) }
+            jar.header()?.let { connection.setRequestProperty("Cookie", it) }
             connection.connect()
             val code = connection.responseCode
-            val body = if (code in 200..299) {
-                connection.inputStream.bufferedReader().use { it.readText() }
-            } else {
+            val body = try {
+                val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+                stream?.bufferedReader()?.use { it.readText() } ?: ""
+            } catch (e: Exception) {
                 ""
             }
             // The page's own cookies, which the media servers ask for before
             // they will serve the film. Read by name rather than by one spelling
             // of the header, because the casing is not guaranteed.
-            val jar = CookieJar(cookie)
             val setCookies = connection.headerFields.entries
                 .filter { it.key.equals("Set-Cookie", ignoreCase = true) }
                 .flatMap { it.value ?: emptyList() }
             jar.absorb(setCookies)
-            Page(connection.url?.toString() ?: url, body, jar.header() ?: cookie, code)
+            val ended = connection.url?.toString() ?: url
+            record.append(what).append(": ").append(code)
+            if (ended != url) record.append(" at ").append(ended)
+            record.append(", cookies ").append(if (jar.isEmpty()) "none" else jar.names().joinToString(","))
+            record.append('\n')
+            Answer(ended, code, body)
         } catch (e: Exception) {
+            record.append(what).append(": ").append(e.javaClass.simpleName).append('\n')
             null
         } finally {
             try {
@@ -104,6 +157,16 @@ object TikTok {
                 // already gone
             }
         }
+    }
+
+    /** The one line the settings row shows for the last post Bab tried to read. */
+    fun summary(record: String?): String? {
+        val text = record?.takeIf { it.isNotBlank() } ?: return null
+        val post = text.lines().firstOrNull { it.startsWith("post page: ") } ?: return "Nothing was recorded"
+        val code = post.removePrefix("post page: ").substringBefore(' ').substringBefore(',')
+        val cookies = text.lines().firstOrNull { it.startsWith("cookies after: ") }
+            ?.removePrefix("cookies after: ")?.trim()
+        return "Last TikTok post read: answer " + code + ", cookies " + (cookies ?: "unknown")
     }
 
     /**

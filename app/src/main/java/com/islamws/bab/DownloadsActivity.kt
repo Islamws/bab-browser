@@ -716,6 +716,9 @@ class DownloadsActivity : AppCompatActivity() {
                 null
             }
             val read = page?.let { TikTok.read(it.html, it.url) }
+            // Written down whether it worked or not: a check on his phone is
+            // only diagnosable from what was actually sent and answered.
+            if (page != null) Prefs.tiktokLast = page.record
             // Decided here, off the UI thread: telling a dead link apart from a
             // check costs one more request, and a request never runs on the UI.
             val reason = TikTok.why(page, read) { TikTok.exists(page?.url ?: url) }

@@ -40,6 +40,11 @@ object Prefs {
         get() = sp.getString("home", "") ?: ""
         set(value) = sp.edit().putString("home", value).apply()
 
+    /** What was asked of TikTok and what came back, for the settings row. */
+    var tiktokLast: String?
+        get() = sp.getString("tiktok_last", null)
+        set(value) = sp.edit().putString("tiktok_last", value?.take(4000)).apply()
+
     var bgKind: Int
         get() = sp.getInt("bg_kind", BG_COLOUR)
         set(value) = sp.edit().putInt("bg_kind", value).apply()
