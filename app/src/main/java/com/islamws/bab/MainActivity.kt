@@ -1549,6 +1549,81 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * A sideways drag closes one tab. The card follows the finger, and letting go
+     * past a third of its width takes it out of the list. Up and down still
+     * scrolls and still pulls the sheet, because only a sideways move counts.
+     */
+    private fun swipeToClose(card: View, index: Int) {
+        var downX = 0f
+        var downY = 0f
+        var dragging = false
+        card.setOnTouchListener { view, event ->
+            when (event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downX = event.rawX
+                    downY = event.rawY
+                    dragging = false
+                    // The pull down that spreads the cards still gets the gesture.
+                    pullDown.onTouch(view, event)
+                    false
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    when (SwipeAway.decide(dx, dy, view.width, false)) {
+                        SwipeAway.Move.DRAG -> {
+                            dragging = true
+                            view.translationX = dx
+                            view.alpha = 1f - (kotlin.math.abs(dx) / (view.width.coerceAtLeast(1) * 1.6f))
+                            true
+                        }
+                        else -> pullDown.onTouch(view, event)
+                    }
+                }
+                android.view.MotionEvent.ACTION_UP -> {
+                    val dx = event.rawX - downX
+                    val dy = event.rawY - downY
+                    if (!dragging) {
+                        pullDown.onTouch(view, event)
+                        false
+                    } else {
+                        dragging = false
+                        if (SwipeAway.decide(dx, dy, view.width, true) == SwipeAway.Move.CLOSE) {
+                            // Reopen in the header covers a mistake, so a single
+                            // swipe needs no question.
+                            view.animate()
+                                .translationX(if (dx > 0) view.width.toFloat() else -view.width.toFloat())
+                                .alpha(0f)
+                                .setDuration(160)
+                                .withEndAction {
+                                    tabs.getOrNull(index)?.let { closed ->
+                                        closed.web.url?.takeIf { !Tabs.isBlank(it) }
+                                            ?.let { closedTabs.add(it) }
+                                    }
+                                    closeTab(index)
+                                }
+                                .start()
+                        } else {
+                            view.animate().translationX(0f).alpha(1f).setDuration(120).start()
+                        }
+                        true
+                    }
+                }
+                android.view.MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) {
+                        dragging = false
+                        view.animate().translationX(0f).alpha(1f).setDuration(120).start()
+                        true
+                    } else {
+                        false
+                    }
+                }
+                else -> false
+            }
+        }
+    }
+
     /** One action, in the switcher's own quiet type. */
     private fun tabAction(text: String, enabled: Boolean, onClick: () -> Unit): TextView {
         val view = TextView(this)
@@ -1771,7 +1846,7 @@ class MainActivity : AppCompatActivity() {
                 closeTabsSheet()
             }
             // A card is clickable, so it consumes the touch before the list does.
-            card.setOnTouchListener(pullDown)
+            swipeToClose(card, index)
             cards.addView(card)
         }
         cards.addView(
