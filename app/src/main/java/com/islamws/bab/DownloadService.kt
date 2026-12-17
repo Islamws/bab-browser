@@ -46,7 +46,11 @@ class DownloadService : Service() {
         const val EXTRA_ID = "job_id"
 
         private const val CHANNEL = "bab_downloads"
+        private const val DONE_CHANNEL = "bab_downloads_done"
         private const val NOTIFICATION_ID = 41
+        private const val FINISHED_BASE = 100
+        private const val GROUP_SUMMARY = 42
+        private const val GROUP_DONE = "bab_finished"
         private const val CONNECTIONS = 4
         private const val CHUNK = 64 * 1024
 
@@ -244,6 +248,7 @@ class DownloadService : Service() {
         } catch (ignored: Throwable) {
             // The remembered or stored name still stands.
         }
+        listenForWifi()
         try {
             setup()
         } catch (e: Throwable) {
@@ -295,6 +300,9 @@ class DownloadService : Service() {
                     pausedJobs.add(id)
                     db.setJobStatus(id, Jobs.PAUSED)
                     dropConnections(id)
+                    // The service is about to stop, so the paused row keeps a
+                    // notification of its own with Resume on it.
+                    pausedNote(db.job(id), false)
                 }
             }
 
@@ -308,10 +316,12 @@ class DownloadService : Service() {
             }
 
             ACTION_PAUSE_ALL -> {
-                // Everything that is going stops, and nothing new starts.
+                // Everything that is going stops, and nothing new starts. Nothing
+                // is deleted: every file stays where it is, ready to resume.
                 db.jobs().filter { it.status == Jobs.RUNNING }.forEach { pausedJobs.add(it.id) }
                 db.pauseAll()
                 dropConnections(-1L)
+                pausedNote(null, true)
             }
 
             ACTION_RESUME_ALL -> {
@@ -325,6 +335,14 @@ class DownloadService : Service() {
                     cancelledJobs.add(id)
                     dropConnections(id)
                     db.deleteJob(id)
+                    try {
+                        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                        manager.cancel(NOTIFICATION_ID)
+                        manager.cancel(NOTIFICATION_ID + 1)
+                        manager.cancel(FINISHED_BASE + id.toInt())
+                    } catch (e: Throwable) {
+                        // Nothing left to clear.
+                    }
                 }
             }
 
@@ -363,6 +381,14 @@ class DownloadService : Service() {
                     aliveWorkers.incrementAndGet()
                     try {
                         while (true) {
+                            if (holdForWifi()) {
+                                try {
+                                    Thread.sleep(2000L)
+                                } catch (ignored: InterruptedException) {
+                                    break
+                                }
+                                continue
+                            }
                             val job = claim()
                             if (job == null) {
                                 // Nothing to take this moment. If something is
@@ -416,6 +442,47 @@ class DownloadService : Service() {
      * it running happen together, so two threads cannot take the same file.
      */
     private fun claim(): Job? = DownloadQueue.claim(db)
+
+    /**
+     * Wi-Fi only: a download waits rather than starting on mobile data, and the
+     * row says what it is waiting for instead of looking stalled.
+     */
+    private fun holdForWifi(): Boolean {
+        if (!Prefs.wifiOnly) return false
+        if (!Wifi.holds(true, Wifi.onWifi(this))) return false
+        try {
+            db.jobs().filter { it.status == Jobs.QUEUED && it.error != Wifi.WAITING }
+                .forEach { db.setJobStatus(it.id, Jobs.QUEUED, Wifi.WAITING) }
+        } catch (e: Throwable) {
+            // The row keeps its old line; the download still waits.
+        }
+        return true
+    }
+
+    /** Wi-Fi coming back is the only thing that reopens the gate. */
+    private fun listenForWifi() {
+        try {
+            val manager = getSystemService(android.net.ConnectivityManager::class.java) ?: return
+            manager.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: android.net.Network) {
+                    if (!Prefs.wifiOnly || Wifi.onWifi(this@DownloadService)) {
+                        ensureRunning()
+                    }
+                }
+
+                override fun onCapabilitiesChanged(
+                    network: android.net.Network,
+                    caps: android.net.NetworkCapabilities
+                ) {
+                    if (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)) {
+                        ensureRunning()
+                    }
+                }
+            })
+        } catch (e: Throwable) {
+            CrashLog.record(this, "watching for Wi-Fi", e)
+        }
+    }
 
     /** Whether a job is still waiting for a thread. */
     private fun waiting(): Boolean = try {
@@ -1349,10 +1416,15 @@ class DownloadService : Service() {
         val channel = NotificationChannel(CHANNEL, "Downloads", NotificationManager.IMPORTANCE_LOW)
         channel.description = "Files Bab is downloading"
         manager.createNotificationChannel(channel)
+        // The ending is worth a sound; the progress is not.
+        val done = NotificationChannel(DONE_CHANNEL, "Finished downloads", NotificationManager.IMPORTANCE_DEFAULT)
+        done.description = "A download that finished or failed, waiting for you"
+        done.enableVibration(true)
+        manager.createNotificationChannel(done)
     }
 
-    private fun foreground(title: String, text: String) {
-        val notification = build(title, text, 0, 0, true)
+    private fun foreground(title: String, text: String, jobId: Long = -1L, paused: Boolean = false) {
+        val notification = build(title, text, 0, 0, true, jobId, paused)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -1383,43 +1455,145 @@ class DownloadService : Service() {
         }
     }
 
-    private fun build(title: String, text: String, done: Long, total: Long, ongoing: Boolean): Notification {
+    private fun build(
+        title: String,
+        text: String,
+        done: Long,
+        total: Long,
+        ongoing: Boolean,
+        jobId: Long = -1L,
+        paused: Boolean = false
+    ): Notification {
         val open = PendingIntent.getActivity(
             this, 0, Intent(this, DownloadsActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val builder = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ic_stat_download)
             .setContentTitle(title)
             .setContentText(text)
             .setOngoing(ongoing)
             .setOnlyAlertOnce(true)
+            .setAutoCancel(false)
             .setContentIntent(open)
             .setPriority(NotificationCompat.PRIORITY_LOW)
-        if (total > 0) {
-            builder.setProgress(100, ((done * 100) / total).toInt(), false)
+        if (jobId > 0) {
+            if (paused) {
+                builder.addAction(0, "Resume", command(ACTION_RESUME, jobId))
+            } else {
+                builder.addAction(0, "Pause", command(ACTION_PAUSE, jobId))
+            }
+            builder.addAction(0, "Cancel", command(ACTION_CANCEL, jobId))
+        }
+        builder.addAction(0, "Stop all", command(ACTION_PAUSE_ALL, -1L))
+        val percent = Progress.percent(done, total)
+        if (percent >= 0) {
+            builder.setProgress(100, percent, false)
+            builder.setSubText(percent.toString() + "%")
         } else {
             builder.setProgress(0, 0, true)
         }
         return builder.build()
     }
 
+    /**
+     * The ending: a finished or failed download stays in the shade until he
+     * removes it, with a sound once, and several endings are grouped rather than
+     * filling the shade one by one.
+     */
     private fun notifyFinished(job: Job) {
-        val notification = NotificationCompat.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.stat_sys_download_done)
-            .setContentTitle(job.name)
-            .setContentText("Saved to " + PublicStorage.whereNow(this))
+        val failed = job.status == Jobs.FAILED
+        val text = if (failed) {
+            job.error?.takeIf { it.isNotBlank() } ?: "The download did not finish"
+        } else {
+            "Saved to " + PublicStorage.whereNow(this)
+        }
+        val notification = NotificationCompat.Builder(this, DONE_CHANNEL)
+            .setSmallIcon(R.drawable.ic_stat_download)
+            .setContentTitle((if (failed) "Download failed: " else "Download finished: ") + job.name)
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setGroup(GROUP_DONE)
             .setContentIntent(
                 PendingIntent.getActivity(
-                    this, 0, Intent(this, DownloadsActivity::class.java),
+                    this, job.id.toInt(), Intent(this, DownloadsActivity::class.java),
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
                 )
             )
             .build()
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(NOTIFICATION_ID + 1, notification)
+        manager.notify(FINISHED_BASE + job.id.toInt(), notification)
+        groupEndings(manager)
     }
+
+    /** One line for a batch, so ten files finishing do not post ten rows. */
+    private fun groupEndings(manager: NotificationManager) {
+        try {
+            val recent = db.jobs().filter { it.status == Jobs.DONE || it.status == Jobs.FAILED }
+                .take(6)
+            if (recent.size < 2) return
+            val text = recent.size.toString() + " downloads ended"
+            val summary = NotificationCompat.Builder(this, DONE_CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_download)
+                .setContentTitle("Bab")
+                .setContentText(text)
+                .setGroup(GROUP_DONE)
+                .setGroupSummary(true)
+                .setAutoCancel(true)
+                .setContentIntent(
+                    PendingIntent.getActivity(
+                        this, 1, Intent(this, DownloadsActivity::class.java),
+                        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                    )
+                )
+                .build()
+            manager.notify(GROUP_SUMMARY, summary)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "grouping finished downloads", e)
+        }
+    }
+
+    /**
+     * What is left in the shade when a download is paused from there: the same
+     * row with Resume on it, and nothing deleted.
+     */
+    private fun pausedNote(job: Job?, all: Boolean) {
+        try {
+            val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val open = PendingIntent.getActivity(
+                this, 0, Intent(this, DownloadsActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val builder = NotificationCompat.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_download)
+                .setContentTitle(if (all) "Downloads paused" else (job?.name ?: "Paused"))
+                .setContentText("Paused. Resume when you are ready")
+                .setOngoing(false)
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(false)
+                .setContentIntent(open)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+            if (all) {
+                builder.addAction(0, "Resume all", command(ACTION_RESUME_ALL, -1L))
+            } else if (job != null) {
+                builder.addAction(0, "Resume", command(ACTION_RESUME, job.id))
+                builder.addAction(0, "Cancel", command(ACTION_CANCEL, job.id))
+            }
+            manager.notify(NOTIFICATION_ID + 1, builder.build())
+        } catch (e: Throwable) {
+            CrashLog.record(this, "showing a paused download", e)
+        }
+    }
+
+    /** A notification button, delivered back to this service. */
+    private fun command(action: String, id: Long): PendingIntent = PendingIntent.getService(
+        this,
+        (action + id).hashCode(),
+        Intent(this, DownloadService::class.java).setAction(action).putExtra(EXTRA_ID, id),
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
 
     private fun startMonitor(job: Job, done: AtomicLong, total: Long, activity: AtomicLong): Thread {
         val monitor = Thread {

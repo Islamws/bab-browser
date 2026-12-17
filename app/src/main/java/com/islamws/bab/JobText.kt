@@ -39,6 +39,7 @@ object JobText {
             Jobs.QUEUED -> {
                 parts.add(
                     when {
+                        job.error == Wifi.WAITING -> Wifi.WAITING
                         ahead <= 0 -> "Waiting for the next free slot"
                         ahead == 1 -> "Waiting in the queue · one ahead of it"
                         else -> "Waiting in the queue · " + ahead + " ahead of it"

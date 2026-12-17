@@ -2459,6 +2459,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun startDownload(url: String, userAgent: String?, mime: String?, name: String) {
+        // The status-bar row is worth asking for once, at the first download.
+        askForNotificationPermission()
         val problem = try {
             DownloadService.enqueue(
                 this, url, name, mime, 0,

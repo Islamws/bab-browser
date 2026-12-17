@@ -156,6 +156,11 @@ class SettingsActivity : AppCompatActivity() {
         row("Which lists Bab uses", "Third-party lists, their own licence lines") { showLists() }
 
         section("Downloads")
+        switchRow(
+            "Download on Wi-Fi only",
+            "A download waits for Wi-Fi and starts by itself when it is back",
+            Prefs.wifiOnly
+        ) { on -> Prefs.wifiOnly = on }
         row(
             "Downloads at once",
             Prefs.maxConcurrent.toString() + " at the same time, the rest wait in the queue"

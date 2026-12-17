@@ -229,6 +229,11 @@ object Prefs {
         get() = sp.getString("schedules", "") ?: ""
         set(value) = sp.edit().putString("schedules", value).apply()
 
+    /** Downloads wait for Wi-Fi when this is on. */
+    var wifiOnly: Boolean
+        get() = sp.getBoolean("wifi_only", false)
+        set(value) = sp.edit().putBoolean("wifi_only", value).apply()
+
     /** Asked once for the notification permission, never nagged. */
     var notificationAsked: Boolean
         get() = sp.getBoolean("notification_asked", false)
