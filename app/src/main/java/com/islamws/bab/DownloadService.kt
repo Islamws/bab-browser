@@ -154,6 +154,9 @@ class DownloadService : Service() {
     /** How many connections each job really opened, so the row cannot claim one. */
     private val opened = java.util.concurrent.ConcurrentHashMap<Long, AtomicInteger>()
 
+    /** Jobs the stall watchdog stopped, whose bytes are kept for a resume. */
+    private val stalledJobs = java.util.concurrent.ConcurrentHashMap.newKeySet<Long>()
+
     /**
      * More than one download can run at once, so nothing may live on the service
      * itself: which job this thread is running, whether that job was paused or
@@ -415,6 +418,10 @@ class DownloadService : Service() {
                                 runningJob = -1L
                                 connections.remove(job.id)
                                 opened.remove(job.id)
+                                // Whatever this job did, the queue moves on: a
+                                // slot held by a job that has ended is a queue
+                                // that never starts the next file.
+                                if (waiting()) ensureRunning()
                             }
                         }
                     } catch (e: Throwable) {
@@ -552,7 +559,9 @@ class DownloadService : Service() {
         }
 
         if (cancelled(job.id)) {
-            temp.delete()
+            // A job stopped for silence keeps what it already has, so asking
+            // again carries on instead of starting from nothing.
+            if (!stalledJobs.remove(job.id)) temp.delete()
             return
         }
         if (paused(job.id)) {
@@ -897,7 +906,14 @@ class DownloadService : Service() {
             }.start()
         }
 
-        latch.await()
+        // A piece that will not end - a dead mobile link can leave a socket
+        // hanging past its timeouts - must not keep this worker from the next
+        // file: the queue would stall behind it. The pieces are told to stop
+        // and this job is left to the monitor's own account of it.
+        if (!latch.await(150, java.util.concurrent.TimeUnit.SECONDS)) {
+            stopAll.set(true)
+            dropConnections(job.id)
+        }
         monitor.interrupt()
         saveOffsets(job.id, null)
         try {
@@ -1939,14 +1955,21 @@ class DownloadService : Service() {
                     // worth stopping is a job where no piece anywhere has
                     // delivered a byte for two minutes.
                     val moved = activity.get()
-                    if (moved != lastSeen) {
+                    val open = live[job.id]?.isNotEmpty() == true
+                    if (moved != lastSeen || open) {
+                        // A connection that is still open is not a dead one: it
+                        // has its own read timeout, and it will fail by itself if
+                        // the other end has gone. Only a job with nothing open
+                        // and nothing arriving is worth stopping.
                         lastSeen = moved
                         stillSince = time
                     } else if (time - stillSince > Pieces.SILENCE_MS) {
                         db.setJobStatus(
                             job.id, Jobs.FAILED,
-                            "Nothing arrived for two minutes, so Bab stopped it"
+                            "Nothing arrived for " + (Pieces.SILENCE_MS / 60000) +
+                                " minutes, so Bab stopped it. What it had is kept."
                         )
+                        stalledJobs.add(job.id)
                         cancelledJobs.add(job.id)
                         dropConnections(job.id)
                         break

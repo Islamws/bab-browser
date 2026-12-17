@@ -159,4 +159,11 @@ class PiecesTest {
         assertEquals(Pieces.FIRST_SLICE, Pieces.firstSlice(30_000_000))
         assertEquals(Pieces.MIN_PIECE, Pieces.firstSlice(300_000))
     }
+
+    @Test
+    fun aQuietPatchIsNotADeadOneForAFewMinutes() {
+        // A phone changes network and a tunnel eats a link. Two minutes was
+        // killing transfers that were still receiving; ten is the floor now.
+        assertTrue(Pieces.SILENCE_MS >= 10 * 60 * 1000L)
+    }
 }

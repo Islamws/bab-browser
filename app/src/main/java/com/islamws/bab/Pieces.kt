@@ -86,8 +86,12 @@ object Pieces {
     /** Tries at one offset on a piece that cannot be cut any smaller. */
     const val GIVE_UP_AFTER = 4
 
-    /** No byte anywhere in the job for this long, and it is not coming back. */
-    const val SILENCE_MS = 120_000L
+    /**
+     * No byte anywhere in the job for this long, with nothing open, and it is
+     * not coming back. Ten minutes, not two: a phone changes network, a tunnel
+     * eats a link, and a transfer that was receiving is not a dead one.
+     */
+    const val SILENCE_MS = 600_000L
 
     /**
      * The piece cut in two at the middle of what is left of it: the first half
