@@ -682,6 +682,127 @@ class DownloadsActivity : AppCompatActivity() {
         // The name the last page was loaded with, so a pasted link is asked for
         // the way the browser would ask.
         val agent = Prefs.pageAgent.takeIf { it.isNotBlank() }
+        // A TikTok post is not a file and not a page to sniff: what it offers is
+        // read first, so he chooses before anything is downloaded.
+        val posts = links.filter { TikTok.isPost(it) }
+        if (posts.isNotEmpty()) {
+            if (posts.size > 1) toast("TikTok links are chosen one at a time")
+            tiktokSheet(posts.first())
+            links.filter { !TikTok.isPost(it) }.takeIf { it.isNotEmpty() }?.let { rest ->
+                queueFiles(rest, agent)
+            }
+            return
+        }
+        queueFiles(links, agent)
+    }
+
+    /** The posts whose choices are being read, so a slow page cannot double up. */
+    private val readingPost = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Reads the post the way the browser would read it, with the same identity
+     * and cookies, and then shows what it offers.
+     */
+    private fun tiktokSheet(url: String) {
+        if (!readingPost.compareAndSet(false, true)) return
+        val agent = Prefs.pageAgent.takeIf { it.isNotBlank() }
+        // The browser's own cookies for TikTok, read here because the cookie
+        // store is asked on the thread that owns the page.
+        val cookie = pageCookies("https://www.tiktok.com/")
+        toast("Reading the post…")
+        Thread {
+            val html = try {
+                LinkSniffer.fetchText(url, agent, cookie)
+            } catch (e: Throwable) {
+                null
+            }
+            val read = html?.let { TikTok.read(it, url) }
+            runOnUiThread {
+                readingPost.set(false)
+                showTikTokChoices(url, agent, cookie, read)
+            }
+        }.start()
+    }
+
+    private fun showTikTokChoices(url: String, agent: String?, cookie: String?, read: TikTok.Read?) {
+        when (read) {
+            null -> toast(TikTok.NOT_A_POST)
+            is TikTok.Read.Refused -> toast(read.reason)
+            is TikTok.Read.Found -> {
+                val post = read.post
+                val options = TikTokAsk.options(post)
+                if (options.isEmpty()) {
+                    toast("This post had nothing to save")
+                    return
+                }
+                val id = TikTok.postId(url) ?: "post"
+                val only = TikTokAsk.only(post)
+                if (only != null) {
+                    // One thing on offer: say what it is and go, no sheet.
+                    chooseTikTok(id, agent, cookie, post, only)
+                    return
+                }
+                val sheet = Panel.sheet(this)
+                sheet.title(if (post.onlyWatermarked) "Only with the watermark" else "What to save")
+                options.forEachIndexed { index, option ->
+                    // The first row is the best copy without a watermark: the
+                    // default he gets if he takes the marked one.
+                    sheet.row(option.label, option.detail, if (index == 0) "Best" else null) {
+                        chooseTikTok(id, agent, cookie, post, option)
+                    }
+                }
+                sheet.show()
+            }
+        }
+    }
+
+    /** What the browser itself holds for an address, so a post is read as the page would be. */
+    private fun pageCookies(url: String): String? = try {
+        android.webkit.CookieManager.getInstance().getCookie(url)?.takeIf { it.isNotBlank() }
+    } catch (e: Throwable) {
+        null
+    }
+
+    /** Queues the one thing he chose, with the identity, cookies and referer TikTok asks for. */
+    private fun chooseTikTok(id: String, agent: String?, cookie: String?, post: TikTok.Post, option: TikTokAsk.Option) {
+        val referer = "https://www.tiktok.com/"
+        val mime = TikTokAsk.mime(option)
+        var trouble: String? = null
+        try {
+            when (option.kind) {
+                TikTokAsk.Kind.PHOTOS -> post.photos.forEachIndexed { index, photo ->
+                    trouble = DownloadService.enqueue(
+                        this, photo, TikTokAsk.fileName(id, option, index), mime, 0, referer, agent, cookie
+                    ) ?: trouble
+                }
+                else -> {
+                    val url = option.url ?: post.copies.firstOrNull()?.url
+                    if (url == null) {
+                        trouble = "That copy had no address on the page"
+                    } else {
+                        trouble = DownloadService.enqueue(
+                            this,
+                            url,
+                            TikTokAsk.fileName(id, option),
+                            mime,
+                            0,
+                            referer,
+                            agent,
+                            cookie,
+                            remux = if (option.kind == TikTokAsk.Kind.AUDIO) Remux.SOUND else null
+                        )
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            trouble = e.message ?: e.javaClass.simpleName
+            CrashLog.record(this, "queueing a TikTok post", e)
+        }
+        reload()
+        toast(trouble ?: TikTokAsk.said(option, post.photos.size))
+    }
+
+    private fun queueFiles(links: List<String>, agent: String?) {
         var queued = 0
         var failed = 0
         links.forEach { url ->

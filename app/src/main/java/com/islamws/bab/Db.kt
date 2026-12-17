@@ -42,7 +42,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
             "CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, " +
                 "name TEXT NOT NULL, mime TEXT, total INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, " +
                 "status TEXT NOT NULL, error TEXT, target TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL, " +
-                "referer TEXT, agent TEXT, cookie TEXT, sent_url TEXT, status_code INTEGER, body_snippet TEXT, req_headers TEXT, page_agent TEXT, mint TEXT)"
+                "referer TEXT, agent TEXT, cookie TEXT, sent_url TEXT, status_code INTEGER, body_snippet TEXT, req_headers TEXT, page_agent TEXT, mint TEXT, remux TEXT)"
         )
         // A database made before these columns existed gets them added here.
         listOf(
@@ -54,7 +54,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
             "body_snippet" to "TEXT",
             "req_headers" to "TEXT",
             "page_agent" to "TEXT",
-            "mint" to "TEXT"
+            "mint" to "TEXT",
+            "remux" to "TEXT"
         ).forEach { (name, type) ->
             try {
                 db.execSQL("ALTER TABLE jobs ADD COLUMN " + name + " " + type)
@@ -274,7 +275,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         referer: String? = null,
         agent: String? = null,
         cookie: String? = null,
-        pageAgent: String? = null
+        pageAgent: String? = null,
+        remux: String? = null
     ): Long {
         val now = System.currentTimeMillis()
         ensureJobTables()
@@ -289,6 +291,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
             again.put("referer", referer)
             again.put("agent", agent)
             again.put("page_agent", pageAgent)
+            again.put("remux", remux)
             again.put("cookie", cookie)
             again.put("total", total)
             again.put("done", 0)
@@ -312,6 +315,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         cv.put("agent", agent)
         cv.put("cookie", cookie)
         cv.put("page_agent", pageAgent)
+        cv.put("remux", remux)
         cv.put("total", total)
         cv.put("done", 0)
         cv.put("status", Jobs.QUEUED)
@@ -337,7 +341,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         try {
             readableDatabase.rawQuery(
                 "SELECT id, url, name, mime, total, done, status, error, target, created, " +
-                    "referer, agent, cookie, sent_url, status_code, body_snippet, req_headers, page_agent, mint FROM jobs " +
+                    "referer, agent, cookie, sent_url, status_code, body_snippet, req_headers, page_agent, mint, remux FROM jobs " +
                     "ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, created DESC",
                 null
             ).use { c ->
@@ -348,7 +352,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
                             c.getString(3), c.getLong(4), c.getLong(5), c.getString(6) ?: Jobs.QUEUED,
                             c.getString(7), c.getString(8), c.getLong(9),
                             c.getString(10), c.getString(11), c.getString(12),
-                            c.getString(13), c.getInt(14), c.getString(15), c.getString(16), c.getString(17), c.getString(18)
+                            c.getString(13), c.getInt(14), c.getString(15), c.getString(16), c.getString(17), c.getString(18),
+                            c.getString(19)
                         )
                     )
                 }

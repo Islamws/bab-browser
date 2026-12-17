@@ -34,7 +34,9 @@ data class Job(
     /** The name the page itself was loaded with, for the card to compare. */
     val pageAgent: String? = null,
     /** How the address in use was minted, in words. */
-    val mint: String? = null
+    val mint: String? = null,
+    /** What to do with the file once it arrives: [Remux.SOUND] keeps only the sound. */
+    val remux: String? = null
 )
 
 data class Part(val idx: Int, val start: Long, val end: Long, val done: Long)

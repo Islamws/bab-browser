@@ -67,7 +67,8 @@ class DownloadService : Service() {
             referer: String? = null,
             agent: String? = null,
             cookie: String? = null,
-            pageAgent: String? = null
+            pageAgent: String? = null,
+            remux: String? = null
         ): String? {
             var id = -1L
             try {
@@ -76,7 +77,7 @@ class DownloadService : Service() {
                 // The name on disk is decided here, once, so a queued job can
                 // never carry an encoded name or a missing ending into the file.
                 val disk = Urls.diskName(name, url, mime)
-                id = db.addJob(url, disk, mime, size, referer, agent, cookie, pageAgent)
+                id = db.addJob(url, disk, mime, size, referer, agent, cookie, pageAgent, remux)
             } catch (e: Throwable) {
                 CrashLog.record(ctx, "recording the download", e)
                 return "Bab could not record the download: " + (e.message ?: e.javaClass.simpleName)
@@ -574,6 +575,28 @@ class DownloadService : Service() {
         if (!temp.exists() || temp.length() <= 0L) {
             // An empty file in the gallery looks like his content and is not.
             db.setJobStatus(job.id, Jobs.FAILED, "Nothing arrived, so nothing was saved")
+            return
+        }
+        // A job that wants only the sound of a post: the track inside the film
+        // is copied out as it is, so what he gets is the post's own audio and
+        // never a second encode of it.
+        if (job.remux == Remux.SOUND) {
+            val sound = File(temp.parentFile, temp.name + ".m4a")
+            val taken = Remux.sound(temp, sound)
+            temp.delete()
+            if (!taken) {
+                db.setJobStatus(job.id, Jobs.FAILED, Remux.FAILED_NOTE)
+                return
+            }
+            val name = Urls.withEnding(job.name, "m4a")
+            db.setJobNameMime(job.id, name, "audio/mp4")
+            val uri = publish(job.copy(name = name, mime = "audio/mp4"), sound)
+            db.setJobTarget(job.id, uri)
+            db.setJobProgress(job.id, sound.length(), sound.length())
+            db.setJobStatus(job.id, Jobs.DONE, howItCame(job))
+            // The address is not remembered as a finished file: what he saved is
+            // the sound out of it, so the film itself is still his to download.
+            notifyFinished(job)
             return
         }
         // A joined stream is a video file, not a playlist: a picture-only HLS
