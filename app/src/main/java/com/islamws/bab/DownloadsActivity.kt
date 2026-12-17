@@ -925,31 +925,26 @@ class DownloadsActivity : AppCompatActivity() {
      */
     private fun tiktokSheet(url: String) {
         if (!readingPost.compareAndSet(false, true)) return
-        // The browser's own cookies for TikTok, read here because the cookie
-        // store is asked on the thread that owns the page.
-        val browser = pageCookies("https://www.tiktok.com/")
         toast("Reading the post…")
-        Thread {
-            val page = try {
-                TikTok.fetch(url, browser)
-            } catch (e: Throwable) {
-                null
-            }
-            val read = page?.let { TikTok.read(it.html, it.url) }
-            // Written down whether it worked or not: a check on his phone is
-            // only diagnosable from what was actually sent and answered.
-            if (page != null) Prefs.tiktokLast = page.record
-            // Decided here, off the UI thread: telling a dead link apart from a
-            // check costs one more request, and a request never runs on the UI.
-            val reason = TikTok.why(page, read) { TikTok.exists(page?.url ?: url) }
-            runOnUiThread {
-                readingPost.set(false)
-                showTikTokChoices(url, page, reason)
-            }
-        }.start()
+        // The post is read by a page Bab itself loads, the way he reads it: a
+        // plain request to TikTok answers a wall, a real browser answers the post.
+        TikTokWeb.read(this, url) { seen, read ->
+            // Written down whether it worked or not: a wall on his phone is only
+            // diagnosable from what the page actually was.
+            if (seen != null) Prefs.tiktokLast = seen.record
+            // Telling a dead link from a check costs one more request, and a
+            // request never runs on the thread that draws the screen.
+            Thread {
+                val reason = TikTok.why(seen, read) { TikTok.exists(seen?.url ?: url) }
+                runOnUiThread {
+                    readingPost.set(false)
+                    showTikTokChoices(url, seen, reason)
+                }
+            }.start()
+        }
     }
 
-    private fun showTikTokChoices(url: String, page: TikTok.Page?, read: TikTok.Read?) {
+    private fun showTikTokChoices(url: String, seen: TikTok.Seen?, read: TikTok.Read?) {
         when (read) {
             null -> toast(TikTok.NOT_A_POST)
             is TikTok.Read.Refused -> toast(read.reason)
@@ -962,8 +957,10 @@ class DownloadsActivity : AppCompatActivity() {
                 }
                 // The post's own address and the cookies its page set: the media
                 // servers ask for both before they will serve the film.
-                val referer = page?.url ?: url
-                val cookie = page?.cookie
+                val referer = seen?.url ?: url
+                // The cookies the browser itself holds: the media servers ask
+                // for them before they will serve the film.
+                val cookie = pageCookies(TikTok.HOME) ?: pageCookies(referer)
                 val id = TikTok.postId(referer) ?: "post"
                 val only = TikTokAsk.only(post)
                 if (only != null) {

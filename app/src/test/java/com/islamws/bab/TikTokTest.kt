@@ -117,58 +117,70 @@ class TikTokTest {
     }
 
     @Test
-    fun theRecordSaysWhatWasSentAndWhatCameBack() {
+    fun theRecordSaysWhatThePageWasAndWhatItCarried() {
         val record = """
-            headers sent: User-Agent, Accept, Accept-Language, sec-ch-ua, sec-fetch-mode
-            front page: 200, cookies tt_chain_token,tt_csrf_token,ttwid
-            post page: 403 at https://www.tiktok.com/@a/video/1, cookies ttwid,tt_csrf_token
-            cookies after: ttwid, tt_csrf_token, tt_chain_token
-            answer: <!DOCTYPE html><html><head><title>Verify</title></head>
+            page: loaded in 1830 ms
+            post: the page carried it
+            cookies: ttwid, tt_csrf_token, tt_chain_token
+            title: TikTok - Make Your Day
+            answer: {__DEFAULT_SCOPE__={webapp.video-detail={...}}}
         """.trimIndent()
-        val said = TikTok.summary(record)
-        assertEquals("Last TikTok post read: answer 403, cookies ttwid, tt_csrf_token, tt_chain_token", said)
+        assertEquals(
+            "Last TikTok post read: the page carried it, cookies ttwid, tt_csrf_token, tt_chain_token",
+            TikTok.summary(record)
+        )
+        val empty = """
+            page: loaded in 900 ms, no post data
+            post: none
+            cookies: none
+            title: Just a moment...
+            answer: Verifying you are human
+        """.trimIndent()
+        assertEquals("Last TikTok post read: none, cookies none", TikTok.summary(empty))
         assertNull(TikTok.summary(null))
         assertNull(TikTok.summary("   "))
     }
 
     @Test
     fun aCheckIsToldApartFromAPostThatIsNotThere() {
-        val post = TikTok.Page("https://www.tiktok.com/@a/video/7301234567890123456", page(videoPost), "ttwid=x", 200)
+        val post = TikTok.Seen(
+            "https://www.tiktok.com/@a/video/7301234567890123456",
+            "TikTok - Make Your Day",
+            true,
+            308324,
+            "",
+            "page: loaded"
+        )
         assertFalse(TikTok.askedForACheck(post))
-        assertTrue(TikTok.why(post, TikTok.read(post.html, post.url)) { false } is TikTok.Read.Found)
+        val saidPost = TikTok.why(post, TikTok.read(page(videoPost))) { false }
+        assertTrue(saidPost is TikTok.Read.Found)
+
+        val nothing = page("""{"__DEFAULT_SCOPE__":{}}""")
 
         // A page that came back as a challenge, not a post.
-        val challenge = TikTok.Page("https://www.tiktok.com/@a/video/1", "<html>Please verify you are a person</html>", null, 200)
+        val challenge = TikTok.Seen("https://www.tiktok.com/@a/video/1", "Just a moment...", false, 0, "Please verify you are a person")
         assertTrue(TikTok.askedForACheck(challenge))
-        assertEquals(
-            TikTok.CHECK,
-            (TikTok.why(challenge, TikTok.read(challenge.html, challenge.url)) { false } as TikTok.Read.Refused).reason
-        )
+        val saidChallenge = TikTok.why(challenge, TikTok.readJson(nothing)) { false } as TikTok.Read.Refused
+        assertEquals(TikTok.CHECK, saidChallenge.reason)
 
         // A page with nothing on it, where the post itself is gone.
-        val empty = TikTok.Page("https://www.tiktok.com/@a/video/1", "<html><body>hello</body></html>", null, 200)
+        val empty = TikTok.Seen("https://www.tiktok.com/@a/video/1", "TikTok", false, 0, "hello")
         assertFalse(TikTok.askedForACheck(empty))
-        assertEquals(
-            TikTok.NOT_AVAILABLE,
-            (TikTok.why(empty, TikTok.read(empty.html, empty.url)) { false } as TikTok.Read.Refused).reason
-        )
+        val saidEmpty = TikTok.why(empty, TikTok.readJson(nothing)) { false } as TikTok.Read.Refused
+        assertEquals(TikTok.NOT_AVAILABLE, saidEmpty.reason)
+
         // ... but if TikTok's own embed answer says the post is there, it was a check.
-        assertEquals(
-            TikTok.CHECK,
-            (TikTok.why(empty, TikTok.read(empty.html, empty.url)) { true } as TikTok.Read.Refused).reason
-        )
+        val saidThere = TikTok.why(empty, TikTok.readJson(nothing)) { true } as TikTok.Read.Refused
+        assertEquals(TikTok.CHECK, saidThere.reason)
 
         // A refusal with a reason of its own keeps it.
         val denied = page("""{"__DEFAULT_SCOPE__":{"webapp.video-detail":{"statusCode":10204}}}""")
-        val refused = TikTok.Page("https://www.tiktok.com/@a/video/1", denied, null, 200)
-        assertEquals(
-            TikTok.NOT_AVAILABLE,
-            (TikTok.why(refused, TikTok.read(refused.html, refused.url)) { true } as TikTok.Read.Refused).reason
-        )
+        val saidDenied = TikTok.why(empty, TikTok.read(denied)) { true } as TikTok.Read.Refused
+        assertEquals(TikTok.NOT_AVAILABLE, saidDenied.reason)
 
         // Nothing came back at all.
-        assertEquals(TikTok.NO_ANSWER, (TikTok.why(null, null) { true } as TikTok.Read.Refused).reason)
-        assertTrue(TikTok.askedForACheck(TikTok.Page("https://www.tiktok.com/x", "", null, 403)))
+        val saidNothing = TikTok.why(null, null) { true } as TikTok.Read.Refused
+        assertEquals(TikTok.NO_ANSWER, saidNothing.reason)
     }
 
     @Test
