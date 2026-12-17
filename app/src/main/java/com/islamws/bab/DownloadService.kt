@@ -779,10 +779,15 @@ class DownloadService : Service() {
                                         done.addAndGet(read.toLong())
                                         activity.set(System.currentTimeMillis())
                                         if (!expanded.get() && wanted > 1 &&
-                                            piece.done >= minOf(Pieces.FIRST_SLICE, piece.length)
+                                            piece.done >= minOf(Pieces.firstSlice(total), piece.length)
                                         ) {
                                             if (expanded.compareAndSet(false, true)) {
-                                                val cut = Pieces.cutRest(piece, wanted, nextIndex.getAndAdd(wanted))
+                                                // What is left decides how many pieces it
+                                                // can be, not what the whole file was worth.
+                                                val count = Pieces.piecesFor(
+                                                    piece.end - piece.from + 1, wanted
+                                                )
+                                                val cut = Pieces.cutRest(piece, count, nextIndex.getAndAdd(count))
                                                 if (cut != null) {
                                                     val old = piece
                                                     piece = cut.first
@@ -793,7 +798,7 @@ class DownloadService : Service() {
                                                         outstanding.incrementAndGet()
                                                         queue.put(it)
                                                     }
-                                                    connections[job.id] = wanted
+                                                    connections[job.id] = count
                                                     // This connection has done its
                                                     // share: the rest is queued.
                                                     break

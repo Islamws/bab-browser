@@ -41,7 +41,6 @@ object Pieces {
     fun connectionsFor(fixed: Int, total: Long): Int {
         val wanted = when {
             fixed > 0 -> fixed
-            total >= 16L * 1024 * 1024 -> 16
             total >= 4L * 1024 * 1024 -> 8
             total >= 1L * 1024 * 1024 -> 4
             else -> 1
@@ -50,6 +49,30 @@ object Pieces {
         val bySize = (total / MIN_PIECE).toInt().coerceAtLeast(1)
         return wanted.coerceAtMost(bySize).coerceIn(1, 32)
     }
+
+    /**
+     * How many pieces what is left of a file can be cut into, which is not the
+     * same question as how many connections the whole file is worth.
+     *
+     * The first slice is already gone by the time this is asked, so a 2.7 MB
+     * file has 1.7 MB left: four pieces of it would each be smaller than a
+     * piece is allowed to be, and asking for four would leave it on the one
+     * connection it started with. Three pieces of what is actually there is the
+     * right answer, and it is the difference between a small file fanning out
+     * and a small file crawling.
+     */
+    fun piecesFor(left: Long, wanted: Int): Int =
+        (left / MIN_PIECE).toInt().coerceAtMost(wanted).coerceAtLeast(1)
+
+    /**
+     * How much of a file the first connection fetches before the rest is cut.
+     *
+     * One connection has to prove the server serves pieces before a crowd is
+     * asked for them, but on a small file a whole megabyte is a third of it and
+     * the cut arrives when there is almost nothing left to cut. So the first
+     * slice is an eighth of a small file, and never less than one piece.
+     */
+    fun firstSlice(total: Long): Long = minOf(FIRST_SLICE, maxOf(MIN_PIECE, total / 8))
 
     /** No piece is made smaller than this. */
     const val MIN_PIECE = 512L * 1024

@@ -125,7 +125,8 @@ class PiecesTest {
         assertEquals(2, Pieces.connectionsFor(0, 1024L * 1024))
         assertEquals(4, Pieces.connectionsFor(0, 3_000_000))
         assertEquals(8, Pieces.connectionsFor(0, 6_000_000))
-        assertEquals(16, Pieces.connectionsFor(0, 20_000_000))
+        // The ceiling is eight by itself; sixteen and thirty-two are his to pin.
+        assertEquals(8, Pieces.connectionsFor(0, 20_000_000))
     }
 
     @Test
@@ -136,5 +137,26 @@ class PiecesTest {
         // two megabytes is three pieces of half a megabyte each, not four.
         assertEquals(3, Pieces.connectionsFor(8, 2_000_000))
         assertEquals(32, Pieces.connectionsFor(64, 400_000_000))
+    }
+
+    @Test
+    fun whatIsLeftDecidesHowManyPiecesItCanBe() {
+        // A 2.7 MB file after its first megabyte: 1.7 MB left, so three pieces
+        // of half a megabyte each - not the four the whole file was worth,
+        // which is why it used to stay on one connection.
+        assertEquals(3, Pieces.piecesFor(1_700_000, 4))
+        assertEquals(1, Pieces.piecesFor(400_000, 4))
+        assertEquals(2, Pieces.piecesFor(1_100_000, 8))
+        assertEquals(8, Pieces.piecesFor(30_000_000, 8))
+    }
+
+    @Test
+    fun aSmallFileProvesItselfInAQuarterOfItself() {
+        // A 2.8 MB file: a whole megabyte would be a third of it, and the cut
+        // would arrive with almost nothing left to cut. An eighth of it is
+        // below one piece, so one piece is the floor.
+        assertEquals(Pieces.MIN_PIECE, Pieces.firstSlice(2_800_000))
+        assertEquals(Pieces.FIRST_SLICE, Pieces.firstSlice(30_000_000))
+        assertEquals(Pieces.MIN_PIECE, Pieces.firstSlice(300_000))
     }
 }
