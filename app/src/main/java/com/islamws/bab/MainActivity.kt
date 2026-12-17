@@ -2418,6 +2418,13 @@ class MainActivity : AppCompatActivity() {
         startedByTap: Boolean = false,
         explicit: Boolean = false
     ) {
+        // A YouTube address is not fetched, it is read: the player answers a
+        // plain request with no address for the sound, so the page's own
+        // browser reads the video and the sound is queued from what it names.
+        if (YouTube.isVideo(url)) {
+            YouTubeAsk.offer(this, url)
+            return
+        }
         // A user script he tapped is something to install, not a file to keep.
         // "Download link" from the link menu still saves it as a file.
         if (!explicit && startedByTap && Extensions.looksLikeScript(url)) {

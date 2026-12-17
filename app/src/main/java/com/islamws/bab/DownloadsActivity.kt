@@ -913,6 +913,17 @@ class DownloadsActivity : AppCompatActivity() {
             }
             return
         }
+        // A YouTube address is not a file and not a page to sniff either: the
+        // player gives a plain request no address, so the sound is read in the
+        // page's own browser first and he is shown what it found.
+        val videos = links.filter { YouTube.isVideo(it) }
+        if (videos.isNotEmpty()) {
+            if (videos.size > 1) toast("YouTube links are chosen one at a time")
+            YouTubeAsk.offer(this, videos.first())
+            val rest = links.filter { !YouTube.isVideo(it) }
+            if (rest.isNotEmpty()) queueLinks(rest, referer, name)
+            return
+        }
         queueFiles(links, agent, referer, name)
     }
 
