@@ -24,6 +24,10 @@ object PublicStorage {
     /** Where a file should end up, in words. */
     fun where(): String = "Downloads/" + FOLDER
 
+    /** Where this file will land, in words, before it is written. */
+    fun whereFor(name: String, mime: String?, url: String? = null): String =
+        "Downloads/" + FOLDER + "/" + Folders.folder(name, mime, url)
+
     /** Where a file goes now: the folder he picked, or Downloads/Bab. */
     fun whereNow(context: Context): String {
         val chosen = Prefs.saveFolder
@@ -39,8 +43,17 @@ object PublicStorage {
     }
 
     /** Publishes a finished file into the public Downloads folder, or the folder he picked. */
-    fun save(context: Context, source: File, name: String, mime: String?): String? {
+    fun save(
+        context: Context,
+        source: File,
+        name: String,
+        mime: String?,
+        url: String? = null
+    ): String? {
         val type = mime ?: guessMime(name)
+        // One folder per type, decided in one place: a file never lands in two
+        // places or in none, and nothing already on disk is moved.
+        val folder = Folders.folder(name, type, url)
         val chosen = Prefs.saveFolder
         if (chosen.isNotEmpty()) {
             val saved = saveIntoChosenFolder(context, source, name, type, chosen)
@@ -55,7 +68,10 @@ object PublicStorage {
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, type)
-                put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/" + FOLDER)
+                put(
+                    MediaStore.Downloads.RELATIVE_PATH,
+                    Environment.DIRECTORY_DOWNLOADS + "/" + FOLDER + "/" + folder
+                )
                 put(MediaStore.Downloads.IS_PENDING, 1)
             }
             uri = context.contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)

@@ -42,6 +42,7 @@ class DownloadService : Service() {
         const val ACTION_RESUME = "com.islamws.bab.action.RESUME"
         const val ACTION_CANCEL = "com.islamws.bab.action.CANCEL"
         private const val ACTION_PAUSE_ALL = "com.islamws.bab.action.PAUSE_ALL"
+        private const val ACTION_HIDE = "com.islamws.bab.action.HIDE_SHADE"
         private const val ACTION_RESUME_ALL = "com.islamws.bab.action.RESUME_ALL"
         const val EXTRA_ID = "job_id"
 
@@ -1415,7 +1416,7 @@ class DownloadService : Service() {
      */
     private fun publish(job: Job, temp: File): String? {
         val mime = job.mime ?: LinkSniffer.mimeFor(job.url)
-        val published = PublicStorage.save(this, temp, job.name, mime)
+        val published = PublicStorage.save(this, temp, job.name, mime, job.url)
         if (published != null) return published
         return temp.absolutePath
     }
@@ -1433,6 +1434,34 @@ class DownloadService : Service() {
         done.description = "A download that finished or failed, waiting for you"
         done.enableVibration(true)
         manager.createNotificationChannel(done)
+    }
+
+    /** Puts a notification in front, with the typed form where the phone takes it. */
+    private fun startForegroundNow(notification: Notification) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+                )
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "starting the download notification", e)
+            try {
+                startForeground(NOTIFICATION_ID, notification)
+            } catch (second: Throwable) {
+                CrashLog.record(this, "starting the download notification, second try", second)
+                try {
+                    stopForegroundCompat()
+                } catch (ignored: Throwable) {
+                    // Already down.
+                }
+                stopSelf()
+            }
+        }
     }
 
     private fun foreground(title: String, text: String, jobId: Long = -1L, paused: Boolean = false) {
@@ -1521,7 +1550,7 @@ class DownloadService : Service() {
         val text = if (failed) {
             job.error?.takeIf { it.isNotBlank() } ?: "The download did not finish"
         } else {
-            "Saved to " + PublicStorage.whereNow(this)
+            "Saved to " + PublicStorage.whereFor(job.name, job.mime, job.url)
         }
         val notification = NotificationCompat.Builder(this, DONE_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_download)
@@ -1538,9 +1567,9 @@ class DownloadService : Service() {
                 )
             )
             .build()
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        manager.notify(FINISHED_BASE + job.id.toInt(), notification)
-        groupEndings(manager)
+        // One notification for all of it: the ending is a line in it, not a
+        // second row in the shade.
+        refreshShade()
     }
 
     /** One line for a batch, so ten files finishing do not post ten rows. */
@@ -1599,6 +1628,63 @@ class DownloadService : Service() {
             manager.notify(NOTIFICATION_ID + 1, builder.build())
         } catch (e: Throwable) {
             CrashLog.record(this, "showing a paused download", e)
+        }
+    }
+
+    /**
+     * The single download notification: one line per job, three actions, updated
+     * in place. While anything is moving it is the ongoing one; when everything
+     * has ended it stays as a normal notification until he clears it, because a
+     * finished or failed download waits for him.
+     */
+    private fun refreshShade() {
+        try {
+            val jobs = db.jobs()
+            if (jobs.isEmpty()) {
+                clearProgress()
+                return
+            }
+            val (lines, more) = ShadeLines.lines(jobs)
+            val open = PendingIntent.getActivity(
+                this, 0, Intent(this, DownloadsActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val moving = jobs.any { it.status == Jobs.RUNNING }
+            val builder = NotificationCompat.Builder(this, if (moving) CHANNEL else DONE_CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_download)
+                .setContentTitle(ShadeLines.title(jobs))
+                .setContentIntent(open)
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(!moving)
+                .setOngoing(moving)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .addAction(0, "Start all", command(ACTION_RESUME_ALL, -1L))
+                .addAction(0, "Stop all", command(ACTION_PAUSE_ALL, -1L))
+                .addAction(0, "Exit", command(ACTION_HIDE, -1L))
+            val style = NotificationCompat.InboxStyle()
+            lines.forEach { line ->
+                style.addLine(line.name + "    " + line.right)
+            }
+            if (more > 0) style.addLine("and " + more + " more")
+            style.setSummaryText(if (moving) "Bab is downloading" else "Bab")
+            builder.setStyle(style)
+            val overall = ShadeLines.overall(jobs)
+            if (overall >= 0 && moving) {
+                builder.setProgress(100, overall, false)
+                builder.setSubText(overall.toString() + "%")
+            } else {
+                builder.setProgress(0, 0, false)
+            }
+            val notification = builder.build()
+            if (moving) {
+                startForegroundNow(notification)
+            } else {
+                stopForegroundCompat()
+                val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                manager.notify(NOTIFICATION_ID, notification)
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "showing the download notification", e)
         }
     }
 

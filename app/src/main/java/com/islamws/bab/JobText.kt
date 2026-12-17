@@ -55,6 +55,9 @@ object JobText {
                 parts.add("Saved")
                 val whole = if (job.total > 0) job.total else job.done
                 if (whole > 0) parts.add(size(whole))
+                // Where it actually is, so a file is never "lost" in a folder he
+                // did not expect.
+                parts.add(Folders.folder(job.name, job.mime, job.url))
                 if (!job.error.isNullOrBlank()) parts.add(job.error)
             }
             Jobs.FAILED -> {
