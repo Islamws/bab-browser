@@ -788,6 +788,10 @@ class MainActivity : AppCompatActivity() {
             current >= tabs.size -> current = tabs.size - 1
         }
         selectTab(current)
+        // The cards are a plain list of views, so the list is rebuilt from the
+        // tabs: without this the closed card keeps its space and leaves a hole,
+        // and the new-tab card stays below it.
+        if (tabsScreenShowing()) fillTabsSheet()
     }
 
     private fun switchTab(delta: Int) {
