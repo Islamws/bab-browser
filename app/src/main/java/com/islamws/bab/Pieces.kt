@@ -30,6 +30,27 @@ object Pieces {
     /** How much of a file is fetched on one connection before more are added. */
     const val FIRST_SLICE = 1024L * 1024
 
+    /**
+     * How many connections a file of this size is worth.
+     *
+     * His own choice wins when he has made one. Otherwise a small file is one
+     * connection - splitting it costs more than it saves - and a large one gets
+     * several, because a single connection to a host that caps each one is what
+     * makes a fast line feel slow.
+     */
+    fun connectionsFor(fixed: Int, total: Long): Int {
+        val wanted = when {
+            fixed > 0 -> fixed
+            total >= 16L * 1024 * 1024 -> 16
+            total >= 4L * 1024 * 1024 -> 8
+            total >= 1L * 1024 * 1024 -> 4
+            else -> 1
+        }
+        // Never more connections than there is work for: half a megabyte each.
+        val bySize = (total / MIN_PIECE).toInt().coerceAtLeast(1)
+        return wanted.coerceAtMost(bySize).coerceIn(1, 32)
+    }
+
     /** No piece is made smaller than this. */
     const val MIN_PIECE = 512L * 1024
 

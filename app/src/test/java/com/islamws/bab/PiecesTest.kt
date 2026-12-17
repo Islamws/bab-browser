@@ -115,4 +115,26 @@ class PiecesTest {
         assertTrue(Pieces.SPLIT_AFTER < Pieces.GIVE_UP_AFTER)
         assertTrue(Pieces.SILENCE_MS >= 60_000L)
     }
+
+    @Test
+    fun aFileGetsTheConnectionsItsSizeIsWorth() {
+        // A small file on one connection: splitting it costs more than it saves.
+        assertEquals(1, Pieces.connectionsFor(0, 300_000))
+        assertEquals(1, Pieces.connectionsFor(0, 0))
+        // Half a megabyte a piece, so a file is never cut into scraps.
+        assertEquals(2, Pieces.connectionsFor(0, 1024L * 1024))
+        assertEquals(4, Pieces.connectionsFor(0, 3_000_000))
+        assertEquals(8, Pieces.connectionsFor(0, 6_000_000))
+        assertEquals(16, Pieces.connectionsFor(0, 20_000_000))
+    }
+
+    @Test
+    fun hisOwnChoiceWins() {
+        assertEquals(1, Pieces.connectionsFor(1, 20_000_000))
+        assertEquals(6, Pieces.connectionsFor(6, 20_000_000))
+        // Never more connections than there is work for, whatever he asked:
+        // two megabytes is three pieces of half a megabyte each, not four.
+        assertEquals(3, Pieces.connectionsFor(8, 2_000_000))
+        assertEquals(32, Pieces.connectionsFor(64, 400_000_000))
+    }
 }

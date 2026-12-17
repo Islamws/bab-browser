@@ -151,6 +151,9 @@ class DownloadService : Service() {
     private lateinit var db: Db
     private val connections = java.util.concurrent.ConcurrentHashMap<Long, Int>()
 
+    /** How many connections each job really opened, so the row cannot claim one. */
+    private val opened = java.util.concurrent.ConcurrentHashMap<Long, AtomicInteger>()
+
     /**
      * More than one download can run at once, so nothing may live on the service
      * itself: which job this thread is running, whether that job was paused or
@@ -195,19 +198,8 @@ class DownloadService : Service() {
     private fun cancelled(id: Long): Boolean = cancelledJobs.contains(id)
 
     /** How many connections the running job settled on, for the list to show. */
-    private fun connectionsFor(jobId: Long, total: Long): Int {
-        val fixed = Prefs.connections
-        val wanted = when {
-            fixed > 0 -> fixed
-            total >= 16L * 1024 * 1024 -> 16
-            total >= 4L * 1024 * 1024 -> 8
-            total >= 1L * 1024 * 1024 -> 4
-            else -> 1
-        }
-        // Never more connections than there is work for: half a megabyte each.
-        val bySize = (total / (512 * 1024)).toInt().coerceAtLeast(1)
-        return wanted.coerceAtMost(bySize).coerceIn(1, 32)
-    }
+    private fun connectionsFor(jobId: Long, total: Long): Int =
+        Pieces.connectionsFor(Prefs.connections, total)
 
     /** Set when a stream's sound could not be joined to its picture. */
     private val soundlessThread = ThreadLocal<Boolean>()
@@ -422,6 +414,7 @@ class DownloadService : Service() {
                             } finally {
                                 runningJob = -1L
                                 connections.remove(job.id)
+                                opened.remove(job.id)
                             }
                         }
                     } catch (e: Throwable) {
@@ -662,11 +655,20 @@ class DownloadService : Service() {
             return downloadFile(ready, temp, allowSingle, relinks)
         }
         relinkCount[job.id] = relinks
-        // No second probe: the prompt already asked, and the address may live
-        // only minutes. An unknown size is not a reason to wait - the transfer
-        // starts, and the size is learned from the answer when it comes.
+        // The size is not always known when the file is queued: a link tapped
+        // in the browser rarely carries one. One byte is asked for, and the
+        // answer says both how big the file is and whether the server serves
+        // pieces - which is what decides between one connection and several.
+        // A server that will not serve pieces is still downloaded, on one.
         val total = job.total
-        if (total <= 0) return downloadWhole(job, temp)
+        if (total <= 0) {
+            val sized = sizeFirst(job)
+            if (sized.pieces && sized.total > 0) {
+                db.setJobProgress(job.id, 0L, sized.total)
+                return downloadFile(job.copy(total = sized.total), temp, allowSingle, relinks)
+            }
+            return downloadWhole(job.copy(total = sized.total), temp)
+        }
 
         // One connection to begin with, whatever he allows: a host that refuses
         // a crowd serves one browser, and a working slow download beats a fast
@@ -1107,6 +1109,36 @@ class DownloadService : Service() {
      * ranged answer, Content-Length for a whole one. Zero when it does not say,
      * which is a normal state and never a reason to stop.
      */
+    /**
+     * Asks for one byte to learn the file's size and whether the server serves
+     * pieces. The answer is thrown away; only what it said is kept.
+     */
+    private fun sizeFirst(job: Job): Ranges.Sized {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = open(job, "bytes=0-0")
+            track(job.id, connection, counts = false)
+            connection.connect()
+            val code = connection.responseCode
+            Ranges.read(
+                code,
+                connection.getHeaderField("Content-Range"),
+                connection.getHeaderField("Content-Length")?.trim()?.toLongOrNull() ?: 0L
+            )
+        } catch (e: Throwable) {
+            Ranges.Sized(0L, false)
+        } finally {
+            connection?.let {
+                untrack(job.id, it)
+                try {
+                    it.disconnect()
+                } catch (ignored: Throwable) {
+                    // already gone
+                }
+            }
+        }
+    }
+
     private fun learnedTotal(connection: HttpURLConnection, append: Boolean, already: Long, known: Long): Long {
         if (known > 0) return known
         val range = connection.getHeaderField("Content-Range")
@@ -1126,12 +1158,15 @@ class DownloadService : Service() {
      */
     private fun howItCame(job: Job): String? {
         val relinks = relinkCount.remove(job.id) ?: 0
-        val connections = connections[job.id] ?: 0
+        // What was actually opened, not what was planned: a job that never got
+        // past its first connection must not read as several, and a job that
+        // used four must not read as one.
+        val used = maxOf(connections[job.id] ?: 0, opened[job.id]?.get() ?: 0)
         val parts = ArrayList<String>()
         parts.add(
             when {
-                connections <= 1 -> "one connection"
-                else -> connections.toString() + " connections"
+                used <= 1 -> "one connection"
+                else -> used.toString() + " connections"
             }
         )
         if (relinks == 1) parts.add("one fresh address")
@@ -2088,9 +2123,13 @@ class DownloadService : Service() {
     }
 
     /** Remembers a connection under the job that opened it. */
-    private fun track(id: Long, connection: HttpURLConnection) {
+    private fun track(id: Long, connection: HttpURLConnection, counts: Boolean = true) {
         val list = live.computeIfAbsent(id) { java.util.Collections.synchronizedList(ArrayList()) }
         list.add(connection)
+        // Every connection that carries a piece of the file is counted, so the
+        // finished row can say how many it really took. A one-byte probe asks
+        // the server a question and carries nothing, so it is not one.
+        if (counts) opened.computeIfAbsent(id) { AtomicInteger() }.incrementAndGet()
     }
 
     private fun untrack(id: Long, connection: HttpURLConnection) {
