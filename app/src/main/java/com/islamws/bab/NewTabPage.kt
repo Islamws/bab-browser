@@ -90,6 +90,9 @@ class NewTabPage(private val host: Activity) {
     /** Sites whose icon is already being fetched, so one fetch is one fetch. */
     private val fetching = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
 
+    /** The tiles as they were when he held one, so a drag works on a copy. */
+    private var held: MutableList<Tile> = ArrayList()
+
     private val everySecond = object : Runnable {
         override fun run() {
             showTime()
@@ -517,6 +520,7 @@ class NewTabPage(private val host: Activity) {
         }
         wrap.setOnLongClickListener {
             selected = index
+            held = tiles().toMutableList()
             fillSelection()
             selection.visibility = View.VISIBLE
             renderTiles()
@@ -537,20 +541,24 @@ class NewTabPage(private val host: Activity) {
                 MotionEvent.ACTION_MOVE -> {
                     dragging = true
                     val target = tileAt(event.rawX, event.rawY)
-                    if (target >= 0 && target != index && target < tiles().size) {
-                        val list = tiles().toMutableList()
-                        if (index < list.size && target < list.size) {
-                            val moved = list.removeAt(index)
-                            list.add(target, moved)
-                            save(list)
-                            selected = target
-                            renderTiles()
-                        }
+                    if (target >= 0 && target != selected && target < held.size && selected < held.size) {
+                        val moved = held.removeAt(selected)
+                        held.add(target, moved)
+                        save(held)
+                        selected = target
+                        renderTiles()
                     }
                     true
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    val wasDragging = dragging
                     dragging = false
+                    if (!wasDragging) {
+                        // A tap on the held tile lets it go again.
+                        selected = -1
+                        selection.visibility = View.GONE
+                        renderTiles()
+                    }
                     true
                 }
                 else -> true
