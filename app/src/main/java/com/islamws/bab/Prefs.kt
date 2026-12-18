@@ -40,6 +40,11 @@ object Prefs {
         get() = sp.getString("home", "") ?: ""
         set(value) = sp.edit().putString("home", value).apply()
 
+    /** The app "Send to app" hands a page's link to, as "package/class"; null asks. */
+    var sendApp: String?
+        get() = sp.getString("send_app", null)
+        set(value) = sp.edit().putString("send_app", value).apply()
+
     /** What was asked of TikTok and what came back, for the settings row. */
     var tiktokLast: String?
         get() = sp.getString("tiktok_last", null)

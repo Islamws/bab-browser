@@ -122,6 +122,9 @@ class SettingsActivity : AppCompatActivity() {
         row("Page text size", Prefs.textZoom.toString() + "% on every page") { chooseTextSize() }
         row("Reader text size", Prefs.readerSize.toString() + "pt when reader mode is on") { chooseReaderSize() }
         row("Tab appearance", TabStyles.name(Prefs.tabStyle)) { chooseTabStyle() }
+        row("Send to app", SendApp.pickedName(this) ?: "Ask the first time") {
+            SendApp.pick(this, onChange = { build() })
+        }
         // A video that will not start leaves nothing to look at; this says what
         // the player asked for and whether Bab stood in its way.
         row("Extensions", extensionsSummary()) {
@@ -259,6 +262,7 @@ class SettingsActivity : AppCompatActivity() {
             t.contains("text size") -> R.drawable.ic_text
             t.startsWith("tab appearance") -> R.drawable.ic_layers
             t.startsWith("extensions") -> R.drawable.ic_extension
+            t.startsWith("send to app") -> R.drawable.ic_send
             t.startsWith("insecure") -> R.drawable.ic_shield
             t.contains("video") || t.contains("youtube") || t.contains("tiktok") -> R.drawable.ic_video
             t.contains("popup") -> R.drawable.ic_open_tab
