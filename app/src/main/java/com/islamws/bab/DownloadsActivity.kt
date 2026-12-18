@@ -618,8 +618,8 @@ class DownloadsActivity : AppCompatActivity() {
      * behind it stays visible through it.
      */
     private fun addLinkSheet() {
-        val sheet = Panel.sheet(this)
-        sheet.title("Download file")
+        val sheet = Panel.sheet(this).grouped()
+        sheet.bigTitle("Add link")
 
         val field = field("Paste one address, or several, one per line", 2)
         try {
@@ -629,8 +629,9 @@ class DownloadsActivity : AppCompatActivity() {
         } catch (e: Throwable) {
             // Nothing on the clipboard is not a problem.
         }
-        sheet.view(field)
-        sheet.view(
+        val linkCard = Grouped.Card(this, dividers = false)
+        linkCard.add(boxed(field))
+        linkCard.add(
             actions(
                 "Paste" to {
                     try {
@@ -673,51 +674,52 @@ class DownloadsActivity : AppCompatActivity() {
         val understood = TextView(this)
         understood.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         understood.setTextColor(getColor(R.color.text_secondary))
-        understood.setPadding(dp(18), dp(6), dp(18), dp(4))
-        sheet.view(understood)
+        understood.setPadding(dp(20), dp(2), dp(20), dp(14))
+        linkCard.add(understood)
+        sheet.view(linkCard.view.also { it.layoutParams = linkCard.params() })
 
         // The page he started from: the referer a hotlink-protected server asks
         // for, and the same one the downloader already sends.
-        sheet.view(caption("Download/Referrer page link"))
         val referrer = field("Leave empty if not sure", 1)
-        sheet.view(referrer)
+        val pageCard = Grouped.Card(this, dividers = false)
+        pageCard.add(caption("Page it came from (referrer)"))
+        pageCard.add(boxed(referrer))
+        sheet.view(pageCard.view.also { it.layoutParams = pageCard.params() })
 
-        sheet.view(caption("Save as"))
         val nameRow = LinearLayout(this)
         nameRow.orientation = LinearLayout.HORIZONTAL
+        nameRow.setPadding(dp(14), dp(4), dp(14), dp(14))
         val name = field("File name", 1)
         val ending = field("Extension", 1)
-        nameRow.addView(name, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f))
+        val nameParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 2f)
+        nameParams.marginEnd = dp(8)
+        nameRow.addView(name, nameParams)
         nameRow.addView(ending, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        sheet.view(nameRow)
+        val nameCard = Grouped.Card(this, dividers = false)
+        nameCard.add(caption("Save as"))
+        nameCard.add(nameRow)
+        sheet.view(nameCard.view.also { it.layoutParams = nameCard.params() })
 
-        val sizeLine = TextView(this)
-        sizeLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        sizeLine.setTextColor(getColor(R.color.text_secondary))
-        sizeLine.setPadding(dp(18), dp(10), dp(18), dp(6))
-        sheet.view(sizeLine)
-
-        val folderLine = TextView(this)
-        folderLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        folderLine.setTextColor(getColor(R.color.text_primary))
-        folderLine.setPadding(dp(18), dp(6), dp(18), dp(6))
-        folderLine.text = "Saving to: " + folderPath()
-        sheet.view(folderLine)
-        sheet.row("Change the save location", sub = "Pick a folder on this phone") {
-            try {
-                pickSaveFolder.launch(null)
-            } catch (e: Throwable) {
-                toast("No folder picker answered")
+        // Where it goes: the room there is, the folder (tap to change it), and Wi-Fi.
+        val placeCard = Grouped.Card(this)
+        val storageRow = Grouped.row(this, R.drawable.ic_storage, "Storage", sub = "…")
+        val sizeLine = storageRow.findViewWithTag<TextView>(Grouped.SUB)
+        placeCard.add(storageRow)
+        placeCard.add(
+            Grouped.row(this, R.drawable.ic_folder, "Save to", sub = folderPath()) {
+                try {
+                    pickSaveFolder.launch(null)
+                } catch (e: Throwable) {
+                    toast("No folder picker answered")
+                }
             }
-        }
-
-        val wifi = android.widget.CheckBox(this)
-        wifi.text = "Wi-Fi only"
-        wifi.isChecked = Prefs.wifiOnly
-        wifi.setTextColor(getColor(R.color.text_primary))
-        wifi.setPadding(dp(14), dp(8), dp(14), dp(8))
-        wifi.setOnCheckedChangeListener { _, checked -> Prefs.wifiOnly = checked }
-        sheet.view(wifi)
+        )
+        placeCard.add(
+            Grouped.switchRow(
+                this, R.drawable.ic_wifi, "Wi-Fi only", "Waits for Wi-Fi, then starts by itself", Prefs.wifiOnly
+            ) { checked -> Prefs.wifiOnly = checked }
+        )
+        sheet.view(placeCard.view.also { it.layoutParams = placeCard.params() })
 
         val known = try {
             (db?.jobs()?.map { it.url } ?: emptyList()) + Prefs.lastTabs.split("\n")
@@ -731,7 +733,7 @@ class DownloadsActivity : AppCompatActivity() {
         fun measure() {
             val found = read()
             val single = found.links.singleOrNull()
-            sizeLine.text = storageLine(0)
+            sizeLine.text = storageLine(0).removePrefix("Storage: ")
             if (single == null) return
             val agent = Prefs.pageAgent.takeIf { it.isNotBlank() }
             Thread {
@@ -740,7 +742,7 @@ class DownloadsActivity : AppCompatActivity() {
                 } catch (e: Throwable) {
                     0L
                 }
-                if (size > 0) runOnUiThread { sizeLine.text = storageLine(size) }
+                if (size > 0) runOnUiThread { sizeLine.text = storageLine(size).removePrefix("Storage: ") }
             }.start()
         }
 
@@ -785,11 +787,30 @@ class DownloadsActivity : AppCompatActivity() {
         fillNames()
         measure()
 
-        sheet.row("Add") {
+        val add = TextView(this)
+        add.text = "Add"
+        add.gravity = Gravity.CENTER
+        add.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+        add.setTypeface(add.typeface, android.graphics.Typeface.BOLD)
+        add.setTextColor(getColor(R.color.on_accent))
+        add.setBackgroundResource(R.drawable.bg_button_pill)
+        val addParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54))
+        addParams.setMargins(dp(16), dp(8), dp(16), dp(2))
+        add.layoutParams = addParams
+        sheet.view(add)
+        val cancel = TextView(this)
+        cancel.text = "Cancel"
+        cancel.gravity = Gravity.CENTER
+        cancel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+        cancel.setTextColor(getColor(R.color.accent))
+        cancel.setPadding(0, dp(14), 0, dp(10))
+        cancel.setOnClickListener { sheet.dismiss() }
+        sheet.view(cancel)
+        add.setOnClickListener addClick@{
             val found = read()
             if (found.links.isEmpty()) {
                 toast("Nothing to add")
-                return@row
+                return@addClick
             }
             val single = found.links.singleOrNull()
             val typedName = if (single != null) {
@@ -800,7 +821,6 @@ class DownloadsActivity : AppCompatActivity() {
             queueLinks(found.links, referrer.text?.toString()?.trim(), typedName)
             sheet.dismiss()
         }
-        sheet.row("Cancel") { sheet.dismiss() }
         sheet.show()
     }
 
@@ -811,19 +831,28 @@ class DownloadsActivity : AppCompatActivity() {
         edit.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
         edit.setMinLines(lines)
         edit.setMaxLines(lines + 2)
-        edit.setPadding(dp(18), dp(8), dp(18), dp(8))
+        edit.setPadding(dp(14), dp(12), dp(14), dp(12))
+        edit.setBackgroundResource(R.drawable.bg_group_field)
         edit.setTextColor(getColor(R.color.text_primary))
         edit.setHintTextColor(getColor(R.color.text_secondary))
         return edit
+    }
+
+    /** A field inside a card, with room around it. */
+    private fun boxed(field: View): View {
+        val box = android.widget.FrameLayout(this)
+        box.setPadding(dp(14), dp(14), dp(14), dp(4))
+        box.addView(field)
+        return box
     }
 
     /** A quiet heading over a field. */
     private fun caption(text: String): TextView {
         val label = TextView(this)
         label.text = text
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
         label.setTextColor(getColor(R.color.text_secondary))
-        label.setPadding(dp(18), dp(10), dp(18), 0)
+        label.setPadding(dp(18), dp(14), dp(18), 0)
         return label
     }
 
@@ -831,19 +860,19 @@ class DownloadsActivity : AppCompatActivity() {
     private fun actions(vararg pairs: Pair<String, () -> Unit>): LinearLayout {
         val row = LinearLayout(this)
         row.orientation = LinearLayout.HORIZONTAL
-        row.setPadding(dp(12), dp(2), dp(12), dp(2))
+        row.setPadding(dp(14), dp(6), dp(14), dp(8))
         pairs.forEach { (label, run) ->
             val button = TextView(this)
             button.text = label
             button.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             button.setTextColor(getColor(R.color.accent))
             button.gravity = Gravity.CENTER
-            button.setPadding(dp(8), dp(10), dp(8), dp(10))
-            val touch = TypedValue()
-            theme.resolveAttribute(android.R.attr.selectableItemBackground, touch, true)
-            button.setBackgroundResource(touch.resourceId)
+            button.setPadding(dp(16), dp(8), dp(16), dp(8))
+            button.setBackgroundResource(R.drawable.bg_chip)
             button.setOnClickListener { run() }
-            row.addView(button)
+            val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            params.marginEnd = dp(8)
+            row.addView(button, params)
         }
         return row
     }

@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A pill switch: the accent when on, a soft grey when off. -->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_checked="true">
+        <shape android:shape="rectangle">
+            <solid android:color="@color/accent" />
+            <corners android:radius="16dp" />
+            <size android:width="52dp" android:height="32dp" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/stroke_glass" />
+            <corners android:radius="16dp" />
+            <size android:width="52dp" android:height="32dp" />
+        </shape>
+    </item>
+</selector>
