@@ -26,6 +26,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowManager
+import android.view.animation.DecelerateInterpolator
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
@@ -67,6 +68,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.json.JSONTokener
 
+/** The card that starts a new tab is not a tab, so it gets an id of its own. */
+private const val CARD_NEW_TAB = -1
+
 class MainActivity : AppCompatActivity() {
 
     private lateinit var db: Db
@@ -100,6 +104,12 @@ class MainActivity : AppCompatActivity() {
     /** Tabs closed in this session, newest last, so a sweep can be undone. */
     private val closedTabs = ArrayList<String>()
     private var tabsOpen = false
+
+    /** Counts the times the stack was rebuilt, so a late fade cannot rebuild it twice. */
+    private var stackGen = 0
+
+    /** Above zero while several tabs change at once and the stack is rebuilt once at the end. */
+    private var sheetBatching = 0
     private var pillHidden = false
 
     /** The address field opens once: a tap and a finished drag both land here. */
@@ -762,6 +772,9 @@ class MainActivity : AppCompatActivity() {
         applyUserAgent(web, start)
         web.loadUrl(start)
         updateChrome()
+        // A tab opened while the stack is up joins it with its card easing in,
+        // rather than only being there the next time he looks.
+        refreshTabsSheet()
         return tab
     }
 
@@ -846,8 +859,10 @@ class MainActivity : AppCompatActivity() {
         selectTab(current)
         // The cards are a plain list of views, so the list is rebuilt from the
         // tabs: without this the closed card keeps its space and leaves a hole,
-        // and the new-tab card stays below it.
-        if (tabsScreenShowing()) fillTabsSheet()
+        // and the new-tab card stays below it. Rebuilt with motion when the
+        // stack is in front of him, so the cards under the closed one close the
+        // gap instead of jumping into it.
+        refreshTabsSheet()
     }
 
     private fun switchTab(delta: Int) {
@@ -1053,7 +1068,9 @@ class MainActivity : AppCompatActivity() {
                         current = 0
                     }
                 }
-                fillTabsSheet()
+                // A pin moves the tab to the front, so the cards travel to
+                // their new places instead of reappearing there.
+                refreshTabsSheet()
                 toast(if (tab.pinned) "Tab pinned" else "Tab unpinned")
             }
             QuickPanel.DESKTOP -> toggleDesktop(host)
@@ -1540,6 +1557,8 @@ class MainActivity : AppCompatActivity() {
         val spread = dp(10) * progress.coerceIn(0f, 1f)
         for (index in 0 until cards.childCount) {
             val card = cards.getChildAt(index)
+            // The finger takes the cards over from any motion still running.
+            card.animate().cancel()
             card.translationY = -spread * index
             card.scaleX = 1f - 0.02f * index
             card.alpha = 1f - 0.06f * index
@@ -1645,7 +1664,7 @@ class MainActivity : AppCompatActivity() {
      * past a third of its width takes it out of the list. Up and down still
      * scrolls and still pulls the sheet, because only a sideways move counts.
      */
-    private fun swipeToClose(card: View, index: Int) {
+    private fun swipeToClose(card: View, tabId: Int) {
         var downX = 0f
         var downY = 0f
         var dragging = false
@@ -1692,11 +1711,16 @@ class MainActivity : AppCompatActivity() {
                                 .alpha(0f)
                                 .setDuration(160)
                                 .withEndAction {
-                                    tabs.getOrNull(index)?.let { closed ->
-                                        closed.web.url?.takeIf { !Tabs.isBlank(it) }
+                                    // The place is looked up now, not when the
+                                    // card was built: another tab may have gone
+                                    // since, and closing by an old number would
+                                    // close the wrong one.
+                                    val at = tabs.indexOfFirst { it.id == tabId }
+                                    if (at >= 0) {
+                                        tabs[at].web.url?.takeIf { !Tabs.isBlank(it) }
                                             ?.let { closedTabs.add(it) }
+                                        closeTab(at)
                                     }
-                                    closeTab(index)
                                 }
                                 .start()
                         } else {
@@ -1739,18 +1763,25 @@ class MainActivity : AppCompatActivity() {
     private fun closeEmptyTabs() {
         var index = tabs.size - 1
         var closed = 0
-        while (index >= 0) {
-            val tab = tabs[index]
-            if (Tabs.isBlank(tab.web.url) && index != current && tabs.size > 1) {
-                // Only a real page is worth remembering: an empty tab has
-                // nothing to reopen.
-                tab.web.url?.takeIf { !Tabs.isBlank(it) }?.let { closedTabs.add(it) }
-                closeTab(index)
-                closed++
+        // The stack is rebuilt once at the end, not once per closed tab, so a
+        // sweep is one motion rather than a dozen.
+        sheetBatching++
+        try {
+            while (index >= 0) {
+                val tab = tabs[index]
+                if (Tabs.isBlank(tab.web.url) && index != current && tabs.size > 1) {
+                    // Only a real page is worth remembering: an empty tab has
+                    // nothing to reopen.
+                    tab.web.url?.takeIf { !Tabs.isBlank(it) }?.let { closedTabs.add(it) }
+                    closeTab(index)
+                    closed++
+                }
+                index--
             }
-            index--
+        } finally {
+            sheetBatching--
         }
-        fillTabsSheet()
+        refreshTabsSheet()
         toast(if (closed > 0) "Closed " + closed + " empty tabs" else "No empty tabs to close")
     }
 
@@ -1784,8 +1815,13 @@ class MainActivity : AppCompatActivity() {
         }
         tabs.clear()
         current = -1
-        newTab(null)
-        fillTabsSheet()
+        sheetBatching++
+        try {
+            newTab(null)
+        } finally {
+            sheetBatching--
+        }
+        refreshTabsSheet()
         toast("Closed every tab. One blank tab is open")
     }
 
@@ -1793,14 +1829,20 @@ class MainActivity : AppCompatActivity() {
     private fun reopenClosed() {
         val pages = closedTabs.toList()
         closedTabs.clear()
-        pages.asReversed().take(12).forEach { url -> newTab(url, select = false) }
+        // Every reopened tab arrives in one motion, not twelve.
+        sheetBatching++
+        try {
+            pages.asReversed().take(12).forEach { url -> newTab(url, select = false) }
+        } finally {
+            sheetBatching--
+        }
         if (pages.isEmpty()) {
-            fillTabsSheet()
+            refreshTabsSheet()
             toast("Nothing to reopen: they were all empty tabs")
             return
         }
         selectTab(tabs.size - 1)
-        fillTabsSheet()
+        refreshTabsSheet()
         toast("Reopened " + minOf(pages.size, 12) + " tabs")
     }
 
@@ -1924,32 +1966,165 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    /** The cards, the new-tab card and the count line, in the app's own shapes. */
-    private fun fillTabsSheet() {
+    /**
+     * The cards, the new-tab card and the count line, in the app's own shapes.
+     *
+     * The stack follows the tabs rather than being replaced by them.
+     *
+     * A closed card fades where it stands and the cards under it slide up to
+     * close the gap; a new tab's card eases in at its place and the ones under it
+     * slide down to make room. Both are alpha and translation on views that are
+     * already there: no second drawing pass, no image work while anything moves,
+     * so nothing here can cost a frame.
+     */
+    private fun fillTabsSheet(animate: Boolean = false) {
         val cards = tabsCards ?: return
-        cards.removeAllViews()
+        val gen = ++stackGen
         tabsCountLine?.text = tabs.size.toString() + " open   ·   tap one to open it, pull down to spread them out"
         fillTabActions()
+        val wanted = ArrayList<Pair<Int, View>>()
         tabs.forEachIndexed { index, tab ->
             val host = Urls.host(tab.web.url)
             val raw = tab.title.ifBlank { host.ifEmpty { "New tab" } }
             val label = Urls.displayName(raw, host).ifEmpty { "New tab" }
             val sub = Urls.prettyReadable(tab.web.url).ifEmpty { "Empty tab" }
             val icon = tab.icon ?: Favicons.cached(this, host) ?: Favicons.letter(host, 48)
+            val tabId = tab.id
             val card = tabCard(label, sub, host, icon, index == current, tab.pinned, tab.preview) {
-                selectTab(index)
-                closeTabsSheet()
+                // The place is looked up when he taps, so a card that outlived
+                // a change to the list still opens its own tab.
+                val at = tabs.indexOfFirst { it.id == tabId }
+                if (at >= 0) {
+                    selectTab(at)
+                    closeTabsSheet()
+                }
             }
             // A card is clickable, so it consumes the touch before the list does.
-            swipeToClose(card, index)
-            cards.addView(card)
+            swipeToClose(card, tabId)
+            // The tab's own id, so a card can be recognised as the same card
+            // after the list around it has changed.
+            card.tag = tab.id
+            wanted.add(tab.id to card)
         }
-        cards.addView(
-            newTabCard {
-                newTab(null)
-                closeTabsSheet()
+        val fresh = newTabCard {
+            newTab(null)
+            closeTabsSheet()
+        }
+        fresh.tag = CARD_NEW_TAB
+        wanted.add(CARD_NEW_TAB to fresh)
+
+        // Animating only makes sense with the stack in front of him: a rebuild
+        // behind a closed sheet would animate into nothing.
+        if (!animate || !tabsOpen || tabsAnimating || cards.childCount == 0) {
+            cards.removeAllViews()
+            wanted.forEach { cards.addView(it.second) }
+            return
+        }
+
+        // Where every card is now, before anything moves.
+        val oldTop = HashMap<Int, Int>()
+        for (index in 0 until cards.childCount) {
+            val child = cards.getChildAt(index)
+            val id = child.tag as? Int ?: continue
+            oldTop[id] = child.top
+        }
+        val wantedIds = wanted.mapTo(HashSet()) { it.first }
+        val leaving = (0 until cards.childCount)
+            .map { cards.getChildAt(it) }
+            .filter { (it.tag as? Int)?.let { id -> id !in wantedIds } == true }
+        // A card that already slid away under his finger has nothing left to
+        // fade, so it goes at once and the gap closes without waiting.
+        var fading = 0
+        leaving.forEach { card ->
+            if (card.alpha > 0.05f) {
+                fading++
+                card.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(120)
+                    .withEndAction {
+                        fading--
+                        if (fading <= 0) rebuildStack(cards, wanted, oldTop, gen)
+                    }
+                    .start()
+            } else {
+                cards.removeView(card)
             }
-        )
+        }
+        if (fading == 0) rebuildStack(cards, wanted, oldTop, gen)
+    }
+
+    /**
+     * Puts the cards where they belong and lets each one travel there.
+     *
+     * The column is laid out by hand, once, so every card's new place is known
+     * before anything moves; the scroll view lays it out again to the same
+     * numbers on its next pass.
+     */
+    private fun rebuildStack(
+        cards: LinearLayout,
+        wanted: List<Pair<Int, View>>,
+        oldTop: Map<Int, Int>,
+        gen: Int
+    ) {
+        if (gen != stackGen) return
+        try {
+            cards.removeAllViews()
+            wanted.forEach { cards.addView(it.second) }
+            val width = cards.width
+            if (width <= 0) return
+            cards.measure(
+                View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED)
+            )
+            cards.layout(0, 0, width, cards.measuredHeight)
+            val newTop = HashMap<Int, Int>()
+            for (index in 0 until cards.childCount) {
+                val child = cards.getChildAt(index)
+                val id = child.tag as? Int ?: continue
+                newTop[id] = child.top
+            }
+            val plan = StackShift.plan(oldTop, newTop, dp(600))
+            for (index in 0 until cards.childCount) {
+                val child = cards.getChildAt(index)
+                val id = child.tag as? Int ?: continue
+                child.animate().cancel()
+                child.alpha = 1f
+                child.scaleX = 1f
+                child.scaleY = 1f
+                if (plan.arriving.contains(id)) {
+                    // It comes in where it belongs: a touch smaller and lower,
+                    // then it settles into the stack.
+                    child.alpha = 0f
+                    child.scaleX = 0.96f
+                    child.scaleY = 0.96f
+                    child.translationY = dp(10).toFloat()
+                    child.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
+                        .setDuration(200)
+                        .setInterpolator(DecelerateInterpolator())
+                        .start()
+                } else {
+                    val travel = plan.slide[id] ?: 0
+                    child.translationY = travel.toFloat()
+                    if (travel != 0) {
+                        child.animate().translationY(0f)
+                            .setDuration(180)
+                            .setInterpolator(DecelerateInterpolator())
+                            .start()
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "settling the tab cards", e)
+        }
+    }
+
+    /**
+     * The stack as it should be now, with the change animated when it is the
+     * screen he is on. A closed sheet is left alone: it is rebuilt when it is
+     * pulled up, so nothing is built for nobody to see.
+     */
+    private fun refreshTabsSheet() {
+        if (sheetBatching > 0) return
+        if (!tabsScreenShowing()) return
+        fillTabsSheet(animate = true)
     }
 
     /**
