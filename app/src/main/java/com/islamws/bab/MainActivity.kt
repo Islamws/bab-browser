@@ -199,6 +199,8 @@ class MainActivity : AppCompatActivity() {
         var extensionsRevision: Int = -1
         /** The shield's hiding rules, added at the start of every page. */
         var shieldScript: ScriptHandler? = null
+        /** YouTube's own ads, taken out of its pages from their first line. */
+        var youTubeAdsScript: ScriptHandler? = null
         var shieldKey: String? = null
         /** Whether his last tap on this page was on a real link, and when. */
         @Volatile var tapOnLink: Boolean = false
@@ -2473,8 +2475,16 @@ class MainActivity : AppCompatActivity() {
         try {
             tab.shieldScript?.remove()
             tab.shieldScript = null
-            if (!Prefs.adsEnabled || cosmetic == null) return
+            tab.youTubeAdsScript?.remove()
+            tab.youTubeAdsScript = null
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+            // YouTube needs no list: its ads are taken out of the player's answers.
+            if (Prefs.adsEnabled && off.none { it == YouTubeAds.HOST || it.endsWith("." + YouTubeAds.HOST) }) {
+                tab.youTubeAdsScript = WebViewCompat.addDocumentStartJavaScript(
+                    tab.web, YouTubeAds.SCRIPT, YouTubeAds.ORIGINS
+                )
+            }
+            if (!Prefs.adsEnabled || cosmetic == null) return
             if (shieldScriptKey != key) {
                 shieldScriptCode = cosmetic.documentStartScript(off)
                 shieldScriptKey = key
