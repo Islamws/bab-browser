@@ -661,6 +661,10 @@ class MainActivity : AppCompatActivity() {
         // the page gets its window and no tab opens behind his back.
         s.setSupportMultipleWindows(true)
         s.cacheMode = WebSettings.LOAD_DEFAULT
+        // No header naming the app: a browser does not send one.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
+            WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, emptySet())
+        }
         s.textZoom = Prefs.textZoom
         if (WebViewFeature.isFeatureSupported(WebViewFeature.ALGORITHMIC_DARKENING)) {
             // Bab darkens pages with its own script, which leaves pictures alone.
@@ -889,7 +893,12 @@ class MainActivity : AppCompatActivity() {
     private fun applyUserAgent(web: WebView, url: String?) {
         val host = Urls.host(url)
         val desktop = host.isNotEmpty() && db.isDesktop(host)
-        val wanted = if (desktop) desktopUa else mobileUa
+        val wanted = when {
+            desktop -> desktopUa
+            // His Google account signs in only where the name is Chrome's own.
+            Prefs.googleInside && UserAgents.isGoogleSite(host) -> UserAgents.plainBrowser(mobileUa)
+            else -> mobileUa
+        }
         if (web.settings.userAgentString != wanted) {
             web.settings.userAgentString = wanted
         }
@@ -1151,17 +1160,7 @@ class MainActivity : AppCompatActivity() {
      * Sign-in leaves Bab for a real browser tab. The page stays where it was, and
      * the line in the page area says why the app moved.
      */
-    /** YouTube and Google's sign-in go to the Google tab, when this phone can run it. */
-    private fun googleTabFor(url: String?): Boolean =
-        Prefs.googleTab && Gecko.available() && GeckoHosts.opensInGoogleTab(url)
-
     private fun openInBrowser(url: String): Boolean {
-        // The Google tab signs in for real, and keeps him signed in.
-        if (Prefs.googleTab && Gecko.available()) {
-            GeckoActivity.open(this, url)
-            GoogleSignIn.note(url, true, "opened in the Google tab")
-            return true
-        }
         // A page that keeps redirecting to Google must not open twenty browser
         // windows: one handoff every five seconds is plenty.
         val now = System.currentTimeMillis()
@@ -3087,11 +3086,7 @@ class MainActivity : AppCompatActivity() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
             return try {
                 val url = request.url.toString()
-                if (request.isForMainFrame && googleTabFor(url)) {
-                    GeckoActivity.open(this@MainActivity, url)
-                    return true
-                }
-                if (GoogleSignIn.isSignIn(url)) {
+                if (!Prefs.googleInside && GoogleSignIn.isSignIn(url)) {
                     // Google refuses sign-in inside an embedded view. It happens
                     // in a real browser, and he comes back to the page he was on.
                     showSignInNotice(url)
@@ -3128,11 +3123,7 @@ class MainActivity : AppCompatActivity() {
         @Deprecated("Kept for older WebViews")
         override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean {
             return try {
-                if (googleTabFor(url)) {
-                    GeckoActivity.open(this@MainActivity, url)
-                    return true
-                }
-                if (GoogleSignIn.isSignIn(url)) {
+                if (!Prefs.googleInside && GoogleSignIn.isSignIn(url)) {
                     showSignInNotice(url)
                     openInBrowser(url)
                     return true
@@ -3156,19 +3147,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
-            if (url != null && !restoringTabs && googleTabFor(url)) {
-                // Typed in, restored or redirected: YouTube and Google's
-                // sign-in open in the Google tab, where his account is.
-                view.stopLoading()
-                GeckoActivity.open(this@MainActivity, url)
-                try {
-                    if (view.canGoBack()) view.goBack() else view.loadUrl("about:blank")
-                } catch (e: Throwable) {
-                    // Nothing to go back to.
-                }
-                return
-            }
-            if (url != null && !restoringTabs && GoogleSignIn.isSignIn(url)) {
+            if (url != null && !restoringTabs && !Prefs.googleInside && GoogleSignIn.isSignIn(url)) {
                 // A redirect, a meta refresh or a script can land here without a
                 // navigation Bab ever sees as a link.
                 GoogleSignIn.note(url, true, "a redirect landed on it")
@@ -3287,7 +3266,7 @@ class MainActivity : AppCompatActivity() {
                 // Whatever the shield decides, the player's own traffic is
                 // remembered so a video that will not start has a reason to read.
                 Playback.note(url, kind, false)
-                if (!request.isForMainFrame && GoogleSignIn.isSignIn(url) &&
+                if (!request.isForMainFrame && !Prefs.googleInside && GoogleSignIn.isSignIn(url) &&
                     GoogleSignIn.framesAllowed()
                 ) {
                     GoogleSignIn.note(url, true, "embedded in the page")

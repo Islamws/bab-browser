@@ -98,10 +98,14 @@ object Prefs {
         set(value) = sp.edit().putLong("ads_updated", value).apply()
 
     /** Stop popups and jumps to other sites unless he tapped a real link. */
-    /** Google's sign-in and YouTube open in the Google tab (Firefox's engine). */
-    var googleTab: Boolean
-        get() = sp.getBoolean("google_tab", true)
-        set(value) = sp.edit().putBoolean("google_tab", value).apply()
+    /**
+     * Google and YouTube are asked with Chrome's plain name, so his Google
+     * account can be signed in inside Bab. He turns it on, knowing Google
+     * asks apps not to do this and may still refuse.
+     */
+    var googleInside: Boolean
+        get() = sp.getBoolean("google_inside", true)
+        set(value) = sp.edit().putBoolean("google_inside", value).apply()
 
     var popupGuard: Boolean
         get() = sp.getBoolean("popup_guard", true)

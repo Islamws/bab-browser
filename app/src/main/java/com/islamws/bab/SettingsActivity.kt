@@ -127,16 +127,11 @@ class SettingsActivity : AppCompatActivity() {
         row("Extensions", extensionsSummary()) {
             startActivity(Intent(this, ExtensionsActivity::class.java))
         }
-        if (Gecko.available()) {
-            switchRow(
-                "Google tab for YouTube and sign-in",
-                "Opens them in Firefox's engine, where Google lets you sign in",
-                Prefs.googleTab
-            ) { on -> Prefs.googleTab = on }
-            row("Open the Google tab", "YouTube and your Google account") {
-                GeckoActivity.open(this, "https://m.youtube.com/")
-            }
-        }
+        switchRow(
+            "Sign in to Google inside Bab",
+            "Google and YouTube get Chrome's plain name; Google may still refuse",
+            Prefs.googleInside
+        ) { on -> Prefs.googleInside = on }
         switchRow(
             "Insecure content on secure pages",
             "Off lets in pictures and video only; on also lets in scripts",
@@ -267,7 +262,7 @@ class SettingsActivity : AppCompatActivity() {
             t.startsWith("insecure") -> R.drawable.ic_shield
             t.contains("video") || t.contains("youtube") || t.contains("tiktok") -> R.drawable.ic_video
             t.contains("popup") -> R.drawable.ic_open_tab
-            t.startsWith("google tab") || t.startsWith("open the google") -> R.drawable.ic_video
+            t.startsWith("sign in to google") -> R.drawable.ic_key
             t.contains("sign-in") -> R.drawable.ic_key
             t.contains("page error") || t.contains("crash") -> R.drawable.ic_info
             t.startsWith("background") -> R.drawable.ic_palette

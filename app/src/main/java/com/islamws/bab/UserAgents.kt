@@ -22,6 +22,16 @@ object UserAgents {
      * mark and the "Version/4.0" word that say "an app's WebView". This is the
      * name another browser asks with when a link is pasted into it.
      */
+    /** Google's and YouTube's own sites, where his account signs in. */
+    fun isGoogleSite(host: String): Boolean {
+        val h = host.lowercase().removePrefix("www.")
+        if (h.isEmpty()) return false
+        val family = listOf("youtube.com", "youtu.be", "google.com", "gmail.com", "youtube-nocookie.com")
+        if (family.any { h == it || h.endsWith(".$it") }) return true
+        // google.com.eg, accounts.google.de and the rest.
+        return Regex("(^|\\.)google\\.[a-z]{2,3}(\\.[a-z]{2})?$").containsMatchIn(h)
+    }
+
     fun plainBrowser(ua: String): String =
         ua.replace(Regex(";\\s*wv\\)"), ")")
             .replace(Regex("\\s*Version/[0-9.]+"), "")
