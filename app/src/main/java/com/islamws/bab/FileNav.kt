@@ -57,6 +57,16 @@ object FileNav {
     }
 
     /**
+     * Google's and YouTube's own pages are never fetched a second time on the
+     * side. Signing in hands over one-time tickets from host to host
+     * (accounts.google.com, accounts.youtube.com, www.youtube.com/signin): a
+     * side request spends the ticket before the page can, and comes from
+     * something that is not the browser, so Google refuses the sign-in.
+     */
+    fun mayProbe(url: String, pageHost: String?): Boolean =
+        !UserAgents.isGoogleSite(Urls.host(url)) && suspicious(url, pageHost)
+
+    /**
      * Whether a response is a file rather than a page. A disposition of
      * attachment settles it; otherwise the type does, and anything a browser
      * cannot show - a zip, an apk, an unknown binary - is a file.

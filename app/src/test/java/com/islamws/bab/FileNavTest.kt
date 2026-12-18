@@ -77,4 +77,14 @@ class FileNavTest {
         assertEquals(FileNav.Route.PAGE, FileNav.route("https://mycima.fly/watch/123"))
         assertEquals(FileNav.Route.PAGE, FileNav.route("https://mycima.fly/"))
     }
+
+    @Test
+    fun signingInIsNeverFetchedOnTheSide() {
+        assertFalse(FileNav.mayProbe("https://accounts.google.com/v3/signin/identifier?continue=x", "www.youtube.com"))
+        assertFalse(FileNav.mayProbe("https://accounts.youtube.com/accounts/SetSID?ssdc=1&sidt=abc", "accounts.google.com"))
+        assertFalse(FileNav.mayProbe("https://www.youtube.com/signin?action_handle_signin=true", "accounts.google.com"))
+        assertFalse(FileNav.mayProbe("https://accounts.google.com.eg/CheckCookie", "www.google.com.eg"))
+        // A link to another host that is not Google is still looked at first.
+        assertTrue(FileNav.mayProbe("https://objects.githubusercontent.com/asset/123", "github.com"))
+    }
 }

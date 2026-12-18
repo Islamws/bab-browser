@@ -3293,7 +3293,7 @@ class MainActivity : AppCompatActivity() {
                 // back as a file with no ending in its address. The response is
                 // the only thing that says so, so it is asked before the page
                 // swallows the tap.
-                if (request.isForMainFrame && (FileNav.suspicious(url, host) || FileNav.looksLikeFile(url))) {
+                if (request.isForMainFrame && (FileNav.mayProbe(url, host) || FileNav.looksLikeFile(url))) {
                     // Nothing here may touch the WebView: the agent is the one
                     // this page was loaded with, kept when it was chosen.
                     val agent = mobileUa
