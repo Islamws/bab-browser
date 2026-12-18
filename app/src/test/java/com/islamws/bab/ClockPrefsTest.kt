@@ -35,8 +35,10 @@ class ClockPrefsTest {
         Prefs.init(app())
         Prefs.clockSize = 20
         assertEquals(44, Prefs.clockSize)
+        // The ceiling is high enough for a clock that fills the page; the clock
+        // shrinks itself to fit rather than running off the edge.
         Prefs.clockSize = 400
-        assertEquals(150, Prefs.clockSize)
+        assertEquals(240, Prefs.clockSize)
         Prefs.clockSize = 104
         assertEquals(104, Prefs.clockSize)
         Prefs.clockSize = 84
