@@ -114,6 +114,12 @@ class SettingsActivity : AppCompatActivity() {
         switchRow("Desktop site everywhere", "Off by default; you can set it per site", Prefs.desktopDefault) { on ->
             Prefs.desktopDefault = on
         }
+        switchRow("Pull down to reload", "At the top of a page, pull it down to reload it", Prefs.pullToRefresh) { on ->
+            Prefs.pullToRefresh = on
+        }
+        switchRow("Open PDFs in Bab", "Off saves a PDF link to Downloads instead", Prefs.pdfInBab) { on ->
+            Prefs.pdfInBab = on
+        }
         switchRow(
             "Ask before downloading",
             "Off saves a file the moment you tap its link",
@@ -263,6 +269,8 @@ class SettingsActivity : AppCompatActivity() {
             t.startsWith("tab appearance") -> R.drawable.ic_layers
             t.startsWith("extensions") -> R.drawable.ic_extension
             t.startsWith("send to app") -> R.drawable.ic_send
+            t.startsWith("pull down") -> R.drawable.ic_refresh
+            t.contains("pdf") -> R.drawable.ic_pdf
             t.startsWith("insecure") -> R.drawable.ic_shield
             t.contains("video") || t.contains("youtube") || t.contains("tiktok") -> R.drawable.ic_video
             t.contains("popup") -> R.drawable.ic_open_tab

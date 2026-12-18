@@ -76,6 +76,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var db: Db
     private lateinit var backdrop: BackdropView
     private lateinit var webContainer: FrameLayout
+    private lateinit var pullRefresh: androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+
+    /** The QR scanner: a link opens in a new tab, anything else is shown to copy or search. */
+    private val qrScan = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
+        val text = result?.contents ?: return@registerForActivityResult
+        onQrScanned(text)
+    }
     private lateinit var progress: ProgressBar
     private lateinit var pillTitle: TextView
     private lateinit var tabCount: TextView
@@ -260,6 +267,8 @@ class MainActivity : AppCompatActivity() {
 
         backdrop = findViewById(R.id.backdrop)
         webContainer = findViewById(R.id.webContainer)
+        pullRefresh = findViewById(R.id.pullRefresh)
+        setUpPullRefresh()
         progress = findViewById(R.id.progress)
         pillTitle = findViewById(R.id.pillTitle)
         tabCount = findViewById(R.id.tabCount)
@@ -522,12 +531,57 @@ class MainActivity : AppCompatActivity() {
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root)) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             webContainer.setPadding(0, bars.top, 0, 0)
+            pullRefresh.setProgressViewOffset(false, bars.top - dp(40), bars.top + dp(36))
             bottomColumn.setPadding(dp(10), 0, dp(10), bars.bottom + dp(10))
             insets
         }
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun scanQr() {
+        try {
+            val options = com.journeyapps.barcodescanner.ScanOptions()
+            options.setDesiredBarcodeFormats(com.journeyapps.barcodescanner.ScanOptions.QR_CODE)
+            options.setPrompt("Point the camera at a QR code")
+            options.setBeepEnabled(false)
+            options.setOrientationLocked(false)
+            qrScan.launch(options)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "opening the QR scanner", e)
+            toast("The camera could not open")
+        }
+    }
+
+    private fun onQrScanned(text: String) {
+        if (QrResult.kindOf(text) == QrResult.Kind.ADDRESS) {
+            newTab(QrResult.addressFor(text))
+            return
+        }
+        val sheet = Panel.sheet(this).title("The code says")
+        sheet.row(text.take(300), sub = "Tap to copy") { copy(text) }
+        sheet.row("Search for it") { newTab(Urls.searchUrl(text.trim(), Prefs.engine)) }
+        sheet.show()
+    }
+
+    /**
+     * Pull down at the top of a page and it reloads, as in Chrome. Only when
+     * the page itself was at its top and let the pull through: a map or a
+     * list that scrolls inside the page keeps the gesture for itself.
+     */
+    private fun setUpPullRefresh() {
+        pullRefresh.setColorSchemeColors(getColor(R.color.accent))
+        pullRefresh.setOnChildScrollUpCallback { _, _ ->
+            val web: BabWebView? = currentTab()?.web as? BabWebView
+            val canReload = Prefs.pullToRefresh && web != null && web.readyToReload()
+            !canReload
+        }
+        pullRefresh.setOnRefreshListener {
+            currentTab()?.web?.reload()
+            // The page's own progress line takes over from here.
+            pullRefresh.postDelayed({ pullRefresh.isRefreshing = false }, 650)
+        }
+    }
 
     private fun wirePill() {
         backButton.setOnClickListener { goBack() }
@@ -635,7 +689,7 @@ class MainActivity : AppCompatActivity() {
     private fun newTab(url: String?, select: Boolean = true): Tab {
         dismissPrompt()
         val tab = Tab(nextTabId++)
-        val web = WebView(this)
+        val web = BabWebView(this)
         web.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         )
@@ -1100,6 +1154,7 @@ class MainActivity : AppCompatActivity() {
             QuickPanel.EDIT -> openAddress()
             QuickPanel.OPEN_APP -> if (url.isEmpty()) toast("Nothing to open yet.") else openExternal(url)
             QuickPanel.EXTENSIONS -> showPageExtensions()
+            QuickPanel.SCAN_QR -> scanQr()
             QuickPanel.SEND_APP -> if (url.isEmpty()) toast("Nothing to send yet.") else SendApp.send(this, url)
         }
     }
@@ -2749,6 +2804,11 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val name = Urls.fileNameFrom(url, contentDisposition, mime)
+        // A PDF is read here, in Bab, unless he picked "Download link" or turned this off.
+        if (!explicit && Prefs.pdfInBab && PdfReader.isPdf(name, mime)) {
+            openPdfReader(url, userAgent, name)
+            return
+        }
         if (Urls.isPlaylist(mime, url)) {
             val sheet = Panel.sheet(this)
             sheet.title("Stream")
@@ -2799,6 +2859,23 @@ class MainActivity : AppCompatActivity() {
                 onCopy = { copy(url) }
             ) { startDownload(url, userAgent, mime, name) }
         )
+    }
+
+    /** The PDF link opens in Bab's reader, fetched with the page's own cookies and name. */
+    private fun openPdfReader(url: String, userAgent: String?, name: String) {
+        try {
+            val intent = Intent(this, PdfActivity::class.java)
+            intent.putExtra(PdfActivity.EXTRA_URL, url)
+            intent.putExtra(PdfActivity.EXTRA_NAME, name)
+            intent.putExtra(PdfActivity.EXTRA_AGENT, userAgent ?: mobileUa)
+            intent.putExtra(PdfActivity.EXTRA_COOKIE, pageCookie(url))
+            intent.putExtra(PdfActivity.EXTRA_REFERER, pageReferer(url))
+            intent.putExtra(PdfActivity.EXTRA_PAGE_AGENT, pageAgentNow())
+            startActivity(intent)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "opening the PDF reader", e)
+            startDownload(url, userAgent, "application/pdf", name)
+        }
     }
 
     /** This file is in Downloads already and not finished: he says what to do with it. */
