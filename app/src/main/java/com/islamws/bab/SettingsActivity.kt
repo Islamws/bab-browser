@@ -76,6 +76,7 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(R.layout.activity_settings)
         container = findViewById(R.id.settingsList)
         findViewById<ImageView>(R.id.back)?.setOnClickListener { finish() }
+        findViewById<TextView>(R.id.screenTitle)?.let { Grouped.bigTitle(this, it) }
         findViewById<BackdropView>(R.id.backdrop)?.refresh()
         Night.applyBars(this)
         build()
@@ -92,8 +93,12 @@ class SettingsActivity : AppCompatActivity() {
         build()
     }
 
+    /** The card the rows being built now go into. */
+    private var card: Grouped.Card? = null
+
     private fun build() {
         container.removeAllViews()
+        card = null
         findViewById<BackdropView>(R.id.backdrop)?.refresh()
         val crash = CrashLog.report(this)
 
@@ -140,16 +145,16 @@ class SettingsActivity : AppCompatActivity() {
         backgroundRow()
 
         section("Shield")
-        row(
+        switchRow(
             "Ad blocking",
-            if (Prefs.adsEnabled) "On" else "Off"
-        ) {
-            Prefs.adsEnabled = !Prefs.adsEnabled
-            build()
-            if (Prefs.adsEnabled && (!Ads.rulesFile(this).exists() || Ads.stale())) {
+            "Ads and trackers, and YouTube's own ads",
+            Prefs.adsEnabled
+        ) { on ->
+            Prefs.adsEnabled = on
+            if (on && (!Ads.rulesFile(this).exists() || Ads.stale())) {
                 updateLists()
             } else {
-                toast(if (Prefs.adsEnabled) "Ad blocking on" else "Ad blocking off")
+                toast(if (on) "Ad blocking on" else "Ad blocking off")
             }
         }
         row("Sites where it is off", adsOffSummary()) { showAdsOffSites() }
@@ -223,15 +228,57 @@ class SettingsActivity : AppCompatActivity() {
         row("Bab ${BuildConfig.VERSION_NAME}", "Build ${BuildConfig.VERSION_CODE}") {}
     }
 
-    /** A quiet heading, so the list reads in parts instead of one long column. */
+    /** A new rounded card, with its name over it; the rows after it go inside. */
     private fun section(title: String) {
-        val heading = TextView(this)
-        heading.text = title
-        heading.setTextColor(getColor(R.color.text_secondary))
-        heading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        heading.letterSpacing = 0.06f
-        heading.setPadding(dp(20), dp(18), dp(20), dp(6))
-        container.addView(heading)
+        container.addView(Grouped.label(this, title))
+        val next = Grouped.Card(this)
+        container.addView(next.view, next.params())
+        card = next
+    }
+
+    /** The card rows go into, started if no section has been yet. */
+    private fun currentCard(): Grouped.Card = card ?: Grouped.Card(this).also { made ->
+        container.addView(made.view, made.params())
+        card = made
+    }
+
+    /** Each setting's picture, by its name. */
+    private fun iconFor(title: String): Int {
+        val t = title.lowercase()
+        return when {
+            t.startsWith("night") -> R.drawable.ic_moon
+            t.startsWith("search") -> R.drawable.ic_search
+            t.startsWith("home") -> R.drawable.ic_globe
+            t.startsWith("desktop") -> R.drawable.ic_desktop
+            t.startsWith("ask before") -> R.drawable.ic_download
+            t.contains("text size") -> R.drawable.ic_text
+            t.startsWith("tab appearance") -> R.drawable.ic_layers
+            t.startsWith("extensions") -> R.drawable.ic_extension
+            t.startsWith("insecure") -> R.drawable.ic_shield
+            t.contains("video") || t.contains("youtube") || t.contains("tiktok") -> R.drawable.ic_video
+            t.contains("popup") -> R.drawable.ic_open_tab
+            t.contains("sign-in") -> R.drawable.ic_key
+            t.contains("page error") || t.contains("crash") -> R.drawable.ic_info
+            t.startsWith("background") -> R.drawable.ic_palette
+            t.startsWith("ad blocking") -> R.drawable.ic_shield
+            t.startsWith("sites where") -> R.drawable.ic_globe
+            t.contains("ad lists") -> R.drawable.ic_refresh
+            t.contains("which lists") -> R.drawable.ic_doc
+            t.contains("wi-fi") -> R.drawable.ic_wifi
+            t.contains("at once") -> R.drawable.ic_layers
+            t.startsWith("connections") -> R.drawable.ic_link
+            t.contains("speed") -> R.drawable.ic_bolt
+            t.startsWith("save downloads") -> R.drawable.ic_folder
+            t.contains("network") -> R.drawable.ic_globe
+            t.contains("download list") -> R.drawable.ic_download
+            t.startsWith("bookmarks") -> R.drawable.ic_bookmarks
+            t.startsWith("history") || t.startsWith("clear history") -> R.drawable.ic_history
+            t.contains("password") -> R.drawable.ic_key
+            t.startsWith("export") -> R.drawable.ic_share
+            t.startsWith("import") -> R.drawable.ic_download
+            t.startsWith("bab ") -> R.drawable.ic_info
+            else -> R.drawable.ic_gear
+        }
     }
 
     /** The page text size every page opens at, the same scale the panel shows. */
@@ -518,44 +565,26 @@ class SettingsActivity : AppCompatActivity() {
         sheet.show()
     }
 
+    /**
+     * A setting in the current card. A short answer ("Google", "On") sits on
+     * the right beside the arrow; a longer one reads under the name.
+     */
     private fun row(title: String, sub: String?, onClick: (() -> Unit)? = null): LinearLayout {
-        val row = LinearLayout(this)
-        row.orientation = LinearLayout.HORIZONTAL
-        row.gravity = Gravity.CENTER_VERTICAL
-        row.setPadding(dp(20), dp(14), dp(20), dp(14))
-        val tv = TypedValue()
-        theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
-        row.setBackgroundResource(tv.resourceId)
-
-        val texts = LinearLayout(this)
-        texts.orientation = LinearLayout.VERTICAL
-        val main = TextView(this)
-        main.text = title
-        main.setTextColor(getColor(R.color.text_primary))
-        main.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
-        texts.addView(main)
-        if (sub != null) {
-            val second = TextView(this)
-            second.text = sub
-            second.setTextColor(getColor(R.color.text_secondary))
-            second.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            second.maxLines = 1
-            texts.addView(second)
-        }
-        row.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        if (onClick != null) {
-            row.setOnClickListener { onClick() }
-        }
-        container.addView(row)
+        val short = sub != null && onClick != null && sub.length <= SHORT_VALUE
+        val row = Grouped.row(
+            this,
+            iconFor(title),
+            title,
+            sub = if (short) null else sub,
+            value = if (short) sub else null,
+            onClick = onClick
+        )
+        currentCard().add(row)
         return row
     }
 
     private fun switchRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-        val row = row(title, sub)
-        val toggle = Switch(this)
-        toggle.isChecked = checked
-        toggle.setOnCheckedChangeListener { _, isOn -> onChange(isOn) }
-        row.addView(toggle)
+        currentCard().add(Grouped.switchRow(this, iconFor(title), title, sub, checked, onChange))
     }
 
     private fun chooseEngine() {
@@ -600,7 +629,8 @@ class SettingsActivity : AppCompatActivity() {
         ) { chooseBackground() }
         try {
             val preview = BackdropView(this)
-            row.addView(preview, LinearLayout.LayoutParams(dp(58), dp(36)))
+            // Beside the arrow, where the value of other rows sits.
+            row.addView(preview, maxOf(0, row.childCount - 1), LinearLayout.LayoutParams(dp(52), dp(32)))
             preview.refresh()
         } catch (e: Throwable) {
             CrashLog.record(this, "showing the background preview", e)
@@ -801,6 +831,11 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun toast(text: String) {
         Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+    }
+
+    private companion object {
+        /** Up to this long, a row's answer fits on its right. */
+        const val SHORT_VALUE = 22
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()

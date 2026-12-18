@@ -61,6 +61,25 @@ object Panel {
             return this
         }
 
+        /** The page colour behind it, for a sheet made of rounded cards. */
+        fun grouped(): Sheet {
+            panel.setBackgroundResource(R.drawable.bg_sheet_grouped)
+            panel.setPadding(0, dp(14), 0, dp(14))
+            return this
+        }
+
+        /** A large title, for a sheet made of rounded cards. */
+        fun bigTitle(text: String): Sheet {
+            val tv = TextView(activity)
+            tv.text = text
+            tv.setTextColor(colour(R.color.text_primary))
+            tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+            tv.setTypeface(tv.typeface, android.graphics.Typeface.BOLD)
+            tv.setPadding(dp(24), dp(6), dp(24), dp(4))
+            list.addView(tv)
+            return this
+        }
+
         /** A title with one icon on its right, for the thing most people want. */
         fun titleWithIcon(text: String, iconRes: Int, onClick: () -> Unit): Sheet {
             val row = LinearLayout(activity)
