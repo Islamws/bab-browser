@@ -83,6 +83,14 @@
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden|density"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".SettingsActivity" android:exported="false" />
+        <!-- The Google tab: Google and YouTube in Firefox's engine, where
+             Google allows his account to be signed in. -->
+        <activity
+            android:name=".GeckoActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden|density|uiMode"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ExtensionsActivity" android:exported="false" />
 
         <service

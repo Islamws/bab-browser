@@ -98,6 +98,11 @@ object Prefs {
         set(value) = sp.edit().putLong("ads_updated", value).apply()
 
     /** Stop popups and jumps to other sites unless he tapped a real link. */
+    /** Google's sign-in and YouTube open in the Google tab (Firefox's engine). */
+    var googleTab: Boolean
+        get() = sp.getBoolean("google_tab", true)
+        set(value) = sp.edit().putBoolean("google_tab", value).apply()
+
     var popupGuard: Boolean
         get() = sp.getBoolean("popup_guard", true)
         set(value) = sp.edit().putBoolean("popup_guard", value).apply()
