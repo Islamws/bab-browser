@@ -26,7 +26,7 @@ class QuickPanelTest {
         pinned: Boolean = false,
         desktop: Boolean = false,
         reader: Boolean = false
-    ) = QuickPanel.State("mycima.fly", bookmarked, pinned, desktop, reader, 100)
+    ) = QuickPanel.State("mycima.fly", bookmarked, pinned, desktop, reader)
 
     @Test
     fun theShortcutsComeInHisOrder() {

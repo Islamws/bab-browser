@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The same tile for a shortcut that is switched on: filled dark, its icon white. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="@color/quick_icon" />
+    <corners android:radius="18dp" />
+</shape>
