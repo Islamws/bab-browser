@@ -138,10 +138,17 @@ object Prefs {
         get() = sp.getString("save_folder", "") ?: ""
         set(value) = sp.edit().putString("save_folder", value).apply()
 
-    /** How big the clock on the new-tab page is, in sp. */
+    /**
+     * How big the clock on the new-tab page is, in sp.
+     *
+     * The ceiling is far above where it started: he pointed at the mockup's
+     * clock and his own page read smaller than it, so the slider goes up to a
+     * size that fills the width, and the clock shrinks itself rather than run
+     * off the edge. A stored size from an older build is kept as it was.
+     */
     var clockSize: Int
-        get() = sp.getInt("clock_size", 84)
-        set(value) = sp.edit().putInt("clock_size", value.coerceIn(44, 150)).apply()
+        get() = sp.getInt("clock_size", 128)
+        set(value) = sp.edit().putInt("clock_size", value.coerceIn(44, 240)).apply()
 
     /** Which face the clock uses, 0 to 3. */
     var clockStyle: Int

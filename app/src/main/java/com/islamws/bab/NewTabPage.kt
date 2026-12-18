@@ -66,10 +66,17 @@ class NewTabPage(private val host: Activity) {
         )
 
         /** The clock's gradient, left to right, as the design draws it. */
-        private val CLOCK_COLOURS = intArrayOf(0xFFF58A4A.toInt(), 0xFFD64E80.toInt(), 0xFF7C3EC8.toInt())
+        private val CLOCK_COLOURS = intArrayOf(0xFFF2762F.toInt(), 0xFFD6417A.toInt(), 0xFF6D2FBF.toInt())
 
-        /** The sizes the slider steps through. */
-        val SIZES = intArrayOf(48, 64, 84, 104, 128)
+        /**
+         * The sizes the slider steps through. The top of the range is a clock
+         * that fills the width of the page; the one under it is where it starts,
+         * which is nearer the mockup than the old default was.
+         */
+        val SIZES = intArrayOf(56, 72, 96, 128, 168, 210)
+
+        /** Where the slider starts on a fresh page: the fourth step, not the first. */
+        const val DEFAULT_SIZE = 128
     }
 
     private val root = FrameLayout(host)
@@ -116,7 +123,31 @@ class NewTabPage(private val host: Activity) {
     private fun onLight(): Boolean {
         val base = if (Prefs.bgKind == Prefs.BG_PICTURE) photoLuminance() else luminance(Prefs.bgColor)
         val dim = Prefs.bgDim.coerceIn(0f, 0.9f)
-        return base * (1f - dim) > 0.45f
+        // The backdrop dims his picture with black in the dark theme and washes
+        // it towards white in the light one, so the words have to be chosen from
+        // what is actually drawn under them, not from the colour he picked.
+        val drawn = if (darkTheme()) {
+            base * (1f - dim)
+        } else {
+            val wash = (dim + 0.38f).coerceIn(0f, 0.92f)
+            base * (1f - wash) + wash
+        }
+        return drawn > 0.5f
+    }
+
+    private fun darkTheme(): Boolean {
+        val mode = host.resources.configuration.uiMode and
+            android.content.res.Configuration.UI_MODE_NIGHT_MASK
+        return mode == android.content.res.Configuration.UI_MODE_NIGHT_YES
+    }
+
+    /**
+     * A soft scrim behind a line of words, so it reads over a photo that is busy
+     * or halfway between light and dark rather than only over a flat colour.
+     */
+    private fun scrimForText(): GradientDrawable {
+        val fill = if (onLight()) 0x59FFFFFF else 0x66000000
+        return rounded(fill, dpf(12f))
     }
 
     private fun luminance(value: Int): Float {
@@ -167,9 +198,7 @@ class NewTabPage(private val host: Activity) {
 
         column.orientation = LinearLayout.VERTICAL
         column.gravity = Gravity.CENTER_HORIZONTAL
-        // Room at the bottom for the search bar, so the last row of tiles is
-        // never behind it however many he adds.
-        column.setPadding(dp(35), 0, dp(35), dp(92))
+        column.setPadding(dp(35), 0, dp(35), dp(24))
 
         column.addView(View(host), LinearLayout.LayoutParams(1, dp(96)))
 
@@ -212,7 +241,6 @@ class NewTabPage(private val host: Activity) {
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         ))
 
-        buildSearchBar()
     }
 
     /** The compact bar: 12h, the face, the size, and the handle that moves the clock. */
@@ -262,7 +290,7 @@ class NewTabPage(private val host: Activity) {
         arrange.addView(face)
 
         val slider = SeekBar(host)
-        slider.max = 4
+        slider.max = SIZES.size - 1
         slider.progress = sizeIndex(Prefs.clockSize)
         val sliderParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         sliderParams.marginEnd = dp(8)
@@ -343,56 +371,6 @@ class NewTabPage(private val host: Activity) {
         }
     }
 
-    private fun buildSearchBar() {
-        val bar = LinearLayout(host)
-        bar.orientation = LinearLayout.HORIZONTAL
-        bar.gravity = Gravity.CENTER_VERTICAL
-
-        val field = LinearLayout(host)
-        field.orientation = LinearLayout.HORIZONTAL
-        field.gravity = Gravity.CENTER_VERTICAL
-        field.background = rounded(0xF2FFFFFF.toInt(), dpf(26f))
-        field.setPadding(dp(18), 0, dp(18), 0)
-        field.isClickable = true
-        field.setOnClickListener { (host as? MainActivity)?.openAddressBar() }
-
-        val lens = ImageView(host)
-        lens.setImageResource(R.drawable.ic_search)
-        lens.setColorFilter(0x8A000000.toInt())
-        lens.layoutParams = LinearLayout.LayoutParams(dp(18), dp(18))
-        field.addView(lens)
-
-        val label = TextView(host)
-        label.text = "Search"
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
-        label.setTextColor(0x8A000000.toInt())
-        label.gravity = Gravity.CENTER
-        val labelParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-        field.addView(label, labelParams)
-
-        val fieldParams = LinearLayout.LayoutParams(0, dp(50), 1f)
-        bar.addView(field, fieldParams)
-
-        val button = ImageView(host)
-        button.setImageResource(R.drawable.ic_search)
-        button.setColorFilter(0xCC000000.toInt())
-        button.setPadding(dp(13), dp(13), dp(13), dp(13))
-        button.background = rounded(0xF2FFFFFF.toInt(), dpf(25f))
-        button.isClickable = true
-        button.setOnClickListener { (host as? MainActivity)?.openAddressBar() }
-        val buttonParams = LinearLayout.LayoutParams(dp(50), dp(50))
-        buttonParams.marginStart = dp(10)
-        bar.addView(button, buttonParams)
-
-        val wrap = FrameLayout.LayoutParams(
-            ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
-        )
-        wrap.gravity = Gravity.BOTTOM
-        wrap.setMargins(dp(20), 0, dp(20), dp(12))
-        bar.setPadding(0, 0, 0, 0)
-        root.addView(bar, wrap)
-    }
-
     private fun rounded(fill: Int, radius: Float): GradientDrawable =
         GradientDrawable().apply {
             setColor(fill)
@@ -419,6 +397,10 @@ class NewTabPage(private val host: Activity) {
         try {
             showTime()
             date.setTextColor(textSecondary())
+            date.background = scrimForText()
+            date.setPadding(dp(12), dp(4), dp(12), dp(4))
+            hint.background = scrimForText()
+            hint.setPadding(dp(12), dp(4), dp(12), dp(4))
             hint.setTextColor(textSecondary())
             applyClockOffset()
             clock.visibility = if (Prefs.showClock) View.VISIBLE else View.GONE
@@ -869,6 +851,7 @@ class NewTabPage(private val host: Activity) {
      */
     private class GradientClock(context: android.content.Context) : TextView(context) {
         private var current: Typeface? = null
+        private var measured = 0f
 
         fun setFace(typeface: Typeface) {
             if (current === typeface) return
@@ -877,16 +860,41 @@ class NewTabPage(private val host: Activity) {
             invalidate()
         }
 
+        /**
+         * A clock too wide for the page is made smaller until it fits, so the
+         * top of the slider is a clock that fills the width rather than one that
+         * runs off it and drags the page sideways.
+         */
+        override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+            val available = MeasureSpec.getSize(widthMeasureSpec) -
+                paddingLeft - paddingRight
+            if (available > 0) {
+                var size = textSize
+                var guard = 0
+                while (guard < 40) {
+                    setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+                    val width = paint.measureText(text.toString())
+                    if (width <= available || size <= 12f) break
+                    size = size * (available / width) * 0.98f
+                    guard++
+                }
+                setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
+            }
+            super.onMeasure(widthMeasureSpec, heightMeasureSpec)
+        }
+
         override fun onDraw(canvas: Canvas) {
             val brush = getPaint()
             val width = brush.measureText(text.toString())
-            if (width > 0) {
+            if (width > 0f && width != measured) {
+                measured = width
                 brush.shader = LinearGradient(
-                    0f, 0f, width, width * 0.45f,
-                    CLOCK_COLOURS, floatArrayOf(0f, 0.55f, 1f),
+                    0f, 0f, width, width * 0.30f,
+                    CLOCK_COLOURS, floatArrayOf(0f, 0.5f, 1f),
                     Shader.TileMode.CLAMP
                 )
             }
+            brush.alpha = 255
             super.onDraw(canvas)
         }
     }
