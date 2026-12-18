@@ -1288,13 +1288,17 @@ class MainActivity : AppCompatActivity() {
         return Prefs.shortcuts.split("\n")
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-            .map { Entry(it, Urls.host(it), 0L) }
+            // A line may carry a name and a colour after the address, separated
+            // by a bar; the address is what the browser needs.
+            .map { Entry(it.substringBefore('|'), Urls.host(it.substringBefore('|')), 0L) }
     }
 
     fun addShortcut(url: String) {
-        val known = shortcuts().map { it.url }
-        if (known.contains(url)) return
-        Prefs.shortcuts = (known + url).joinToString("\n")
+        // The lines are kept as they are, names and colours included: adding a
+        // site must never rewrite the ones already there.
+        val lines = Prefs.shortcuts.split("\n").map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.any { it.substringBefore('|') == url }) return
+        Prefs.shortcuts = (lines + url).joinToString("\n")
         toast("Added to the new tab page")
     }
 

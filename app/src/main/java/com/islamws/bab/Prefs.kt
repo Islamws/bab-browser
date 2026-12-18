@@ -154,6 +154,16 @@ object Prefs {
         set(value) = sp.edit().putBoolean("clock_24", value).apply()
 
     /** The sites he put on the new-tab page, one address per line. */
+    /** How many tiles fit in a row: 3, 4 or 5. */
+    var tileColumns: Int
+        get() = sp.getInt("tile_columns", 4)
+        set(value) = sp.edit().putInt("tile_columns", value.coerceIn(3, 5)).apply()
+
+    /** How far the clock sits from where it starts, in dp, when he moves it. */
+    var clockOffset: Int
+        get() = sp.getInt("clock_offset", 0)
+        set(value) = sp.edit().putInt("clock_offset", value).apply()
+
     var shortcuts: String
         get() = sp.getString("shortcuts", "") ?: ""
         set(value) = sp.edit().putString("shortcuts", value).apply()
