@@ -108,6 +108,16 @@ object Prefs {
      * account can be signed in inside Bab. He turns it on, knowing Google
      * asks apps not to do this and may still refuse.
      */
+    /** Pulling down at the top of a page reloads it. */
+    var pullToRefresh: Boolean
+        get() = sp.getBoolean("pull_to_refresh", true)
+        set(value) = sp.edit().putBoolean("pull_to_refresh", value).apply()
+
+    /** A PDF link opens in Bab's own reader rather than going to Downloads. */
+    var pdfInBab: Boolean
+        get() = sp.getBoolean("pdf_in_bab", true)
+        set(value) = sp.edit().putBoolean("pdf_in_bab", value).apply()
+
     var googleInside: Boolean
         get() = sp.getBoolean("google_inside", true)
         set(value) = sp.edit().putBoolean("google_inside", value).apply()

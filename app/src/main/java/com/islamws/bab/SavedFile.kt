@@ -46,6 +46,10 @@ object SavedFile {
     fun open(activity: Activity, job: Job): Boolean {
         val target = job.target ?: return false
         return try {
+            if (Prefs.pdfInBab && PdfReader.isPdf(job.name, job.mime)) {
+                PdfActivity.openFile(activity, target, job.name)
+                return true
+            }
             val intent = Intent(Intent.ACTION_VIEW)
             if (target.startsWith("content://")) {
                 intent.setDataAndType(Uri.parse(target), job.mime ?: "*/*")

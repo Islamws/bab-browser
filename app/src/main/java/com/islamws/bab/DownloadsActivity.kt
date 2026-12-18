@@ -1127,6 +1127,10 @@ class DownloadsActivity : AppCompatActivity() {
                 startActivity(intent)
                 return
             }
+            if (target != null && Prefs.pdfInBab && PdfReader.isPdf(job.name, job.mime)) {
+                PdfActivity.openFile(this, target, job.name)
+                return
+            }
             if (target != null && target.startsWith("content://")) {
                 val intent = Intent(Intent.ACTION_VIEW)
                 intent.setDataAndType(Uri.parse(target), job.mime ?: "*/*")
