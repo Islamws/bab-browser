@@ -169,6 +169,14 @@ class MainActivity : AppCompatActivity() {
         /** The error page itself is loading: its start is not a new page. */
         var showingError = false
         var icon: android.graphics.Bitmap? = null
+
+        /**
+         * What the page looked like the last time he was on it, taken small, so
+         * the switcher shows the page rather than a coloured strip. Null until
+         * he has been on the tab once, and null again if the capture came back
+         * empty, which is what a page drawn by the graphics card can do.
+         */
+        var preview: android.graphics.Bitmap? = null
         val links: MutableSet<String> =
             java.util.Collections.synchronizedSet(LinkedHashSet<String>())
         /** True while this tab's page is making sound. */
@@ -757,9 +765,50 @@ class MainActivity : AppCompatActivity() {
         return tab
     }
 
+    /**
+     * Takes a small picture of a tab's page for the switcher.
+     *
+     * One draw at a third of the size, on the thread that already owns the page,
+     * so it costs a frame's worth of work at most and never runs while he is
+     * scrolling. A picture that comes back one flat colour is thrown away: a
+     * blank card with the site's name on it is better than a grey rectangle.
+     */
+    private fun rememberPreview(tab: Tab) {
+        try {
+            val view = tab.web
+            val width = view.width
+            val height = view.height
+            if (width <= 0 || height <= 0) return
+            val small = android.graphics.Bitmap.createBitmap(
+                (width / 3).coerceAtLeast(1),
+                (height / 3).coerceAtLeast(1),
+                android.graphics.Bitmap.Config.RGB_565
+            )
+            val canvas = android.graphics.Canvas(small)
+            canvas.scale(small.width.toFloat() / width, small.height.toFloat() / height)
+            view.draw(canvas)
+            tab.preview = if (isBlankPicture(small)) null else small
+        } catch (e: Throwable) {
+            tab.preview = null
+        }
+    }
+
+    /** True when every pixel sampled is the same colour, which is a failed capture. */
+    private fun isBlankPicture(bitmap: android.graphics.Bitmap): Boolean {
+        val first = bitmap.getPixel(2, 2)
+        for (y in 0 until bitmap.height step (bitmap.height / 6).coerceAtLeast(1)) {
+            for (x in 0 until bitmap.width step (bitmap.width / 6).coerceAtLeast(1)) {
+                if (bitmap.getPixel(x, y) != first) return false
+            }
+        }
+        return true
+    }
+
     private fun selectTab(index: Int) {
         if (index < 0 || index >= tabs.size) return
         dismissPrompt()
+        // The page he is leaving is remembered before it is taken away.
+        tabs.getOrNull(current)?.takeIf { it !== tabs.getOrNull(index) }?.let { rememberPreview(it) }
         current = index
         inReader = false
         val tab = tabs[index]
@@ -1425,15 +1474,21 @@ class MainActivity : AppCompatActivity() {
         tabsAnimating = true
         val height = overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
         val target = if (open) 0f else height.toFloat()
+        // The page grows back as the switcher leaves, in the same motion it
+        // shrank with.
+        webContainer.animate().scaleX(if (open) 0.94f else 1f).scaleY(if (open) 0.94f else 1f)
+            .alpha(if (open) 0.45f else 1f)
+            .setDuration(200).start()
         overlay.animate()
             .translationY(target)
             .alpha(if (open) 1f else 0f)
-            .setDuration(220)
+            .setDuration(200)
             .withEndAction {
                 tabsAnimating = false
                 if (open) {
                     tabsOpen = true
                     fanCards(1f)
+                    settleCards()
                 } else {
                     tabsOpen = false
                     overlay.visibility = View.GONE
@@ -1446,15 +1501,36 @@ class MainActivity : AppCompatActivity() {
         if (tabsOpen || tabsAnimating) return
         dismissPrompt()
         try {
+            // The page he is looking at is the one that becomes a card, so it is
+            // pictured before the switcher covers it.
+            tabs.getOrNull(current)?.let { rememberPreview(it) }
             prepareTabsSheet()
             val overlay = tabsOverlay ?: return
             val height = overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
             overlay.visibility = View.VISIBLE
             overlay.translationY = height.toFloat()
             overlay.alpha = 0f
+            // The page steps back as the cards come forward, which is what makes
+            // the switcher feel like it opened rather than appeared.
+            webContainer.animate().scaleX(0.94f).scaleY(0.94f).alpha(0.45f)
+                .setDuration(200).start()
             finishTabsSheet(true)
         } catch (e: Throwable) {
             CrashLog.record(this, "opening the tabs screen", e)
+        }
+    }
+
+    /** The cards arrive one under the other rather than all at once. */
+    private fun settleCards() {
+        val cards = tabsCards ?: return
+        for (index in 0 until cards.childCount) {
+            val card = cards.getChildAt(index)
+            card.translationY = dp(18).toFloat()
+            card.alpha = 0f
+            card.animate().translationY(0f).alpha(1f)
+                .setStartDelay((index * 22).toLong().coerceAtMost(220))
+                .setDuration(170)
+                .start()
         }
     }
 
@@ -1579,6 +1655,9 @@ class MainActivity : AppCompatActivity() {
                     downX = event.rawX
                     downY = event.rawY
                     dragging = false
+                    // The card under his finger lifts a little, so the stack
+                    // answers him before he has decided anything.
+                    view.animate().scaleX(1.015f).scaleY(1.015f).setDuration(90).start()
                     // The pull down that spreads the cards still gets the gesture.
                     pullDown.onTouch(view, event)
                     false
@@ -1597,6 +1676,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 android.view.MotionEvent.ACTION_UP -> {
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
                     val dx = event.rawX - downX
                     val dy = event.rawY - downY
                     if (!dragging) {
@@ -1856,7 +1936,7 @@ class MainActivity : AppCompatActivity() {
             val label = Urls.displayName(raw, host).ifEmpty { "New tab" }
             val sub = Urls.prettyReadable(tab.web.url).ifEmpty { "Empty tab" }
             val icon = tab.icon ?: Favicons.cached(this, host) ?: Favicons.letter(host, 48)
-            val card = tabCard(label, sub, host, icon, index == current, tab.pinned) {
+            val card = tabCard(label, sub, host, icon, index == current, tab.pinned, tab.preview) {
                 selectTab(index)
                 closeTabsSheet()
             }
@@ -1872,7 +1952,11 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    /** One tab as a card: the site on the left of the header, the title on the right. */
+    /**
+     * One tab as a card: the page itself across the top, its site and title
+     * underneath. The card is tall enough that the picture is a page and not a
+     * sliver, and the cards are spaced so one never eats the next.
+     */
     private fun tabCard(
         label: String,
         sub: String,
@@ -1880,20 +1964,58 @@ class MainActivity : AppCompatActivity() {
         icon: android.graphics.Bitmap?,
         isCurrent: Boolean,
         isPinned: Boolean,
+        preview: android.graphics.Bitmap?,
         onOpen: () -> Unit
     ): LinearLayout {
         val card = LinearLayout(this)
         card.orientation = LinearLayout.VERTICAL
         card.setBackground(TabStyles.background(this, Prefs.tabStyle))
-        card.setPadding(dp(14), dp(12), dp(14), dp(14))
+        card.clipToOutline = true
+        card.setPadding(0, 0, 0, 0)
         val params = LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT,
-            ViewGroup.LayoutParams.WRAP_CONTENT
+            dp(250)
         )
-        params.bottomMargin = dp(8)
+        params.bottomMargin = dp(14)
         card.layoutParams = params
         card.isClickable = true
-        card.setOnClickListener { onOpen() }
+        card.setOnClickListener {
+            // The card opens into the page: it grows and fades while the tab is
+            // chosen, so the change of screen has a direction.
+            card.animate().scaleX(1.04f).scaleY(1.04f).alpha(0f)
+                .setDuration(150)
+                .withEndAction { onOpen() }
+                .start()
+        }
+
+        // The page, as it was when he left it. A tab he has never opened has no
+        // picture, so it gets the site's letter on the accent instead of a hole.
+        val shot = FrameLayout(this)
+        if (preview != null) {
+            val picture = ImageView(this)
+            picture.scaleType = ImageView.ScaleType.CENTER_CROP
+            picture.setImageBitmap(preview)
+            shot.addView(picture, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+        } else {
+            val fallback = TextView(this)
+            fallback.text = (label.firstOrNull() ?: '?').uppercaseChar().toString()
+            fallback.setTextColor(getColor(R.color.accent))
+            fallback.setTextSize(TypedValue.COMPLEX_UNIT_SP, 44f)
+            fallback.gravity = Gravity.CENTER
+            fallback.setTypeface(fallback.typeface, android.graphics.Typeface.BOLD)
+            shot.addView(fallback, FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
+            ))
+        }
+        card.addView(shot, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f
+        ))
+
+        val foot = LinearLayout(this)
+        foot.orientation = LinearLayout.VERTICAL
+        foot.setPadding(dp(14), dp(10), dp(14), dp(12))
 
         val header = LinearLayout(this)
         header.orientation = LinearLayout.HORIZONTAL
@@ -1933,7 +2055,7 @@ class MainActivity : AppCompatActivity() {
             now.setPadding(dp(8), 0, 0, 0)
             header.addView(now)
         }
-        card.addView(header)
+        foot.addView(header)
 
         val body = TextView(this)
         body.text = sub
@@ -1943,7 +2065,8 @@ class MainActivity : AppCompatActivity() {
         body.ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
         body.setPadding(0, dp(10), 0, 0)
         body.textDirection = View.TEXT_DIRECTION_FIRST_STRONG
-        card.addView(body)
+        foot.addView(body)
+        card.addView(foot)
         return card
     }
 
