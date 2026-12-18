@@ -1100,6 +1100,7 @@ class MainActivity : AppCompatActivity() {
             QuickPanel.EDIT -> openAddress()
             QuickPanel.OPEN_APP -> if (url.isEmpty()) toast("Nothing to open yet.") else openExternal(url)
             QuickPanel.EXTENSIONS -> showPageExtensions()
+            QuickPanel.SEND_APP -> if (url.isEmpty()) toast("Nothing to send yet.") else SendApp.send(this, url)
         }
     }
 

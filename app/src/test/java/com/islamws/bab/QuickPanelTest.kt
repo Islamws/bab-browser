@@ -38,11 +38,11 @@ class QuickPanelTest {
                 QuickPanel.COPY, QuickPanel.FIND, QuickPanel.TRANSLATE, QuickPanel.PDF,
                 QuickPanel.RELOAD, QuickPanel.PRIVATE, QuickPanel.BOOKMARKS, QuickPanel.HISTORY,
                 QuickPanel.DOWNLOADS, QuickPanel.PASSWORDS, QuickPanel.EDIT, QuickPanel.OPEN_APP,
-                QuickPanel.EXTENSIONS
+                QuickPanel.EXTENSIONS, QuickPanel.SEND_APP
             ),
             keys
         )
-        assertEquals(21, keys.size)
+        assertEquals(22, keys.size)
         assertEquals(keys.size, keys.toSet().size)
     }
 
