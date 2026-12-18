@@ -129,7 +129,7 @@ class SettingsActivity : AppCompatActivity() {
         }
         switchRow(
             "Sign in to Google inside Bab",
-            "Google and YouTube get Chrome's plain name; Google may still refuse",
+            "Every site gets Chrome's plain name, so Google lets you sign in",
             Prefs.googleInside
         ) { on -> Prefs.googleInside = on }
         switchRow(
