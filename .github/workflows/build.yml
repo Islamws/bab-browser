@@ -17,7 +17,7 @@ jobs:
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
 
       - name: Android SDK packages
         run: |
@@ -27,7 +27,7 @@ jobs:
           echo "sdkmanager: ${SDKMANAGER:-none}"
           if [ -n "${SDKMANAGER:-}" ]; then
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-            "$SDKMANAGER" "platforms;android-34" "build-tools;34.0.0" > /dev/null || true
+            "$SDKMANAGER" "platforms;android-37.2" "build-tools;37.0.0" > /dev/null || true
           fi
           echo "sdk.dir=${ANDROID_HOME:-/usr/local/lib/android/sdk}" > local.properties
 
