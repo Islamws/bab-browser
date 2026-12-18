@@ -276,7 +276,10 @@ class MainActivity : AppCompatActivity() {
         addressInput = findViewById(R.id.addressInput)
         suggestions = findViewById(R.id.suggestionList)
 
-        mobileUa = WebSettings.getDefaultUserAgent(this)
+        // Chrome's own name, as Osiris and other WebView browsers send it: the
+        // "wv" mark and Version/4.0 are what Google's sign-in refuses.
+        val systemUa = WebSettings.getDefaultUserAgent(this)
+        mobileUa = if (Prefs.googleInside) UserAgents.plainBrowser(systemUa) else systemUa
         desktopUa = UserAgents.desktop(mobileUa)
         // Every file Bab fetches knocks with this same string; some hosts refuse
         // anything that is not a browser.
@@ -661,6 +664,8 @@ class MainActivity : AppCompatActivity() {
         // the page gets its window and no tab opens behind his back.
         s.setSupportMultipleWindows(true)
         s.cacheMode = WebSettings.LOAD_DEFAULT
+        // The name from the very first request, not only from the first link.
+        if (mobileUa.isNotEmpty()) s.userAgentString = mobileUa
         // No header naming the app: a browser does not send one.
         if (WebViewFeature.isFeatureSupported(WebViewFeature.REQUESTED_WITH_HEADER_ALLOW_LIST)) {
             WebSettingsCompat.setRequestedWithHeaderOriginAllowList(s, emptySet())
@@ -895,8 +900,6 @@ class MainActivity : AppCompatActivity() {
         val desktop = host.isNotEmpty() && db.isDesktop(host)
         val wanted = when {
             desktop -> desktopUa
-            // His Google account signs in only where the name is Chrome's own.
-            Prefs.googleInside && UserAgents.isGoogleSite(host) -> UserAgents.plainBrowser(mobileUa)
             else -> mobileUa
         }
         if (web.settings.userAgentString != wanted) {
