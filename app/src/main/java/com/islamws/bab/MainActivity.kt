@@ -1041,15 +1041,9 @@ class MainActivity : AppCompatActivity() {
                 bookmarked = url.isNotEmpty() && url != "about:blank" && db.isBookmarked(url),
                 pinned = tab.pinned,
                 desktop = host.isNotEmpty() && db.isDesktop(host),
-                reader = inReader,
-                textPercent = Prefs.textZoom
+                reader = inReader
             )
-            QuickPanel.show(
-                this,
-                state,
-                { action -> quickAction(action) },
-                { percent -> setPageTextSize(percent) }
-            )
+            QuickPanel.show(this, state) { action -> quickAction(action) }
         } catch (e: Throwable) {
             CrashLog.record(this, "opening the quick panel", e)
             toast("The panel could not open")
@@ -1271,12 +1265,6 @@ class MainActivity : AppCompatActivity() {
             CrashLog.record(this, "opening the print screen", e)
             toast("Bab could not open the print screen")
         }
-    }
-
-    /** The text size he picks holds for every page, now and after a restart. */
-    private fun setPageTextSize(percent: Int) {
-        Prefs.textZoom = percent
-        tabs.forEach { it.web.settings.textZoom = Prefs.textZoom }
     }
 
     /**
@@ -3665,6 +3653,8 @@ class MainActivity : AppCompatActivity() {
         val mode = mixedContentMode()
         tabs.forEach { tab ->
             if (tab.web.settings.mixedContentMode != mode) tab.web.settings.mixedContentMode = mode
+            // The page text size is chosen in Settings now, and holds for open tabs too.
+            if (tab.web.settings.textZoom != Prefs.textZoom) tab.web.settings.textZoom = Prefs.textZoom
             refreshStartScript(tab)
             refreshShield(tab)
         }

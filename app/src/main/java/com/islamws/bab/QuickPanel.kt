@@ -4,17 +4,20 @@ import android.app.Activity
 import android.app.Dialog
 import android.content.res.ColorStateList
 import android.graphics.Color
+import android.graphics.RenderEffect
+import android.graphics.Shader
+import android.os.Build
 import android.graphics.drawable.ColorDrawable
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.SeekBar
 import android.widget.TextView
 
 /**
@@ -46,7 +49,7 @@ object QuickPanel {
     const val OPEN_APP = "open_app"
     const val EXTENSIONS = "extensions"
 
-    /** The text size the slider starts and stops at, in percent. */
+    /** The text size Settings offers, in percent, from one end to the other. */
     const val TEXT_MIN = 50
     const val TEXT_MAX = 200
 
@@ -56,14 +59,13 @@ object QuickPanel {
         val bookmarked: Boolean,
         val pinned: Boolean,
         val desktop: Boolean,
-        val reader: Boolean,
-        val textPercent: Int
+        val reader: Boolean
     )
 
     /** One shortcut: what it says, its icon, and whether it is switched on. */
     class Item(val key: String, val label: String, val icon: Int, val on: Boolean)
 
-    /** The shortcuts in his order. The text size control sits after the first four. */
+    /** The shortcuts in his order. */
     fun items(state: State): List<Item> = listOf(
         Item(BOOKMARK, "Bookmark", R.drawable.ic_star, state.bookmarked),
         Item(PIN, "Pin tab", R.drawable.ic_pin, state.pinned),
@@ -88,60 +90,57 @@ object QuickPanel {
         Item(EXTENSIONS, "Extensions", R.drawable.ic_extension, false)
     )
 
-    /** The slider runs in steps of ten percent between the two ends. */
+    /** Text sizes run in steps of ten percent between the two ends. */
     fun percentFor(progress: Int): Int = TEXT_MIN + progress.coerceAtLeast(0) * 10
 
     fun progressFor(percent: Int): Int = ((percent.coerceIn(TEXT_MIN, TEXT_MAX) - TEXT_MIN) / 10)
 
     fun steps(): Int = (TEXT_MAX - TEXT_MIN) / 10
 
-    fun show(activity: Activity, state: State, onAction: (String) -> Unit, onText: (Int) -> Unit) {
+    /** How soft the page behind the panel goes, in pixels of blur. */
+    const val BLUR_RADIUS = 48f
+
+    fun show(activity: Activity, state: State, onAction: (String) -> Unit) {
         val dialog = Dialog(activity)
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE)
 
         val card = LinearLayout(activity)
         card.orientation = LinearLayout.VERTICAL
-        card.setBackgroundResource(R.drawable.bg_panel)
-        card.setPadding(dp(activity, 12), dp(activity, 12), dp(activity, 12), dp(activity, 14))
+        card.setBackgroundResource(R.drawable.bg_quick_card)
+        card.elevation = dp(activity, 12).toFloat()
+        card.setPadding(dp(activity, 14), dp(activity, 18), dp(activity, 14), dp(activity, 16))
 
         val header = TextView(activity)
-        header.text = if (state.host.isEmpty()) "Bab" else state.host.uppercase()
-        header.setTextColor(colour(activity, R.color.text_secondary))
-        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        header.text = if (state.host.isEmpty()) "BAB" else state.host.uppercase()
+        header.setTextColor(colour(activity, R.color.quick_header))
+        header.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        header.typeface = android.graphics.Typeface.DEFAULT_BOLD
         header.letterSpacing = 0.08f
         header.maxLines = 1
         header.ellipsize = android.text.TextUtils.TruncateAt.END
-        header.setPadding(dp(activity, 6), dp(activity, 2), dp(activity, 6), dp(activity, 10))
+        header.setPadding(dp(activity, 10), 0, dp(activity, 10), dp(activity, 12))
         card.addView(header)
 
         val scroll = ScrollView(activity)
+        scroll.isVerticalScrollBarEnabled = false
         val grid = LinearLayout(activity)
         grid.orientation = LinearLayout.VERTICAL
         scroll.addView(grid)
         card.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        val all = items(state)
-        addGrid(activity, grid, all.take(4)) { key ->
-            dialog.dismiss()
-            onAction(key)
-        }
-
-        grid.addView(textSizeCard(activity, state.textPercent, onText))
-
-        addGrid(activity, grid, all.drop(4)) { key ->
+        addGrid(activity, grid, items(state)) { key ->
             dialog.dismiss()
             onAction(key)
         }
 
         val root = FrameLayout(activity)
-        root.setPadding(dp(activity, 14), dp(activity, 6), dp(activity, 14), dp(activity, 14))
+        root.setPadding(dp(activity, 22), dp(activity, 8), dp(activity, 22), dp(activity, 22))
+        root.clipToPadding = false
         root.addView(card)
         dialog.setContentView(root)
-        dialog.window?.let { w ->
-            w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
-            w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            w.setGravity(Gravity.BOTTOM)
-        }
+
+        val behind = blurBehind(activity, dialog)
+        dialog.setOnDismissListener { behind() }
         dialog.setCanceledOnTouchOutside(true)
         dialog.show()
 
@@ -155,13 +154,43 @@ object QuickPanel {
         }
     }
 
+    /**
+     * The page behind goes soft and a little darker while the panel is up.
+     * Where the phone blurs across windows the system does it, video included;
+     * otherwise, on Android 12 and later, the page's own views are blurred; and
+     * on older phones it is only darkened. Returns what puts the page back.
+     */
+    private fun blurBehind(activity: Activity, dialog: Dialog): () -> Unit {
+        val w = dialog.window ?: return {}
+        w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        w.setGravity(Gravity.BOTTOM)
+        w.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        w.setDimAmount(0.32f)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return {}
+        val radius = (BLUR_RADIUS * activity.resources.displayMetrics.density / 2f)
+        val wm = activity.getSystemService(WindowManager::class.java)
+        if (wm != null && wm.isCrossWindowBlurEnabled) {
+            w.addFlags(WindowManager.LayoutParams.FLAG_BLUR_BEHIND)
+            w.attributes = w.attributes.also { it.blurBehindRadius = radius.toInt() }
+            return {}
+        }
+        val page = activity.findViewById<View>(android.R.id.content) ?: return {}
+        try {
+            page.setRenderEffect(RenderEffect.createBlurEffect(radius, radius, Shader.TileMode.CLAMP))
+        } catch (e: Throwable) {
+            return {}
+        }
+        return { runCatching { page.setRenderEffect(null) } }
+    }
+
     /** Rows of four, each a rounded tile with its name under it. */
     private fun addGrid(activity: Activity, parent: LinearLayout, items: List<Item>, onTap: (String) -> Unit) {
         var index = 0
         while (index < items.size) {
             val row = LinearLayout(activity)
             row.orientation = LinearLayout.HORIZONTAL
-            row.setPadding(0, dp(activity, 4), 0, dp(activity, 4))
+            row.setPadding(0, dp(activity, 6), 0, dp(activity, 6))
             for (slot in 0 until 4) {
                 val item = items.getOrNull(index + slot)
                 if (item == null) {
@@ -185,82 +214,35 @@ object QuickPanel {
         cell.setOnClickListener { onTap() }
 
         val box = FrameLayout(activity)
-        box.setBackgroundResource(if (item.on) R.drawable.bg_icon_tile_on else R.drawable.bg_icon_tile)
+        box.setBackgroundResource(if (item.on) R.drawable.bg_quick_tile_on else R.drawable.bg_quick_tile)
+        box.clipToOutline = true
+        box.foreground = ripple(activity)
+        box.isDuplicateParentStateEnabled = true
         val picture = ImageView(activity)
         picture.setImageResource(item.icon)
-        picture.setColorFilter(colour(activity, if (item.on) R.color.on_accent else R.color.text_primary))
-        val side = dp(activity, 22)
+        picture.setColorFilter(if (item.on) Color.WHITE else colour(activity, R.color.quick_icon))
+        val side = dp(activity, 24)
         box.addView(picture, FrameLayout.LayoutParams(side, side, Gravity.CENTER))
-        val boxSide = dp(activity, 48)
-        cell.addView(box, LinearLayout.LayoutParams(boxSide, boxSide))
+        cell.addView(box, LinearLayout.LayoutParams(dp(activity, 58), dp(activity, 44)))
 
         val label = TextView(activity)
         label.text = item.label
-        label.setTextColor(colour(activity, R.color.text_secondary))
-        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        label.setTextColor(colour(activity, R.color.quick_label))
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         label.maxLines = 1
         label.ellipsize = android.text.TextUtils.TruncateAt.END
         label.gravity = Gravity.CENTER_HORIZONTAL
-        label.setPadding(0, dp(activity, 6), 0, 0)
+        label.setPadding(0, dp(activity, 7), 0, 0)
         cell.addView(label, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
         return cell
     }
 
-    /** The text size: a small A, the number, a large A, and the slider under them. */
-    private fun textSizeCard(activity: Activity, percent: Int, onText: (Int) -> Unit): LinearLayout {
-        val card = LinearLayout(activity)
-        card.orientation = LinearLayout.VERTICAL
-        card.setBackgroundResource(R.drawable.bg_icon_tile)
-        card.setPadding(dp(activity, 14), dp(activity, 8), dp(activity, 14), dp(activity, 4))
-        val params = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-        params.topMargin = dp(activity, 8)
-        params.bottomMargin = dp(activity, 4)
-        card.layoutParams = params
-
-        val line = LinearLayout(activity)
-        line.orientation = LinearLayout.HORIZONTAL
-        line.gravity = Gravity.CENTER_VERTICAL
-
-        val small = TextView(activity)
-        small.text = "A"
-        small.setTextColor(colour(activity, R.color.text_secondary))
-        small.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        line.addView(small)
-
-        val reading = TextView(activity)
-        reading.text = "Text " + percent + "%"
-        reading.setTextColor(colour(activity, R.color.text_primary))
-        reading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        reading.gravity = Gravity.CENTER
-        line.addView(reading, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-
-        val large = TextView(activity)
-        large.text = "A"
-        large.setTextColor(colour(activity, R.color.text_secondary))
-        large.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17f)
-        line.addView(large)
-        card.addView(line)
-
-        val slider = SeekBar(activity)
-        slider.max = steps()
-        slider.progress = progressFor(percent)
-        slider.progressTintList = ColorStateList.valueOf(colour(activity, R.color.accent))
-        slider.thumbTintList = ColorStateList.valueOf(colour(activity, R.color.accent))
-        slider.progressBackgroundTintList = ColorStateList.valueOf(colour(activity, R.color.stroke_glass))
-        slider.setPadding(0, dp(activity, 4), 0, dp(activity, 4))
-        slider.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-            override fun onProgressChanged(bar: SeekBar?, progress: Int, fromUser: Boolean) {
-                val value = percentFor(progress)
-                reading.text = "Text " + value + "%"
-                if (fromUser) onText(value)
-            }
-
-            override fun onStartTrackingTouch(bar: SeekBar?) = Unit
-
-            override fun onStopTrackingTouch(bar: SeekBar?) = Unit
-        })
-        card.addView(slider, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-        return card
+    /** A soft press on the tile, kept inside its rounded corners. */
+    private fun ripple(activity: Activity): android.graphics.drawable.Drawable {
+        val mask = android.graphics.drawable.GradientDrawable()
+        mask.cornerRadius = dp(activity, 18).toFloat()
+        mask.setColor(Color.WHITE)
+        return android.graphics.drawable.RippleDrawable(ColorStateList.valueOf(0x22000000), null, mask)
     }
 
     private fun dp(activity: Activity, value: Int): Int =

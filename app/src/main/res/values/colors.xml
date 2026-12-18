@@ -16,4 +16,10 @@
     <color name="on_accent">#FFFFFF</color>
     <color name="page_dark">#121212</color>
     <color name="page_light">#FFFFFF</color>
+    <!-- The quick panel keeps the same light card whatever the theme. -->
+    <color name="quick_card">#FFFFFF</color>
+    <color name="quick_tile">#F0F0F3</color>
+    <color name="quick_icon">#1C1C1E</color>
+    <color name="quick_label">#6C6C70</color>
+    <color name="quick_header">#8E8E93</color>
 </resources>
