@@ -78,63 +78,127 @@ class GeckoActivity : AppCompatActivity() {
     private fun startUrl(intent: Intent?): String =
         intent?.dataString?.takeIf { it.startsWith("http") } ?: "https://m.youtube.com/"
 
+    /**
+     * The same face as every Bab page: the page fills the screen, a thin
+     * progress line at the top, and Bab's own pill at the bottom - back,
+     * search, the site, and the tab count that leads back to his tabs.
+     */
     private fun buildViews() {
-        val root = LinearLayout(this)
-        root.orientation = LinearLayout.VERTICAL
+        val root = android.widget.FrameLayout(this)
         root.fitsSystemWindows = true
         root.setBackgroundColor(getColor(R.color.bg_default))
 
-        val top = LinearLayout(this)
-        top.orientation = LinearLayout.HORIZONTAL
-        top.gravity = Gravity.CENTER_VERTICAL
-        top.setPadding(dp(4), 0, dp(4), 0)
-        top.addView(button(R.drawable.ic_back, "Back") { goBack() })
-        val texts = LinearLayout(this)
-        texts.orientation = LinearLayout.VERTICAL
-        texts.setPadding(dp(6), 0, dp(6), 0)
-        title = TextView(this)
-        title.setTextColor(getColor(R.color.text_primary))
-        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
-        title.maxLines = 1
-        title.ellipsize = android.text.TextUtils.TruncateAt.END
-        title.text = "Google"
-        host = TextView(this)
-        host.setTextColor(getColor(R.color.text_secondary))
-        host.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-        host.maxLines = 1
-        host.text = "Google tab · Firefox engine"
-        texts.addView(title)
-        texts.addView(host)
-        top.addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        top.addView(button(R.drawable.ic_refresh, "Reload") { session?.reload() })
-        top.addView(button(R.drawable.ic_more, "More") { showMenu() })
-        top.addView(button(R.drawable.ic_close, "Close") { finish() })
-        bar = top
-        root.addView(top, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(54)))
+        view = GeckoView(this)
+        root.addView(view, android.widget.FrameLayout.LayoutParams(MATCH, MATCH))
 
         progress = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal)
         progress.max = 100
         progress.progressTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.accent))
         progress.visibility = View.GONE
-        root.addView(progress, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(3)))
+        root.addView(progress, android.widget.FrameLayout.LayoutParams(MATCH, dp(3), Gravity.TOP))
 
-        view = GeckoView(this)
-        root.addView(view, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f))
+        // Kept for the page's name; the pill shows the site, as Bab's does.
+        title = TextView(this)
+
+        val pill = LinearLayout(this)
+        pill.orientation = LinearLayout.HORIZONTAL
+        pill.gravity = Gravity.CENTER_VERTICAL
+        pill.setBackgroundResource(R.drawable.bg_pill)
+        pill.setPadding(dp(2), 0, dp(6), 0)
+        pill.elevation = dp(4).toFloat()
+        pill.addView(pillIcon(R.drawable.ic_back, "Back", 40, 10, R.color.text_primary) { goBack() })
+        pill.addView(pillIcon(R.drawable.ic_search, "Search", 34, 7, R.color.text_secondary) { showAddress() })
+        host = TextView(this)
+        host.setTextColor(getColor(R.color.text_primary))
+        host.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+        host.maxLines = 1
+        host.ellipsize = android.text.TextUtils.TruncateAt.MIDDLE
+        host.maxWidth = dp(200)
+        host.minWidth = dp(60)
+        host.gravity = Gravity.CENTER_VERTICAL
+        host.setPadding(dp(2), 0, dp(6), 0)
+        host.text = "YouTube"
+        host.setOnClickListener { showAddress() }
+        host.setOnLongClickListener { showMenu(); true }
+        pill.addView(host, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, MATCH))
+        val count = TextView(this)
+        count.setBackgroundResource(R.drawable.bg_chip)
+        count.gravity = Gravity.CENTER
+        count.setTextColor(getColor(R.color.text_primary))
+        count.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        count.contentDescription = "Tabs"
+        count.text = babTabCount().toString()
+        count.setOnClickListener { showBabTabs() }
+        count.setOnLongClickListener { showMenu(); true }
+        pill.addView(count, LinearLayout.LayoutParams(dp(34), dp(26)))
+        val pillParams = android.widget.FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, dp(50), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+        )
+        pillParams.bottomMargin = dp(10)
+        root.addView(pill, pillParams)
+        bar = pill
         setContentView(root)
     }
 
-    private fun button(icon: Int, label: String, onClick: () -> Unit): ImageView {
+    private fun pillIcon(icon: Int, label: String, width: Int, pad: Int, tint: Int, onClick: () -> Unit): ImageView {
         val image = ImageView(this)
         image.setImageResource(icon)
         image.contentDescription = label
-        image.imageTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.text_primary))
-        image.setPadding(dp(11), dp(11), dp(11), dp(11))
+        image.imageTintList = android.content.res.ColorStateList.valueOf(getColor(tint))
+        image.setPadding(dp(pad), dp(pad), dp(pad), dp(pad))
         val touch = TypedValue()
         theme.resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, touch, true)
         image.setBackgroundResource(touch.resourceId)
         image.setOnClickListener { onClick() }
-        image.layoutParams = LinearLayout.LayoutParams(dp(44), dp(44))
+        image.setOnLongClickListener { showMenu(); true }
+        image.layoutParams = LinearLayout.LayoutParams(dp(width), dp(40))
         return image
+    }
+
+    /** The tabs he has in Bab, as the pill there counts them. */
+    private fun babTabCount(): Int = try {
+        Prefs.lastTabs.split("\n").count { it.isNotBlank() }.coerceAtLeast(1)
+    } catch (e: Throwable) {
+        1
+    }
+
+    /** The tab count goes back to Bab, with its tabs open. */
+    private fun showBabTabs() {
+        try {
+            startActivity(
+                Intent(this, MainActivity::class.java)
+                    .putExtra(MainActivity.EXTRA_OPEN_TABS, true)
+                    .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            )
+        } catch (e: Throwable) {
+            finish()
+        }
+    }
+
+    /**
+     * The address, as Bab's pill opens it: type a site or a search, or pick one
+     * of the Google tab's own places.
+     */
+    private fun showAddress() {
+        val sheet = Panel.sheet(this)
+        sheet.title("Search or type an address")
+        sheet.input("Search or type an address", currentUrl) { typed -> go(typed); sheet.dismiss() }
+        sheet.rowIcon("Reload", null, R.drawable.ic_refresh) { session?.reload() }
+        sheet.rowIcon("YouTube", "Your subscriptions, playlists and saved videos", R.drawable.ic_video) {
+            session?.loadUri("https://m.youtube.com/")
+        }
+        sheet.rowIcon("Your Google account", "Sign in or out, and manage the account", R.drawable.ic_key) {
+            session?.loadUri("https://myaccount.google.com/")
+        }
+        sheet.rowIcon("More", null, R.drawable.ic_more) { showMenu() }
+        sheet.show()
+    }
+
+    /** What he typed: Google's and YouTube's pages stay here, anything else opens in Bab. */
+    private fun go(typed: String) {
+        val url = Urls.normalize(typed, Prefs.engine)
+        if (url.isBlank()) return
+        if (GeckoHosts.staysInGoogleTab(url)) session?.loadUri(url) else openInBab(url)
     }
 
     private fun showMenu() {
@@ -149,6 +213,7 @@ class GeckoActivity : AppCompatActivity() {
         sheet.rowIcon("Open this page in Bab", null, R.drawable.ic_open_tab) {
             if (currentUrl.startsWith("http")) openInBab(currentUrl)
         }
+        sheet.rowIcon("Close the Google tab", "Back to Bab; you stay signed in", R.drawable.ic_close) { finish() }
         sheet.rowIcon("Copy the address", null, R.drawable.ic_copy) {
             try {
                 getSystemService(android.content.ClipboardManager::class.java)
@@ -174,7 +239,7 @@ class GeckoActivity : AppCompatActivity() {
                 hasUserGesture: Boolean
             ) {
                 currentUrl = url ?: ""
-                host.text = Urls.host(url).ifEmpty { "Google tab" }
+                host.text = Urls.host(url).ifEmpty { "YouTube" }
             }
 
             override fun onCanGoBack(session: GeckoSession, can: Boolean) {
@@ -418,6 +483,8 @@ class GeckoActivity : AppCompatActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     companion object {
+        private const val MATCH = ViewGroup.LayoutParams.MATCH_PARENT
+
         fun open(context: Context, url: String) {
             context.startActivity(
                 Intent(context, GeckoActivity::class.java)

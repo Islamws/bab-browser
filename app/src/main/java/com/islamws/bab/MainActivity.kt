@@ -3654,6 +3654,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun handleIntent(intent: Intent?) {
+        // The Google tab's tab count: his tabs, here.
+        if (intent?.getBooleanExtra(EXTRA_OPEN_TABS, false) == true) {
+            intent.removeExtra(EXTRA_OPEN_TABS)
+            openTabsSheet()
+            return
+        }
         // A link shared from another app: the first address in what came with it.
         if (intent?.action == Intent.ACTION_SEND) {
             val shared = SharedLink.from(intent.getStringExtra(Intent.EXTRA_TEXT))
@@ -3812,5 +3818,10 @@ class MainActivity : AppCompatActivity() {
             return
         }
         super.onBackPressed()
+    }
+
+    companion object {
+        /** Asks Bab to show his tabs as it comes forward. */
+        const val EXTRA_OPEN_TABS = "com.islamws.bab.OPEN_TABS"
     }
 }
