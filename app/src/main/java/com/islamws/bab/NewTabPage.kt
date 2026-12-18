@@ -58,6 +58,8 @@ class NewTabPage(private val host: Activity) {
 
         /** What Mediora may be installed as; the first that answers is his app. */
         private val MEDIORA_PACKAGES = listOf(
+            // What the app's own project config generates, so it comes first.
+            "com.islamws.all_in_one",
             "com.islamws.mediora",
             "com.islamws.mymediaapp",
             "com.islamws.my_media_app",
