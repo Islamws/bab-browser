@@ -29,9 +29,6 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
      * check-then-set would let both of them run the move.
      */
     private val desktopRekeyed = AtomicBoolean(false)
-
-    /** True once the old choices have actually been moved, not merely started. */
-    @Volatile private var desktopTidyDone = false
     private val tidy = Executors.newSingleThreadExecutor { work ->
         Thread(work, "bab-db-tidy").apply { isDaemon = true }
     }
@@ -203,15 +200,19 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         if (host.isEmpty()) return Prefs.desktopDefault
         rekeyDesktopSites()
         return try {
-            val where = DesktopSite.lookups(host).toMutableList()
-            // Until the move has happened, a choice kept for the exact host is
-            // still honoured: nothing he already chose is lost in that window.
-            if (!desktopTidyDone) where.addAll(DesktopSite.legacy(host))
-            for (site in where) {
-                readableDatabase.rawQuery("SELECT desktop FROM sites WHERE host = ?", arrayOf(site)).use { c ->
-                    if (c.moveToFirst()) return c.getInt(0) == 1
-                }
+            // The site's own key first, then the exact hosts a choice kept
+            // before the move might still sit under, so nothing he already chose
+            // is lost while the move is happening - or if it never happens.
+            val where = DesktopSite.lookups(host) + DesktopSite.legacy(host)
+            val marks = "?" + ",?".repeat(where.size - 1)
+            val found = HashMap<String, Int>(where.size)
+            readableDatabase.rawQuery(
+                "SELECT host, desktop FROM sites WHERE host IN (" + marks + ")",
+                where.toTypedArray()
+            ).use { c ->
+                while (c.moveToNext()) found[c.getString(0)] = c.getInt(1)
             }
+            for (site in where) found[site]?.let { return it == 1 }
             Prefs.desktopDefault
         } catch (e: Exception) {
             Prefs.desktopDefault
@@ -253,7 +254,6 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
                 }
                 db.delete("sites", "host = ?", arrayOf(host))
             }
-            desktopTidyDone = true
         } catch (e: Exception) {
             // Left as it was; the next launch tries again.
             desktopRekeyed.set(false)
