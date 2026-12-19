@@ -1,13 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- An open door with warm light spilling out: "Bab" means door. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M34,54 A20,20 0 0,1 74,54 A20,20 0 0,1 34,54 Z"
-        android:strokeColor="#FFD0BCFF" android:strokeWidth="5" android:fillColor="#00000000" />
-    <path android:pathData="M34,54 L74,54" android:strokeColor="#FFD0BCFF" android:strokeWidth="5" android:strokeLineCap="round" />
-    <path android:pathData="M54,34 A26,26 0 0,1 54,74 M54,34 A26,26 0 0,0 54,74"
-        android:strokeColor="#FFD0BCFF" android:strokeWidth="5" android:fillColor="#00000000" />
-    <path android:pathData="M54,58 L54,84 M44,74 L54,84 L64,74"
-        android:strokeColor="#FFFFFFFF" android:strokeWidth="5" android:strokeLineCap="round"
-        android:strokeLineJoin="round" android:fillColor="#00000000" />
+    <group android:scaleX="0.85" android:scaleY="0.85"
+        android:pivotX="54" android:pivotY="54">
+        <!-- light on the floor -->
+        <path android:pathData="M52,86 L72,86 L88,98 L40,98 Z"
+            android:fillColor="#FFFFD58A" android:fillAlpha="0.35" />
+        <!-- the lit opening -->
+        <path android:pathData="M36,24 L72,24 L72,86 L36,86 Z"
+            android:fillColor="#FFFFD58A" />
+        <!-- frame -->
+        <path android:pathData="M34,22 L74,22 L74,88 L34,88 Z"
+            android:strokeColor="#FFD0BCFF" android:strokeWidth="4"
+            android:strokeLineJoin="round" android:fillColor="#00000000" />
+        <!-- the door, swung open -->
+        <path android:pathData="M36,24 L54,30 L54,80 L36,86 Z"
+            android:fillColor="#FFD0BCFF" />
+        <!-- knob -->
+        <path android:pathData="M46.6,56 A2.4,2.4 0 1,0 51.4,56 A2.4,2.4 0 1,0 46.6,56 Z"
+            android:fillColor="#FF1A1030" />
+    </group>
 </vector>
