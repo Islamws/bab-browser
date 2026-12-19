@@ -2441,7 +2441,8 @@ class MainActivity : AppCompatActivity() {
         // Drop what the other layout cached, so switching back really goes back.
         tab.web.clearCache(true)
         tab.web.reload()
-        toast(if (on) "Desktop site on for $host" else "Mobile site back for $host")
+        val site = DesktopSite.key(host)
+        toast(if (on) "Desktop site on for $site" else "Mobile site back for $site")
     }
 
     private fun toggleReader() {
