@@ -68,13 +68,23 @@
                 android:textColorHint="@color/text_secondary"
                 android:textSize="14sp" />
 
+            <ImageView
+                android:id="@+id/addressCopy"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Copy address"
+                android:padding="8dp"
+                android:src="@drawable/ic_copy"
+                android:tint="@color/text_secondary" />
+
             <TextView
                 android:id="@+id/addressGo"
                 android:layout_width="wrap_content"
                 android:layout_height="match_parent"
                 android:gravity="center"
-                android:paddingStart="14dp"
-                android:paddingEnd="14dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
                 android:text="Go"
                 android:textColor="@color/accent"
                 android:textSize="14sp" />

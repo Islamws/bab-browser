@@ -55,8 +55,8 @@ object PdfReader {
 
     /**
      * How many bytes of page pictures the reader may keep: an eighth of the heap,
-     * never more than [MAX_CACHE_BYTES]. A fifth of a 512 MB heap is a hundred
-     * megabytes of bitmaps, which leaves the rest of the app nothing.
+     * never more than [MAX_CACHE_BYTES]. On a 512 MB heap that is 64 MB; a fifth
+     * would be a hundred, which leaves the rest of the app nothing.
      */
     fun cacheBytes(maxMemory: Long): Int =
         (maxMemory / 8).coerceIn(4L * 1024 * 1024, MAX_CACHE_BYTES.toLong()).toInt()

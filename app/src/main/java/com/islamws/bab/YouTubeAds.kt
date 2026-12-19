@@ -92,13 +92,36 @@ object YouTubeAds {
   // so the real video is never left playing silent.
   var silenced = null;
   var wasMuted = false;
-  var seeks = 0;
+  // Which ad is playing, and how hard that one ad has been pushed. The player
+  // reuses one element for a whole ad break, so the count belongs to the ad,
+  // not to the break: the fourth ad of a break is still jumped, and the next ad
+  // starts again from nothing.
+  var adNow = "";
+  var lastTime = 0;
+  var jumps = 0;
+  var tryingSince = 0;
+  // An ad that will not jump is left alone rather than asked every half second
+  // for ever. Waiting for an ad to load is not a try, so a slow one is not
+  // abandoned before it has a length to jump to.
+  var GIVE_UP_MS = 6000;
+  var MAX_JUMPS = 3;
   function giveBackSound() {
     if (!silenced) { return; }
     try { silenced.muted = wasMuted; } catch (e) {}
     silenced = null;
     wasMuted = false;
-    seeks = 0;
+    adNow = "";
+    lastTime = 0;
+    jumps = 0;
+    tryingSince = 0;
+  }
+  // What tells one ad from the next when the player keeps the same element.
+  function adName(v) {
+    var src = "";
+    try { src = v.currentSrc || v.src || ""; } catch (e) {}
+    var len = "live";
+    try { if (isFinite(v.duration)) { len = String(Math.round(v.duration * 10)); } } catch (e) {}
+    return src + "|" + len;
   }
   setInterval(function () {
     put();
@@ -114,14 +137,27 @@ object YouTubeAds {
       wasMuted = v.muted === true;
       try { v.muted = true; } catch (e) {}
     }
-    // A live stream has no end to jump to, and a stream that has not loaded far
-    // enough refuses the jump: it is tried a few times and then left alone
-    // rather than asked again every half second for ever.
-    if (seeks >= 3) { return; }
-    seeks++;
+    // A new ad in the same player: a new source, a new length, or the media
+    // starting again from the top.
+    var now = 0;
+    try { now = v.currentTime || 0; } catch (e) {}
+    var name = adName(v);
+    if (name !== adNow || now + 2 < lastTime) {
+      adNow = name;
+      jumps = 0;
+      tryingSince = Date.now();
+    }
+    lastTime = now;
+    if (jumps >= MAX_JUMPS) { return; }
+    if (tryingSince > 0 && Date.now() - tryingSince > GIVE_UP_MS) { return; }
     try {
       var end = v.duration;
-      if (isFinite(end) && end > 0 && v.seekable && v.seekable.length > 0) { v.currentTime = end; }
+      // A live stream has no end, and an ad that has not loaded far enough has
+      // no length yet or nothing it will seek in.
+      if (!isFinite(end) || end <= 0) { return; }
+      if (!v.seekable || v.seekable.length < 1) { return; }
+      v.currentTime = end;
+      jumps++;
     } catch (e) {}
   }, 500);
 })();

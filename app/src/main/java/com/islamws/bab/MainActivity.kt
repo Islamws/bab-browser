@@ -22,6 +22,7 @@ import android.util.Rational
 import android.util.TypedValue
 import android.view.GestureDetector
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
@@ -150,6 +151,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var pill: LinearLayout
     private lateinit var addressWrap: LinearLayout
     private lateinit var addressInput: EditText
+    private lateinit var addressCopy: ImageView
     private lateinit var suggestions: LinearLayout
 
     private val tabs = java.util.concurrent.CopyOnWriteArrayList<Tab>()
@@ -286,6 +288,7 @@ class MainActivity : AppCompatActivity() {
         pill = findViewById(R.id.pill)
         addressWrap = findViewById(R.id.addressWrap)
         addressInput = findViewById(R.id.addressInput)
+        addressCopy = findViewById(R.id.addressCopy)
         suggestions = findViewById(R.id.suggestionList)
 
         // Chrome's own name, as Osiris and other WebView browsers send it: the
@@ -301,6 +304,7 @@ class MainActivity : AppCompatActivity() {
         linkBadge.setOnClickListener { startActivity(Intent(this, DownloadsActivity::class.java)) }
         linkBadge.setOnLongClickListener { showLinks(); true }
         findViewById<View>(R.id.addressGo).setOnClickListener { submitAddress() }
+        addressCopy.setOnClickListener { copyAddress() }
         findViewById<View>(R.id.addressClose).setOnClickListener { closeAddress() }
         addressInput.addTextChangedListener(object : android.text.TextWatcher {
             override fun beforeTextChanged(text: CharSequence?, start: Int, count: Int, after: Int) = Unit
@@ -1072,6 +1076,32 @@ class MainActivity : AppCompatActivity() {
             )
             FileNav.Route.PAGE -> load(address)
         }
+    }
+
+    /**
+     * The address exactly as it stands in the field, edited or not. The keyboard
+     * covers a toast at the foot of the screen, so the button answers as well:
+     * a tick in the hand and a flash of the accent where he tapped.
+     */
+    private fun copyAddress() {
+        val text = addressInput.text?.toString().orEmpty()
+        if (text.isBlank()) {
+            toast("Nothing to copy")
+            return
+        }
+        val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        manager.setPrimaryClip(ClipData.newPlainText("Bab", text))
+        try {
+            addressCopy.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+        } catch (e: Throwable) {
+            // A phone that cannot buzz still copies.
+        }
+        addressCopy.setColorFilter(getColor(R.color.accent))
+        addressCopy.animate().scaleX(1.15f).scaleY(1.15f).setDuration(90).withEndAction {
+            addressCopy.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+            addressCopy.postDelayed({ addressCopy.clearColorFilter() }, 450)
+        }.start()
+        toast("Copied")
     }
 
     private fun closeAddress() {

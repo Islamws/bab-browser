@@ -28,10 +28,20 @@ class YouTubeAdsTest {
     @Test
     fun theJumpToTheEndIsGuardedAndGivenUpOn() {
         // A live stream has no end to jump to, and one that has not loaded far
-        // enough refuses the jump: neither may throw, and neither may be retried
-        // for ever.
+        // enough refuses the jump: neither may throw, and neither may be asked
+        // every half second for ever.
         assertTrue(YouTubeAds.SCRIPT.contains("v.seekable"))
         assertTrue(YouTubeAds.SCRIPT.contains("isFinite(end)"))
-        assertTrue(YouTubeAds.SCRIPT.contains("seeks >= 3"))
+        assertTrue(YouTubeAds.SCRIPT.contains("GIVE_UP_MS"))
+    }
+
+    @Test
+    fun eachAdInABreakIsPushedOnItsOwn() {
+        // The player keeps one element for a whole break, so a count shared by
+        // the break leaves the fourth ad playing in full and abandons a slow
+        // first one after a second and a half.
+        assertTrue(YouTubeAds.SCRIPT.contains("adName(v)"))
+        assertTrue(YouTubeAds.SCRIPT.contains("jumps = 0"))
+        assertTrue(YouTubeAds.SCRIPT.contains("MAX_JUMPS"))
     }
 }

@@ -189,6 +189,10 @@ class PdfActivity : AppCompatActivity() {
             }
         })
         sideways.addView(list, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        // The width the pages are drawn at follows the window: turning the phone
+        // or a window that changes shape refits the document instead of leaving
+        // it at the width it happened to be opened at.
+        sideways.addOnLayoutChangeListener { view, _, _, _, _, _, _, _, _ -> fitTo(view.width) }
         pinch.addView(sideways, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 
         status = TextView(this)
@@ -219,6 +223,9 @@ class PdfActivity : AppCompatActivity() {
                 descriptor = pfd
                 renderer = r
                 runOnUiThread { showPages(pages) }
+            } catch (e: Cancelled) {
+                // He left before the file was complete; there is nothing to show
+                // and nothing to report.
             } catch (e: SecurityException) {
                 runOnUiThread { showProblem("This PDF is locked with a password. Open it in another app to type it.") }
             } catch (e: Throwable) {
@@ -299,14 +306,17 @@ class PdfActivity : AppCompatActivity() {
             runCatching { live.connection.disconnect() }
         }
         if (closed) {
-            // The screen went away while it was arriving: nothing will open it.
+            // The screen went away while it was arriving: nothing will open it,
+            // and leaving early is not something to report as a crash.
             part.delete()
-            return file
+            throw Cancelled()
         }
         if (!part.renameTo(file)) {
             runCatching { part.copyTo(file, true) }
             part.delete()
         }
+        // A file that did not land is a real failure, not a document to open.
+        if (!file.exists() || file.length() <= 0L) throw IllegalStateException("the file did not land")
         return file
     }
 
@@ -334,9 +344,8 @@ class PdfActivity : AppCompatActivity() {
         status.visibility = View.GONE
         counter.text = PdfReader.counter(0, pages.size)
         sideways.post {
-            baseWidth = sideways.width
-            list.forcedWidth = baseWidth
-            list.requestLayout()
+            fitTo(sideways.width)
+            if (baseWidth <= 0) fitTo(resources.displayMetrics.widthPixels)
             adapter.notifyDataSetChanged()
         }
     }
@@ -353,6 +362,25 @@ class PdfActivity : AppCompatActivity() {
         return object : LruCache<Int, Bitmap>(budget) {
             override fun sizeOf(key: Int, value: Bitmap): Int = value.byteCount
         }
+    }
+
+    /**
+     * Draws the pages at the width the reader has now. Called when the pages
+     * first appear and whenever the window changes shape, so a phone that is
+     * turned shows the document at the new width instead of the one it was
+     * opened at. The pictures are dropped and drawn again at the new width, and
+     * he is left at the page he was reading.
+     */
+    private fun fitTo(width: Int) {
+        if (width <= 0 || width == baseWidth) return
+        val first = list.firstVisiblePosition
+        baseWidth = width
+        cache.evictAll()
+        pending.clear()
+        list.forcedWidth = (baseWidth * zoom).toInt()
+        list.requestLayout()
+        adapter.notifyDataSetChanged()
+        if (first > 0) list.setSelection(first)
     }
 
     private fun pageWidth(): Int = list.forcedWidth.takeIf { it > 0 } ?: baseWidth
@@ -396,6 +424,9 @@ class PdfActivity : AppCompatActivity() {
             }
         }
     }
+
+    /** The screen went away while a link was still arriving: nothing to open. */
+    private class Cancelled : Exception()
 
     private inner class PageAdapter : BaseAdapter() {
         override fun getCount(): Int = if (baseWidth > 0) sizes.size else 0

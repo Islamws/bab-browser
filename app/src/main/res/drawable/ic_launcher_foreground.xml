@@ -5,9 +5,6 @@
     android:viewportWidth="108" android:viewportHeight="108">
     <group android:scaleX="0.85" android:scaleY="0.85"
         android:pivotX="54" android:pivotY="54">
-        <!-- light on the floor -->
-        <path android:pathData="M52,86 L72,86 L88,98 L40,98 Z"
-            android:fillColor="#FFFFD58A" android:fillAlpha="0.35" />
         <!-- the lit opening -->
         <path android:pathData="M36,24 L72,24 L72,86 L36,86 Z"
             android:fillColor="#FFFFD58A" />
