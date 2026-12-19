@@ -21,6 +21,8 @@ data class DownloadRow(
  * SQLite file, created on first run and never rebuilt.
  */
 class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", null, 2) {
+    @Volatile private var desktopRekeyed = false
+
 
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, title TEXT, visited INTEGER NOT NULL)")
@@ -170,11 +172,13 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         0
     }
 
+    /** His desktop choice, kept for the whole site (see DesktopSite). */
     fun setDesktop(host: String, on: Boolean) {
         if (host.isEmpty()) return
+        rekeyDesktopSites()
         try {
             val cv = ContentValues()
-            cv.put("host", host)
+            cv.put("host", DesktopSite.key(host))
             cv.put("desktop", if (on) 1 else 0)
             writableDatabase.insertWithOnConflict("sites", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
         } catch (e: Exception) {
@@ -184,12 +188,48 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
 
     fun isDesktop(host: String): Boolean {
         if (host.isEmpty()) return Prefs.desktopDefault
+        rekeyDesktopSites()
         return try {
-            readableDatabase.rawQuery("SELECT desktop FROM sites WHERE host = ?", arrayOf(host)).use { c ->
-                if (c.moveToFirst()) c.getInt(0) == 1 else Prefs.desktopDefault
+            for (site in DesktopSite.lookups(host)) {
+                readableDatabase.rawQuery("SELECT desktop FROM sites WHERE host = ?", arrayOf(site)).use { c ->
+                    if (c.moveToFirst()) return c.getInt(0) == 1
+                }
             }
+            Prefs.desktopDefault
         } catch (e: Exception) {
             Prefs.desktopDefault
+        }
+    }
+
+    /**
+     * Choices kept before were kept for the exact host, m.youtube.com and the
+     * like. Once per launch they are moved to the site's own key, so the one he
+     * already made keeps working instead of bouncing.
+     */
+    private fun rekeyDesktopSites() {
+        if (desktopRekeyed) return
+        desktopRekeyed = true
+        try {
+            val rows = ArrayList<Pair<String, Int>>()
+            readableDatabase.rawQuery("SELECT host, desktop FROM sites", null).use { c ->
+                while (c.moveToNext()) rows.add(c.getString(0) to c.getInt(1))
+            }
+            val db = writableDatabase
+            for ((host, desktop) in rows) {
+                val key = DesktopSite.key(host)
+                if (key == host) continue
+                // A choice already kept for the site wins over an old one for a host.
+                if (rows.none { it.first == key }) {
+                    val cv = ContentValues()
+                    cv.put("host", key)
+                    cv.put("desktop", desktop)
+                    db.insertWithOnConflict("sites", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+                }
+                db.delete("sites", "host = ?", arrayOf(host))
+            }
+        } catch (e: Exception) {
+            // Left as it was; the next launch tries again.
+            desktopRekeyed = false
         }
     }
 
