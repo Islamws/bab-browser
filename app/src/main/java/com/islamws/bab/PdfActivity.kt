@@ -26,6 +26,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.FileProvider
 import java.io.File
 import java.util.concurrent.Executors
@@ -37,7 +38,7 @@ import java.util.concurrent.Executors
  * it adds nothing to Bab's size. A link is fetched the way the page's browser
  * would, with its cookies, and kept only in Bab's cache.
  */
-class PdfActivity : Activity() {
+class PdfActivity : AppCompatActivity() {
 
     private val worker = Executors.newSingleThreadExecutor()
     private var renderer: PdfRenderer? = null
@@ -65,12 +66,44 @@ class PdfActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val fromBab = intent.getBooleanExtra(EXTRA_FROM_BAB, false)
         url = intent.getStringExtra(EXTRA_URL)
         sourceUri = intent.data
-        name = intent.getStringExtra(EXTRA_NAME) ?: nameOf(sourceUri) ?: name
+        // The reader is the one screen another app can start, so what it has
+        // been asked to open is checked before anything is fetched or drawn.
+        if (!PdfOpen.acceptable(sourceUri != null, sourceUri?.scheme, url, fromBab)) {
+            finish()
+            return
+        }
+        if (sourceUri?.scheme.equals("file", true) && !PdfOpen.insideBab(sourceUri?.path, readableRoots())) {
+            finish()
+            return
+        }
+        if (savedInstanceState != null) {
+            // A screen that is rebuilt carries on with what it already had: the
+            // same name, and the same file, so a one-time link is not asked for
+            // a second time.
+            url = savedInstanceState.getString(EXTRA_URL) ?: url
+            name = savedInstanceState.getString(EXTRA_NAME) ?: name
+            val kept = savedInstanceState.getString(EXTRA_LOCAL)?.let { File(it) }
+            if (kept != null && kept.exists() && kept.length() > 0) localFile = kept
+        } else {
+            name = intent.getStringExtra(EXTRA_NAME) ?: nameOf(sourceUri) ?: name
+        }
         setContentView(buildScreen())
         cleanOldCache()
         load()
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // The file the link was fetched into is kept with the state, so a screen
+        // rebuilt after the phone put Bab aside opens the copy instead of the link.
+        url?.let { outState.putString(EXTRA_URL, it) }
+        outState.putString(EXTRA_NAME, name)
+        localFile?.takeIf { it.exists() && it.length() > 0 }?.let {
+            outState.putString(EXTRA_LOCAL, it.absolutePath)
+        }
     }
 
     override fun onDestroy() {
@@ -204,6 +237,11 @@ class PdfActivity : Activity() {
     private fun openSource(): ParcelFileDescriptor {
         val link = url
         if (link != null) {
+            val kept = localFile
+            if (kept != null && kept.exists() && kept.length() > 0) {
+                // Already fetched, so the link is not asked for again.
+                return ParcelFileDescriptor.open(kept, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
             val file = fetch(link)
             localFile = file
             return ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -233,10 +271,13 @@ class PdfActivity : Activity() {
             link, agent, intent.getStringExtra(EXTRA_COOKIE), intent.getStringExtra(EXTRA_REFERER)
         ) ?: throw IllegalStateException("the site said no")
         val file = cacheFile()
+        // Written under a name of its own and only given the reader's name when
+        // the last byte is in, so a half-fetched file is never opened as whole.
+        val part = File(file.path + ".part")
         try {
             val total = live.size
             live.connection.inputStream.use { input ->
-                file.outputStream().use { out ->
+                part.outputStream().use { out ->
                     val buffer = ByteArray(64 * 1024)
                     var got = 0L
                     var shown = -1
@@ -256,6 +297,15 @@ class PdfActivity : Activity() {
             }
         } finally {
             runCatching { live.connection.disconnect() }
+        }
+        if (closed) {
+            // The screen went away while it was arriving: nothing will open it.
+            part.delete()
+            return file
+        }
+        if (!part.renameTo(file)) {
+            runCatching { part.copyTo(file, true) }
+            part.delete()
         }
         return file
     }
@@ -299,13 +349,19 @@ class PdfActivity : Activity() {
     // ---- drawing pages ----------------------------------------------------
 
     private fun newCache(): LruCache<Int, Bitmap> {
-        val budget = (Runtime.getRuntime().maxMemory() / 5).toInt()
+        val budget = PdfReader.cacheBytes(Runtime.getRuntime().maxMemory())
         return object : LruCache<Int, Bitmap>(budget) {
             override fun sizeOf(key: Int, value: Bitmap): Int = value.byteCount
         }
     }
 
     private fun pageWidth(): Int = list.forcedWidth.takeIf { it > 0 } ?: baseWidth
+
+    /** The width a page would be drawn at now, which is what a finished picture must match. */
+    private fun expectedWidth(index: Int): Int {
+        val (pw, ph) = sizes.getOrNull(index) ?: return PdfReader.renderWidth(baseWidth, zoom)
+        return PdfReader.renderSize(PdfReader.renderWidth(baseWidth, zoom), pw, ph).first
+    }
 
     private fun requestPage(index: Int) {
         if (!pending.add(index)) return
@@ -316,8 +372,10 @@ class PdfActivity : Activity() {
             if (r != null && !closed) {
                 try {
                     val page = r.openPage(index)
-                    val height = PdfReader.heightFor(width, page.width, page.height)
-                    val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                    // A page longer than the cap is drawn smaller rather than
+                    // asked for at a size the phone cannot give.
+                    val (drawnWidth, drawnHeight) = PdfReader.renderSize(width, page.width, page.height)
+                    val bitmap = Bitmap.createBitmap(drawnWidth, drawnHeight, Bitmap.Config.ARGB_8888)
                     bitmap.eraseColor(Color.WHITE)
                     page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                     page.close()
@@ -329,7 +387,7 @@ class PdfActivity : Activity() {
             runOnUiThread {
                 pending.remove(index)
                 val done = picture ?: return@runOnUiThread
-                if (done.width != PdfReader.renderWidth(baseWidth, zoom)) return@runOnUiThread
+                if (done.width != expectedWidth(index)) return@runOnUiThread
                 cache.put(index, done)
                 for (i in 0 until list.childCount) {
                     val view = list.getChildAt(i) as? ImageView ?: continue
@@ -456,6 +514,13 @@ class PdfActivity : Activity() {
     // ---- the buttons ------------------------------------------------------
 
     private fun saveToDownloads() {
+        val here = localFile
+        if (here != null && here.exists() && here.length() > 0) {
+            // The bytes are already in Bab's hands: copying them is the only
+            // honest way to keep a link that works once.
+            saveCopy(here)
+            return
+        }
         val link = url ?: return
         DownloadService.enqueue(
             this, link, if (name.lowercase().endsWith(".pdf")) name else "$name.pdf", "application/pdf", 0,
@@ -467,6 +532,41 @@ class PdfActivity : Activity() {
         Toast.makeText(this, "Added to downloads", Toast.LENGTH_SHORT).show()
         downloadButton.visibility = View.GONE
     }
+
+    /**
+     * Copies the file he is reading into the public Downloads folder. The reader
+     * keeps its own copy, so the page on screen does not go blank when it lands.
+     */
+    private fun saveCopy(source: File) {
+        val target = if (name.lowercase().endsWith(".pdf")) name else "$name.pdf"
+        downloadButton.visibility = View.GONE
+        Toast.makeText(this, "Saving…", Toast.LENGTH_SHORT).show()
+        worker.execute {
+            var saved: String? = null
+            try {
+                val copy = File(cacheDir, "saving-" + System.currentTimeMillis() + ".pdf")
+                source.inputStream().use { input -> copy.outputStream().use { input.copyTo(it, 64 * 1024) } }
+                saved = PublicStorage.save(this, copy, target, "application/pdf")
+            } catch (e: Throwable) {
+                CrashLog.record(this, "saving a PDF he is reading", e)
+            }
+            val landed = saved
+            runOnUiThread {
+                if (landed != null) {
+                    Toast.makeText(this, "Saved to " + PublicStorage.whereNow(this), Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "Bab could not save this one. Open it in another app to keep it.", Toast.LENGTH_LONG).show()
+                    downloadButton.visibility = View.VISIBLE
+                }
+            }
+        }
+    }
+
+    /** The folders Bab itself opens files from: his Downloads, and Bab's own folder there. */
+    private fun readableRoots(): List<String> = listOfNotNull(
+        android.os.Environment.getExternalStoragePublicDirectory(android.os.Environment.DIRECTORY_DOWNLOADS)?.absolutePath,
+        getExternalFilesDir(null)?.absolutePath
+    )
 
     private fun openElsewhere() {
         try {
@@ -512,12 +612,15 @@ class PdfActivity : Activity() {
         const val EXTRA_COOKIE = "cookie"
         const val EXTRA_REFERER = "referer"
         const val EXTRA_PAGE_AGENT = "page_agent"
+        const val EXTRA_FROM_BAB = "from_bab"
+        const val EXTRA_LOCAL = "local_file"
 
         /** A saved file, a PDF in Downloads. */
         fun openFile(activity: Activity, target: String, name: String?) {
             val uri = if (target.startsWith("content://")) Uri.parse(target) else Uri.fromFile(File(target))
             val intent = Intent(activity, PdfActivity::class.java)
             intent.data = uri
+            intent.putExtra(EXTRA_FROM_BAB, true)
             if (name != null) intent.putExtra(EXTRA_NAME, name)
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             activity.startActivity(intent)

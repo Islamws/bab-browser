@@ -88,14 +88,41 @@ object YouTubeAds {
     return true;
   }
   if (!put()) { document.addEventListener('DOMContentLoaded', put); }
+  // The element silenced for an ad, and what it said about being muted before,
+  // so the real video is never left playing silent.
+  var silenced = null;
+  var wasMuted = false;
+  var seeks = 0;
+  function giveBackSound() {
+    if (!silenced) { return; }
+    try { silenced.muted = wasMuted; } catch (e) {}
+    silenced = null;
+    wasMuted = false;
+    seeks = 0;
+  }
   setInterval(function () {
     put();
     var playing = document.querySelector('.ad-showing, .ad-interrupting');
-    if (!playing) { return; }
+    if (!playing) { giveBackSound(); return; }
     var skip = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
     if (skip) { skip.click(); }
     var v = playing.querySelector('video');
-    if (v && isFinite(v.duration) && v.duration > 0) { v.muted = true; v.currentTime = v.duration; }
+    if (!v) { giveBackSound(); return; }
+    if (silenced !== v) {
+      giveBackSound();
+      silenced = v;
+      wasMuted = v.muted === true;
+      try { v.muted = true; } catch (e) {}
+    }
+    // A live stream has no end to jump to, and a stream that has not loaded far
+    // enough refuses the jump: it is tried a few times and then left alone
+    // rather than asked again every half second for ever.
+    if (seeks >= 3) { return; }
+    seeks++;
+    try {
+      var end = v.duration;
+      if (isFinite(end) && end > 0 && v.seekable && v.seekable.length > 0) { v.currentTime = end; }
+    } catch (e) {}
   }, 500);
 })();
 """.trimIndent()

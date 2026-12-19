@@ -169,6 +169,9 @@ class MainActivity : AppCompatActivity() {
     private var fullscreenView: View? = null
     private var desktopUa: String = ""
     private var mobileUa: String = ""
+
+    /** What the Google switch said when the names above were built. */
+    private var uaForGoogleInside: Boolean? = null
     /** Popups and jumps to ad sites the shield stopped on this page. */
     @Volatile private var popupsStopped = 0
     @Volatile private var lastStoppedPopup: String? = null
@@ -287,12 +290,7 @@ class MainActivity : AppCompatActivity() {
 
         // Chrome's own name, as Osiris and other WebView browsers send it: the
         // "wv" mark and Version/4.0 are what Google's sign-in refuses.
-        val systemUa = WebSettings.getDefaultUserAgent(this)
-        mobileUa = if (Prefs.googleInside) UserAgents.plainBrowser(systemUa) else systemUa
-        desktopUa = UserAgents.desktop(mobileUa)
-        // Every file Bab fetches knocks with this same string; some hosts refuse
-        // anything that is not a browser.
-        Agents.remember(mobileUa)
+        rebuildUserAgents()
         applyInsets()
         wirePill()
         wireTabsDrag()
@@ -945,6 +943,23 @@ class MainActivity : AppCompatActivity() {
         inReader = false
         applyUserAgent(tab.web, url)
         tab.web.loadUrl(url)
+    }
+
+    /**
+     * The two names Bab wears, built from the phone's own WebView name.
+     *
+     * With the Google switch on, the "wv" mark and Version/4.0 come off, because
+     * that is what Google's sign-in refuses; every file Bab fetches knocks with
+     * the same string, because some hosts refuse anything that is not a browser.
+     */
+    private fun rebuildUserAgents() {
+        val systemUa = WebSettings.getDefaultUserAgent(this)
+        uaForGoogleInside = Prefs.googleInside
+        mobileUa = if (Prefs.googleInside) UserAgents.plainBrowser(systemUa) else systemUa
+        desktopUa = UserAgents.desktop(mobileUa)
+        Agents.remember(mobileUa)
+        // The open tabs are told before they next ask for a page.
+        tabs.forEach { tab -> applyUserAgent(tab.web, tab.web.url) }
     }
 
     /** The site decides its layout from this, so it has to be right before the
@@ -2872,6 +2887,9 @@ class MainActivity : AppCompatActivity() {
             intent.putExtra(PdfActivity.EXTRA_COOKIE, pageCookie(url))
             intent.putExtra(PdfActivity.EXTRA_REFERER, pageReferer(url))
             intent.putExtra(PdfActivity.EXTRA_PAGE_AGENT, pageAgentNow())
+            // A link may only be named by Bab itself, so the reader is told who
+            // is asking before it fetches anything.
+            intent.putExtra(PdfActivity.EXTRA_FROM_BAB, true)
             startActivity(intent)
         } catch (e: Throwable) {
             CrashLog.record(this, "opening the PDF reader", e)
@@ -3727,6 +3745,10 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         backdrop.refresh()
+        // The sign-in switch changes the name Bab sends, and it is read again
+        // here so the switch works the moment he comes back from Settings
+        // instead of at the next launch.
+        if (uaForGoogleInside != Prefs.googleInside) rebuildUserAgents()
         // Settings and the extension list are their own screens; whatever
         // changed there reaches the open tabs here.
         val mode = mixedContentMode()

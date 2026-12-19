@@ -118,16 +118,20 @@
             android:exported="false"
             android:label="Archive" />
 
-        <!-- Bab's own PDF reader; other apps can open a PDF with it too. -->
+        <!-- Bab's own PDF reader; other apps can open a PDF with it too, but only
+             a file they own through their own provider. A plain path is never
+             taken from outside: Bab's own screens name one, and they say so.
+             Turning the phone must not close the document, so the reader takes
+             the change itself instead of being built again. -->
         <activity
             android:name=".PdfActivity"
             android:exported="true"
-            android:label="Bab PDF">
+            android:label="Bab PDF"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden|density">
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
-                <data android:scheme="file" />
                 <data android:mimeType="application/pdf" />
             </intent-filter>
         </activity>

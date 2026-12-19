@@ -4,6 +4,8 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class Entry(val url: String, val title: String, val time: Long)
 
@@ -21,7 +23,15 @@ data class DownloadRow(
  * SQLite file, created on first run and never rebuilt.
  */
 class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", null, 2) {
-    @Volatile private var desktopRekeyed = false
+    /**
+     * The one-time move of old desktop choices off the main thread. The flag is
+     * atomic because two pages can ask at the same moment on two threads, and a
+     * check-then-set would let both of them run the move.
+     */
+    private val desktopRekeyed = AtomicBoolean(false)
+    private val tidy = Executors.newSingleThreadExecutor { work ->
+        Thread(work, "bab-db-tidy").apply { isDaemon = true }
+    }
 
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -207,8 +217,17 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
      * already made keeps working instead of bouncing.
      */
     private fun rekeyDesktopSites() {
-        if (desktopRekeyed) return
-        desktopRekeyed = true
+        // Whatever asks first only starts the move; nothing waits on it, so a
+        // page never stalls while the table is rewritten.
+        if (!desktopRekeyed.compareAndSet(false, true)) return
+        try {
+            tidy.execute { rekeyNow() }
+        } catch (e: Throwable) {
+            desktopRekeyed.set(false)
+        }
+    }
+
+    private fun rekeyNow() {
         try {
             val rows = ArrayList<Pair<String, Int>>()
             readableDatabase.rawQuery("SELECT host, desktop FROM sites", null).use { c ->
@@ -229,7 +248,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
             }
         } catch (e: Exception) {
             // Left as it was; the next launch tries again.
-            desktopRekeyed = false
+            desktopRekeyed.set(false)
         }
     }
 
