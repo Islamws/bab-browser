@@ -23,6 +23,18 @@ object DesktopSite {
     }
 
     /**
+     * The exact hosts a choice kept before site keys might still sit under: the
+     * site itself with each of the labels that only say "the mobile or the plain
+     * version". Used while the old choices are being moved, so a choice he
+     * already made is honoured in the moment rather than after the move.
+     */
+    fun legacy(host: String): List<String> {
+        val site = key(host)
+        if (site.isEmpty()) return emptyList()
+        return VARIANTS.map { it + "." + site }
+    }
+
+    /**
      * Where to look for his choice, the most particular first: the site itself,
      * then each site it is part of. A choice for youtube.com holds for
      * consent.youtube.com too, unless that one has its own.

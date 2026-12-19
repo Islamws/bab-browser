@@ -200,7 +200,11 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         if (host.isEmpty()) return Prefs.desktopDefault
         rekeyDesktopSites()
         return try {
-            for (site in DesktopSite.lookups(host)) {
+            val where = DesktopSite.lookups(host).toMutableList()
+            // Until the move has happened, a choice kept for the exact host is
+            // still honoured: nothing he already chose is lost in that window.
+            if (!desktopRekeyed.get()) where.addAll(DesktopSite.legacy(host))
+            for (site in where) {
                 readableDatabase.rawQuery("SELECT desktop FROM sites WHERE host = ?", arrayOf(site)).use { c ->
                     if (c.moveToFirst()) return c.getInt(0) == 1
                 }
