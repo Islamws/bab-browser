@@ -191,41 +191,6 @@ object WebScripts {
     """.trimIndent()
 
     /**
-     * The floor of a dark page, as a stylesheet rather than a walk.
-     *
-     * A page that rewrites its own DOM after it has painted (Google's results
-     * do) gets its own colours back the moment it does, and a walk that rewrites
-     * inline styles is always a frame or two behind. A stylesheet with !important
-     * on html and body is applied to every node the page creates, the instant it
-     * creates it, so there is nothing white to flash.
-     */
-    val DARK_BASE_JS: String = """
-        (function () {
-          function put() {
-            try {
-              if (document.getElementById('__babDarkBase')) { return true; }
-              var root = document.head || document.documentElement;
-              if (!root) { return false; }
-              var style = document.createElement('style');
-              style.id = '__babDarkBase';
-              style.textContent = 'html,body{background-color:#121216!important;color-scheme:dark!important}' +
-                'body{color:#e6e2ea!important}';
-              root.appendChild(style);
-              return true;
-            } catch (e) { return false; }
-          }
-          put();
-          try {
-            var watch = new MutationObserver(function () { put(); });
-            watch.observe(document.documentElement, { childList: true, subtree: false });
-          } catch (e) {}
-          if (document.readyState === 'loading') {
-            document.addEventListener('DOMContentLoaded', put);
-          }
-        })();
-    """.trimIndent()
-
-    /**
      * Dark pages, done on the page itself so the result is the same on every
      * phone. Each element is read as it is drawn: a light surface becomes a dark
      * one of the same hue, dark text becomes light text, and anything that is a

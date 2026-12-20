@@ -2640,11 +2640,7 @@ class MainActivity : AppCompatActivity() {
             tab.darkScript = null
             if (!on) return
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-            // The sheet first, so the page's own white is never painted, then
-            // the walk that darkens the surfaces the sheet cannot know about.
-            tab.darkScript = WebViewCompat.addDocumentStartJavaScript(
-                tab.web, WebScripts.DARK_BASE_JS + "\n" + WebScripts.DARK_JS, setOf("*")
-            )
+            tab.darkScript = WebViewCompat.addDocumentStartJavaScript(tab.web, WebScripts.DARK_JS, setOf("*"))
         } catch (e: Throwable) {
             CrashLog.record(this, "putting the dark pages on at the start", e)
         }
@@ -3478,14 +3474,20 @@ class MainActivity : AppCompatActivity() {
             pageHost = Urls.host(url)
             if (url != null && !restoringTabs && !Prefs.googleInside && GoogleSignIn.isSignIn(url)) {
                 // A redirect, a meta refresh or a script can land here without a
-                // navigation Bab ever sees as a link. He is told and the browser
-                // opens, but the tab is not rewound: being thrown back to the
-                // page he came from, with the address he tapped gone, is how a
-                // link that did open looked like one that never did.
+                // navigation Bab ever sees as a link. Google will not serve this
+                // page to an embedded view, so the tab is taken off it and he is
+                // left where he was, with the browser open beside him.
                 GoogleSignIn.note(url, true, "a redirect landed on it")
                 NavLog.record(url, "left Bab", "Google sign-in")
+                view.stopLoading()
                 showSignInNotice(url)
                 openInBrowser(url)
+                try {
+                    if (view.canGoBack()) view.goBack()
+                } catch (e: Throwable) {
+                    // Nothing to go back to; the notice stands.
+                }
+                return
             }
             if (!url.isNullOrBlank()) Prefs.pageAgent = view.settings.userAgentString ?: ""
             // A new page starts with no touch of his on it. The card is not
