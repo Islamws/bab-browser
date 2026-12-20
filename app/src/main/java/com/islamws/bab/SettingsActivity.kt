@@ -832,7 +832,7 @@ class SettingsActivity : AppCompatActivity() {
             sheet.row("Nothing recorded yet", sub = "Open a page and come back") {}
         }
         steps.forEach { step ->
-            sheet.row(step.what, sub = step.why + "   ·   " + step.url) {}
+            sheet.row(step.host + "   ·   " + step.what, sub = step.why) {}
         }
         if (steps.isNotEmpty()) {
             sheet.row("Clear the record") {
