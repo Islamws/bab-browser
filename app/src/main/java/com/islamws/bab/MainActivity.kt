@@ -2760,6 +2760,30 @@ class MainActivity : AppCompatActivity() {
      * page's own scripts run, and the script itself survives a document that
      * has no root yet instead of throwing.
      */
+    /**
+     * Desktop mode, checked on the page itself once it has loaded. The width
+     * goes in again here (the script only ever sets the meta, so a second run
+     * changes nothing on a page that already has it), which covers an engine
+     * that could not put it in at the start. What the page ended up with goes
+     * into the navigation record: the width it is laid out at, the name it was
+     * sent, and whether the early script was in place. That is the answer to
+     * "it reloaded and stayed a phone page" without guessing.
+     */
+    private fun checkDesktop(tab: Tab, view: WebView, url: String?) {
+        if (!desktopHere(url)) return
+        try {
+            val early = tab.desktopScript != null
+            view.evaluateJavascript(DesktopIdentity.JS + "\n" + WebScripts.DESKTOP_JS, null)
+            view.evaluateJavascript(DesktopCheck.JS) { result ->
+                val line = DesktopCheck.describe(unwrapJsString(result), early,
+                    UserAgents.isDesktop(view.settings.userAgentString ?: ""))
+                NavLog.record(url ?: "", "desktop", line)
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "checking desktop mode on a page", e)
+        }
+    }
+
     private fun refreshDesktop(tab: Tab, url: String?) {
         val on = desktopHere(url)
         if (tab.desktopOn == on) return
@@ -3812,6 +3836,7 @@ class MainActivity : AppCompatActivity() {
             runExtensions(view, url, atStart = false)
             hideOnPage(view, url)
             collectLinks(view)
+            checkDesktop(tab, view, url)
             if (tab.icon == null) {
                 val siteHost = Urls.host(url)
                 if (siteHost.isNotEmpty()) {
