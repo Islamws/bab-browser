@@ -176,6 +176,7 @@ class MainActivity : AppCompatActivity() {
     private var uaForGoogleInside: Boolean? = null
     /** Popups and jumps to ad sites the shield stopped on this page. */
     @Volatile private var popupsStopped = 0
+    @Volatile private var popupToldHere = false
     @Volatile private var lastStoppedPopup: String? = null
     private var shieldScriptKey: String? = null
     private var shieldScriptCode: String? = null
@@ -717,7 +718,12 @@ class MainActivity : AppCompatActivity() {
         // way a desktop browser does, but not scripts or frames, which could
         // rewrite a secure page. He can allow everything in Settings.
         s.mixedContentMode = mixedContentMode()
-        s.javaScriptCanOpenWindowsAutomatically = false
+        // A script window is answered by Bab, not dropped by the engine. With
+        // this off, Chromium's own popup blocker throws away a window that was
+        // opened a moment after a touch, before onCreateWindow is ever asked,
+        // so nothing opens, nothing is recorded, and a tap looks like it did
+        // nothing. Bab answers every window and its guard decides.
+        s.javaScriptCanOpenWindowsAutomatically = true
         // A player that opens its advertisement in a popup and is refused may
         // reload the page instead of playing. The window is answered below, so
         // the page gets its window and no tab opens behind his back.
@@ -2690,12 +2696,18 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** A popup or a jump the shield stopped, remembered so he can still open it. */
-    private fun notePopupStopped(target: String, why: String = "Bab stopped a popup") {
+    private fun notePopupStopped(
+        target: String,
+        why: String = "Bab stopped a popup",
+        tell: Boolean = true
+    ) {
         popupsStopped++
         lastStoppedPopup = target
         // Said out loud as well as counted: a stopped window that says nothing
-        // reads as a tap that did nothing.
-        toast(why)
+        // reads as a tap that did nothing. Once a page, though: a page that
+        // opens a window on every scroll would otherwise talk over itself, and
+        // the count in the shield and the record still hold every one of them.
+        if (tell) toast(why)
         refreshChromeSoon()
     }
 
@@ -3476,6 +3488,7 @@ class MainActivity : AppCompatActivity() {
             // A new page starts the count again: the number in the shield sheet
             // is what was stopped on the page he is looking at, nothing older.
             blockedHere = 0
+            popupToldHere = false
             pageHost = Urls.host(url)
             if (url != null && !restoringTabs && !Prefs.googleInside && GoogleSignIn.isSignIn(url)) {
                 // A redirect, a meta refresh or a script can land here without a
@@ -3715,10 +3728,13 @@ class MainActivity : AppCompatActivity() {
                                 newTab(target)
                             } else {
                                 NavLog.record(target, "stopped", popupWhy(view, target))
+                                val tell = !popupToldHere
+                                popupToldHere = true
                                 notePopupStopped(
                                     target,
                                     if (isUserGesture) "Bab stopped a popup"
-                                    else "Bab stopped a popup the page opened by itself"
+                                    else "Bab stopped a popup the page opened by itself",
+                                    tell
                                 )
                             }
                         }
