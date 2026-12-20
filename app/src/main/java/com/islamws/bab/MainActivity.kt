@@ -1028,10 +1028,15 @@ class MainActivity : AppCompatActivity() {
         try {
             // A desktop browser does not inflate text to suit a narrow screen,
             // and doing it on top of a 1280 layout that is already scaled down
-            // is what made desktop pages look wrong rather than small.
-            web.settings.textAutosizingEnabled = !desktop
+            // is what made desktop pages look wrong rather than small. The
+            // setting is not in the public surface any more, so it is asked for
+            // by name and left alone if the engine no longer answers to it.
+            val autosizing = web.settings.javaClass.getMethod(
+                "setTextAutosizingEnabled", java.lang.Boolean.TYPE
+            )
+            autosizing.invoke(web.settings, !desktop)
         } catch (e: Throwable) {
-            // Older engines only: the rest of the mode still stands.
+            // An engine that will not say: the rest of the mode still stands.
         }
         tabOf(web)?.let { refreshDesktop(it, url) }
     }
