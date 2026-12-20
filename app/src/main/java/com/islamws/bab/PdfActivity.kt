@@ -66,6 +66,18 @@ class PdfActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The reader follows Bab's own light or dark setting, whatever the phone
+        // is set to and however the reader was started.
+        try {
+            val wanted = if (Prefs.nightMode) {
+                androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_YES
+            } else {
+                androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_NO
+            }
+            if (delegate.localNightMode != wanted) delegate.localNightMode = wanted
+        } catch (e: Throwable) {
+            // The theme Bab already wears is still a working one.
+        }
         val fromBab = intent.getBooleanExtra(EXTRA_FROM_BAB, false)
         url = intent.getStringExtra(EXTRA_URL)
         sourceUri = intent.data

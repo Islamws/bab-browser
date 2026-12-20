@@ -740,6 +740,7 @@ class MainActivity : AppCompatActivity() {
         // below stay as the second route for pages that skip the script.
         try {
             web.addJavascriptInterface(LinkBridge(), "BabLink")
+            web.addJavascriptInterface(BlobBridge(), "BabBlob")
         } catch (e: Throwable) {
             CrashLog.record(this, "wiring the page bridges", e)
         }
@@ -977,6 +978,19 @@ class MainActivity : AppCompatActivity() {
         }
         if (web.settings.userAgentString != wanted) {
             web.settings.userAgentString = wanted
+        }
+        // The client hints a page reads have to say the same thing as the name:
+        // a desktop name with Android hints under it is the mismatch that gets
+        // a page served its phone layout anyway.
+        try {
+            web.evaluateJavascript(
+                UserAgents.clientHints(
+                    wanted, desktop, android.os.Build.VERSION.RELEASE, android.os.Build.MODEL
+                ),
+                null
+            )
+        } catch (e: Throwable) {
+            // A page without the hints is still a page.
         }
         if (desktop) {
             web.settings.useWideViewPort = true
@@ -3199,6 +3213,154 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * A file a page built in JavaScript, carried out a piece at a time.
+     *
+     * Nothing outside a page can read its blob, so the page reads it and hands
+     * the bytes here. They are written to a file Bab owns on the bridge thread,
+     * then saved where every other download lands, and the row in the download
+     * list says what happened - including when the file was too big to take.
+     */
+    private inner class BlobBridge {
+        @JavascriptInterface
+        fun link(url: String?, name: String?) {
+            if (url.isNullOrBlank()) return
+            runOnUiThread { startBlob(url, name ?: "") }
+        }
+
+        @JavascriptInterface
+        fun begin(id: String?, size: Long, type: String?) {
+            val take = synchronized(blobs) { blobs[id ?: return] } ?: return
+            take.size = size
+            take.type = type
+            if (!BlobSaver.fits(size)) take.tooBig = true
+        }
+
+        @JavascriptInterface
+        fun chunk(id: String?, data: String?, count: Int) {
+            val take = synchronized(blobs) { blobs[id ?: return] } ?: return
+            if (take.tooBig) return
+            try {
+                val bytes = android.util.Base64.decode(data ?: "", android.util.Base64.NO_WRAP)
+                take.out.write(bytes)
+                take.done += bytes.size
+            } catch (e: Throwable) {
+                take.broken = true
+            }
+        }
+
+        @JavascriptInterface
+        fun finish(id: String?) {
+            land(id)
+        }
+
+        @JavascriptInterface
+        fun tooBig(id: String?) {
+            val take = synchronized(blobs) { blobs[id ?: return] } ?: return
+            take.tooBig = true
+            land(id)
+        }
+
+        @JavascriptInterface
+        fun failed(id: String?, why: String?) {
+            val take = synchronized(blobs) { blobs[id ?: return] } ?: return
+            take.error = why
+            land(id)
+        }
+    }
+
+    /** One file on its way out of a page. */
+    private class BlobTake(val page: String, val name: String, val file: File, val out: java.io.OutputStream) {
+        var size: Long = 0
+        var done: Long = 0
+        var type: String? = null
+        var tooBig = false
+        var broken = false
+        var error: String? = null
+    }
+
+    private val blobs = java.util.HashMap<String, BlobTake>()
+    private var blobSeq = 0
+
+    /** Asks the page to read its own blob and hand it over. */
+    private fun startBlob(url: String, name: String) {
+        val tab = currentTab() ?: return
+        val id = "b" + (++blobSeq)
+        val file = File(cacheDir, "blob-" + id + ".part")
+        val take = try {
+            BlobTake(tab.web.url ?: url, name, file, file.outputStream())
+        } catch (e: Throwable) {
+            toast("Bab could not take that file")
+            return
+        }
+        synchronized(blobs) { blobs[id] = take }
+        toast("Taking the file from the page…")
+        val script = BlobSaver.GRAB_JS + "\n" +
+            "window.__babBlobGrab && window.__babBlobGrab('" + id + "','" + jsQuote(url) + "'," +
+            BlobSaver.MAX_BYTES + ");"
+        try {
+            tab.web.evaluateJavascript(script, null)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "taking a file from the page", e)
+        }
+    }
+
+    /** A string safe to sit inside a single-quoted JavaScript string. */
+    private fun jsQuote(text: String): String =
+        text.replace("\\", "\\\\").replace("'", "\\'").replace("\n", "").replace("\r", "")
+
+    /**
+     * The file is complete (or it is not): it is saved, the row in the download
+     * list is written, and he is told. Runs on the bridge thread, so nothing
+     * here touches the screen directly.
+     */
+    private fun land(id: String?) {
+        val take = synchronized(blobs) { blobs.remove(id) } ?: return
+        try {
+            take.out.close()
+        } catch (e: Throwable) {
+            // A file that will not close cannot be saved either; the row says so.
+        }
+        if (take.tooBig) {
+            take.file.delete()
+            recordBlob(take, null, BlobSaver.tooBigNote(take.size))
+            return
+        }
+        if (take.broken || take.done <= 0) {
+            take.file.delete()
+            recordBlob(take, null, take.error ?: "The page could not hand the file over")
+            return
+        }
+        val name = BlobSaver.name(take.name, take.type)
+        val saved = try {
+            PublicStorage.save(this, take.file, name, take.type)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "saving a file taken from a page", e)
+            null
+        }
+        recordBlob(take, saved, if (saved == null) "Bab could not save it" else null)
+    }
+
+    private fun recordBlob(take: BlobTake, target: String?, error: String?) {
+        val name = BlobSaver.name(take.name, take.type)
+        try {
+            val db = Db.get(this)
+            val jobId = db.addJob(take.page, Urls.diskName(name, take.page, take.type), take.type, take.done)
+            if (target != null) {
+                db.setJobTarget(jobId, target)
+                db.setJobProgress(jobId, take.done, take.done)
+                db.setJobStatus(jobId, Jobs.DONE, null)
+            } else {
+                db.setJobStatus(jobId, Jobs.FAILED, error)
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "recording a file taken from a page", e)
+        }
+        runOnUiThread {
+            if (target != null) toast("Saved " + name) else toast(error ?: "Bab could not take that file")
+        }
+    }
+
     private inner class BrowserClient : WebViewClient() {
 
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -3212,6 +3374,12 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
                 if (errorPageAction(view, url)) return true
+                if (url.startsWith("blob:")) {
+                    // A file the page built: only the page can read it, so it is
+                    // taken from there rather than navigated to.
+                    startBlob(url, "")
+                    return true
+                }
                 if (request.isForMainFrame && stopAdJump(view, url)) return true
                 if (request.isForMainFrame && Extensions.looksLikeScript(url)) {
                     ExtensionPrompt.offerFromUrl(this@MainActivity, url, view.settings.userAgentString) {
@@ -3324,6 +3492,9 @@ class MainActivity : AppCompatActivity() {
                 showPill()
                 updateChrome()
             }
+            // A file the page builds itself can only be read from inside the
+            // page, so the reader for it is put there as soon as a page settles.
+            view.evaluateJavascript(BlobSaver.GRAB_JS, null)
             if (Prefs.nightMode) {
                 view.evaluateJavascript(WebScripts.DARK_JS, null)
             }

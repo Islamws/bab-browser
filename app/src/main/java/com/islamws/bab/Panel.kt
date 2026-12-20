@@ -9,6 +9,7 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
+import android.view.WindowManager
 import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
@@ -46,6 +47,13 @@ object Panel {
                 w.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
                 w.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
                 w.setGravity(Gravity.BOTTOM)
+                // A sheet with a field in it must sit above the keyboard rather
+                // than behind it: the window gives way and the sheet is pushed
+                // up with it, and the drag that closes the sheet still works.
+                w.setSoftInputMode(
+                    WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                        WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED
+                )
             }
             dialog.setCanceledOnTouchOutside(true)
         }
@@ -251,6 +259,18 @@ object Panel {
         }
 
         fun show(): Sheet {
+            // The keyboard can be drawn over the window rather than shrinking it
+            // on phones that go edge to edge, so the sheet also keeps clear of
+            // the inset itself. Whatever padding the sheet was given is kept.
+            val left = panel.paddingLeft
+            val top = panel.paddingTop
+            val right = panel.paddingRight
+            val bottom = panel.paddingBottom
+            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(panel) { view, insets ->
+                val keys = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.ime()).bottom
+                view.setPadding(left, top, right, bottom + keys)
+                insets
+            }
             dialog.show()
             return this
         }

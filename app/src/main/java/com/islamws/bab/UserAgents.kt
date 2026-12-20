@@ -32,6 +32,36 @@ object UserAgents {
         return Regex("(^|\\.)google\\.[a-z]{2,3}(\\.[a-z]{2})?$").containsMatchIn(h)
     }
 
+    /**
+     * What the page is told about the browser it is talking to, built from the
+     * name Bab is sending rather than from a list of brands written down here.
+     *
+     * The name and the client hints have to agree: a Windows Chrome name with
+     * Android hints under it is exactly the mismatch a page checks for, so the
+     * hints are made from the same version, and the platform follows the name.
+     */
+    fun clientHints(ua: String, desktop: Boolean, platformVersion: String, model: String): String {
+        val full = chromeVersion(ua).substringAfter('/', "120.0.0.0").ifBlank { "120.0.0.0" }
+        val major = full.substringBefore('.')
+        val platform = if (desktop) "Windows" else "Android"
+        val bits = if (desktop) "64" else ""
+        val brands = "[{brand:'Chromium',version:'" + major + "'},{brand:'Google Chrome',version:'" + major +
+            "'},{brand:'Not.A/Brand',version:'24'}]"
+        val fullList = "[{brand:'Chromium',version:'" + full + "'},{brand:'Google Chrome',version:'" + full +
+            "'},{brand:'Not.A/Brand',version:'24.0.0.0'}]"
+        val high = "{architecture:'" + (if (desktop) "x86" else "arm") + "',bitness:'" + bits +
+            "',brands:" + brands + ",fullVersionList:" + fullList + ",mobile:" + desktop.not() +
+            ",model:'" + model.replace("'", "") + "',platform:'" + platform +
+            "',platformVersion:'" + platformVersion + "',uaFullVersion:'" + full + "',wow64:false}"
+        return "(function(){try{" +
+            "var high=" + high + ";" +
+            "var data={brands:high.brands,mobile:high.mobile,platform:high.platform," +
+            "getHighEntropyValues:function(){return Promise.resolve(high);}," +
+            "toJSON:function(){return {brands:high.brands,mobile:high.mobile,platform:high.platform};}};" +
+            "Object.defineProperty(navigator,'userAgentData',{configurable:true,get:function(){return data;}});" +
+            "}catch(e){}})();"
+    }
+
     fun plainBrowser(ua: String): String =
         ua.replace(Regex(";\\s*wv\\)"), ")")
             .replace(Regex("\\s*Version/[0-9.]+"), "")

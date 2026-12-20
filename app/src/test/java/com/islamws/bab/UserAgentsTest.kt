@@ -45,4 +45,22 @@ class UserAgentsTest {
         val chrome = "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36"
         assertEquals(chrome, UserAgents.plainBrowser(chrome))
     }
+
+    @Test
+    fun theClientHintsSayWhatTheNameSays() {
+        val windows = UserAgents.clientHints(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+            true, "15.0.0", "Pixel"
+        )
+        assertTrue(windows.contains("platform:'Windows'"))
+        assertTrue(windows.contains("mobile:false"))
+        assertTrue(windows.contains("version:'131'"))
+        assertTrue(windows.contains("uaFullVersion:'131.0.0.0'"))
+        // The phone's model has no place in a desktop hint.
+        assertTrue(windows.contains("model:''"))
+        val phone = UserAgents.clientHints("Mozilla/5.0 (Linux; Android 11) Chrome/131.0.0.0", false, "11", "MTN-N21")
+        assertTrue(phone.contains("platform:'Android'"))
+        assertTrue(phone.contains("mobile:true"))
+        assertTrue(phone.contains("model:'MTN-N21'"))
+    }
 }
