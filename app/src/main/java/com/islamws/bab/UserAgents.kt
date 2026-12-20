@@ -51,7 +51,8 @@ object UserAgents {
             "'},{brand:'Not.A/Brand',version:'24.0.0.0'}]"
         val high = "{architecture:'" + (if (desktop) "x86" else "arm") + "',bitness:'" + bits +
             "',brands:" + brands + ",fullVersionList:" + fullList + ",mobile:" + desktop.not() +
-            ",model:'" + model.replace("'", "") + "',platform:'" + platform +
+            // A desktop hint has no model: the name it matches has no phone in it.
+            ",model:'" + (if (desktop) "" else model.replace("'", "")) + "',platform:'" + platform +
             "',platformVersion:'" + platformVersion + "',uaFullVersion:'" + full + "',wow64:false}"
         return "(function(){try{" +
             "var high=" + high + ";" +
