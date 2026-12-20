@@ -34,4 +34,9 @@ class BabWebView(context: Context) : WebView(context) {
 
     /** Whether a pull here should reload: at the very top, and the page let the pull through. */
     fun readyToReload(): Boolean = scrollY <= 0 && pulledPastTop
+
+    /** How far down the page he has read, for the line on the pill. */
+    fun readFraction(): Float = ReadProgress.of(
+        computeVerticalScrollOffset(), computeVerticalScrollRange(), computeVerticalScrollExtent()
+    )
 }

@@ -173,10 +173,25 @@
         </LinearLayout>
 
         <LinearLayout
+            android:id="@+id/pillRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center_horizontal"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+        <com.islamws.bab.ArcView
+            android:id="@+id/arcPrev"
+            android:layout_width="10dp"
+            android:layout_height="34dp"
+            android:layout_marginEnd="3dp"
+            android:contentDescription="Previous tab"
+            android:visibility="invisible" />
+
+        <LinearLayout
             android:id="@+id/pill"
             android:layout_width="wrap_content"
             android:layout_height="50dp"
-            android:layout_gravity="center_horizontal"
             android:background="@drawable/bg_pill"
             android:gravity="center_vertical"
             android:orientation="horizontal"
@@ -245,6 +260,26 @@
                 android:text="1"
                 android:textColor="@color/text_primary"
                 android:textSize="11sp" />
+        </LinearLayout>
+
+        <com.islamws.bab.ArcView
+            android:id="@+id/arcNext"
+            android:layout_width="10dp"
+            android:layout_height="34dp"
+            android:layout_marginStart="3dp"
+            android:contentDescription="Next tab"
+            android:visibility="invisible" />
+
+        <ImageView
+            android:id="@+id/newTabButton"
+            android:layout_width="46dp"
+            android:layout_height="46dp"
+            android:layout_marginStart="5dp"
+            android:background="@drawable/bg_pill_round"
+            android:contentDescription="New tab. Hold for a private tab"
+            android:padding="13dp"
+            android:src="@drawable/ic_plus"
+            android:tint="@color/text_primary" />
         </LinearLayout>
     </LinearLayout>
 
