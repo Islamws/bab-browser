@@ -118,6 +118,11 @@ object Prefs {
         get() = sp.getBoolean("pdf_in_bab", true)
         set(value) = sp.edit().putBoolean("pdf_in_bab", value).apply()
 
+    /** Said once, the first time he asks a site for its desktop layout. */
+    var desktopTold: Boolean
+        get() = sp.getBoolean("desktop_told", false)
+        set(value) = sp.edit().putBoolean("desktop_told", value).apply()
+
     var googleInside: Boolean
         get() = sp.getBoolean("google_inside", true)
         set(value) = sp.edit().putBoolean("google_inside", value).apply()

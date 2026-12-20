@@ -1009,7 +1009,12 @@ class MainActivity : AppCompatActivity() {
         try {
             web.evaluateJavascript(
                 UserAgents.clientHints(
-                    wanted, desktop, android.os.Build.VERSION.RELEASE, android.os.Build.MODEL
+                    wanted,
+                    desktop,
+                    // A Windows name with an Android platform version under it
+                    // is one more thing for a page to notice.
+                    if (desktop) "10.0.0" else android.os.Build.VERSION.RELEASE,
+                    android.os.Build.MODEL
                 ),
                 null
             )
@@ -1019,6 +1024,14 @@ class MainActivity : AppCompatActivity() {
         if (desktop) {
             web.settings.useWideViewPort = true
             web.settings.loadWithOverviewMode = true
+        }
+        try {
+            // A desktop browser does not inflate text to suit a narrow screen,
+            // and doing it on top of a 1280 layout that is already scaled down
+            // is what made desktop pages look wrong rather than small.
+            web.settings.textAutosizingEnabled = !desktop
+        } catch (e: Throwable) {
+            // Older engines only: the rest of the mode still stands.
         }
         tabOf(web)?.let { refreshDesktop(it, url) }
     }
@@ -2537,6 +2550,10 @@ class MainActivity : AppCompatActivity() {
         tab.web.reload()
         val site = DesktopSite.key(host)
         toast(if (on) "Desktop site on for $site" else "Mobile site back for $site")
+        if (on && !Prefs.desktopTold) {
+            Prefs.desktopTold = true
+            toast("Desktop mode asks the site for its desktop layout. Some sites break in it; Bab will say so and offer Chrome.")
+        }
     }
 
     private fun toggleReader() {
@@ -2687,7 +2704,7 @@ class MainActivity : AppCompatActivity() {
             if (!on) return
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
             tab.desktopScript = WebViewCompat.addDocumentStartJavaScript(
-                tab.web, WebScripts.DESKTOP_JS, setOf("*")
+                tab.web, DesktopIdentity.JS + "\n" + WebScripts.DESKTOP_JS, setOf("*")
             )
         } catch (e: Throwable) {
             CrashLog.record(this, "putting the desktop width on at the start", e)
@@ -3133,6 +3150,22 @@ class MainActivity : AppCompatActivity() {
                 blankCard = null
                 sheet.dismiss()
                 currentTab()?.web?.reload()
+            }
+            val siteHost = Urls.host(url)
+            if (siteHost.isNotEmpty() && db.isDesktop(siteHost)) {
+                // The mode itself is the likeliest reason a page drew nothing,
+                // so the way out of it belongs here, not in a settings hunt.
+                sheet.action("Turn desktop mode off for this site and reload") {
+                    blankCard = null
+                    sheet.dismiss()
+                    db.setDesktop(siteHost, false)
+                    val web = currentTab()?.web
+                    if (web != null) {
+                        applyUserAgent(web, url)
+                        web.clearCache(true)
+                        web.reload()
+                    }
+                }
             }
             sheet.action("Not now") {
                 blankCard = null
@@ -3650,7 +3683,6 @@ class MainActivity : AppCompatActivity() {
                 tab.url = url ?: tab.url
                 tab.links.clear()
                 applyUserAgent(view, url)
-                if (desktopHere(url)) view.evaluateJavascript(WebScripts.DESKTOP_JS, null)
                 view.evaluateJavascript(LinkSniffer.SNIFFER_JS, null)
                 view.evaluateJavascript(WebScripts.LONGPRESS_JS, null)
                 view.evaluateJavascript(WebScripts.PASSWORDS_JS, null)
@@ -3683,12 +3715,6 @@ class MainActivity : AppCompatActivity() {
             view.evaluateJavascript(BlobSaver.GRAB_JS, null)
             if (Prefs.nightMode) {
                 view.evaluateJavascript(WebScripts.DARK_JS, null)
-            }
-            if (desktopHere(url)) {
-                view.evaluateJavascript(WebScripts.DESKTOP_JS, null)
-                view.postDelayed({
-                    if (desktopHere(view.url)) view.evaluateJavascript(WebScripts.DESKTOP_JS, null)
-                }, 1200)
             }
             view.evaluateJavascript(WebScripts.LONGPRESS_JS, null)
             view.evaluateJavascript(WebScripts.PASSWORDS_JS, null)

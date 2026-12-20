@@ -296,18 +296,23 @@ object WebScripts {
      */
     val DESKTOP_JS: String = """
         (function () {
-          var width = 'width=1280';
+          var WIDTH = 'width=1280';
           function put() {
             try {
+              if (document.getElementById('__babDesktop')) { return true; }
               var root = document.head || document.documentElement;
               if (!root) { return false; }
-              var meta = document.querySelector('meta[name=viewport]');
-              if (!meta) {
-                meta = document.createElement('meta');
-                meta.setAttribute('name', 'viewport');
-                root.appendChild(meta);
-              }
-              if (meta.getAttribute('content') !== width) { meta.setAttribute('content', width); }
+              // A page that declared its own width knows what it wants. The
+              // width is set once, before the page's own scripts run, and it is
+              // never rewritten after that: rewriting it under a page that has
+              // already laid itself out is what made a page come back and
+              // reload instead of opening.
+              if (document.querySelector('meta[name=viewport]')) { return true; }
+              var meta = document.createElement('meta');
+              meta.id = '__babDesktop';
+              meta.setAttribute('name', 'viewport');
+              meta.setAttribute('content', WIDTH);
+              root.appendChild(meta);
               return true;
             } catch (e) { return false; }
           }
@@ -317,7 +322,6 @@ object WebScripts {
               watch.observe(document, { childList: true, subtree: true });
             } catch (e) {}
           }
-          if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', put); }
         })();
     """.trimIndent()
 
