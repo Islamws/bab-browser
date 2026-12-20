@@ -214,6 +214,9 @@ class MainActivity : AppCompatActivity() {
         /** YouTube's own ads, taken out of its pages from their first line. */
         var youTubeAdsScript: ScriptHandler? = null
         var shieldKey: String? = null
+        /** Dark pages, put on before the page draws anything, so nothing flashes white. */
+        var darkScript: ScriptHandler? = null
+        var darkOn: Boolean? = null
         /** Whether his last tap on this page was on a real link, and when. */
         @Volatile var tapOnLink: Boolean = false
         @Volatile var tapAt: Long = 0L
@@ -748,6 +751,7 @@ class MainActivity : AppCompatActivity() {
         tab.web = web
         refreshStartScript(tab)
         refreshShield(tab)
+        refreshDark(tab)
         // A tap on the page is what makes a download his. The page can start one
         // by itself on every load, and that must not put a card in front of him.
         web.setOnTouchListener { _, event ->
@@ -2622,6 +2626,26 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Dark pages from the very first line of the page rather than after it has
+     * finished loading. Applied at the end, the page drew itself white first and
+     * the dark arrived a moment later: that was the flash on every navigation.
+     */
+    private fun refreshDark(tab: Tab) {
+        val on = Prefs.nightMode
+        if (tab.darkOn == on) return
+        tab.darkOn = on
+        try {
+            tab.darkScript?.remove()
+            tab.darkScript = null
+            if (!on) return
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+            tab.darkScript = WebViewCompat.addDocumentStartJavaScript(tab.web, WebScripts.DARK_JS, setOf("*"))
+        } catch (e: Throwable) {
+            CrashLog.record(this, "putting the dark pages on at the start", e)
+        }
+    }
+
     /** The hiding rules for this one site, and the generic ones where the WebView is too old to add them early. */
     private fun hideOnPage(view: WebView, url: String?) {
         try {
@@ -3546,6 +3570,10 @@ class MainActivity : AppCompatActivity() {
                 val kind = kindOf(request)
                 if (Prefs.adsEnabled && !request.isForMainFrame && host.isNotEmpty()) {
                     val engine = adsEngine()
+                    // A site's own family is left alone: a page that loses a
+                    // script from its own subdomain is a page that stops working,
+                    // and that is not what a shield is for.
+                    if (sameSite(host, Urls.host(url))) return null
                     if (engine.size > 0 && !Prefs.adsOffFor(host) &&
                         !Playback.isPlayback(url, kind) &&
                         engine.blocks(url, host, kind)
@@ -3964,6 +3992,7 @@ class MainActivity : AppCompatActivity() {
             if (tab.web.settings.textZoom != Prefs.textZoom) tab.web.settings.textZoom = Prefs.textZoom
             refreshStartScript(tab)
             refreshShield(tab)
+            refreshDark(tab)
         }
         if (currentTab() != null) updateChrome()
     }
@@ -3989,6 +4018,11 @@ class MainActivity : AppCompatActivity() {
     private fun stopAdJump(view: WebView, url: String): Boolean {
         val host = Urls.host(view.url)
         if (!shieldOn(host)) return false
+        // A link he tapped is his navigation, however far it jumps: the guard is
+        // for the jumps a page makes by itself, which is what "tap anywhere" ads
+        // are. Swallowing a tapped link is how a search result stopped opening.
+        val tab = tabOf(view)
+        if (tab != null && AdJump.isHis(tab.tapOnLink, System.currentTimeMillis() - tab.tapAt)) return false
         val target = Urls.host(url)
         if (sameSite(host, target)) return false
         if (!adsEngine().blocksPopup(url, host)) return false
