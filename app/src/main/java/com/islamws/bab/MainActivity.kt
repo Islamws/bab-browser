@@ -1239,6 +1239,12 @@ class MainActivity : AppCompatActivity() {
         ) {}
         if (Prefs.adsEnabled) {
             sheet.row(
+                "Stopped on this site",
+                sub = Ads.blockedOn(host).toString() + " since Bab started"
+            ) {}
+        }
+        if (Prefs.adsEnabled) {
+            sheet.row(
                 "Popups and ad jumps stopped",
                 sub = if (popupsStopped == 0) "None yet" else popupsStopped.toString()
             ) {}
@@ -1259,7 +1265,7 @@ class MainActivity : AppCompatActivity() {
         if (Prefs.adsEnabled && host.isNotEmpty()) {
             sheet.row(
                 "Ads on " + host,
-                sub = if (Prefs.adsOffFor(host)) "Off here" else "On here"
+                sub = if (Prefs.adsOffFor(host)) "Off here: tap to turn it back on" else "On here: tap to turn it off for this site"
             ) {
                 Prefs.setAdsOffFor(host, !Prefs.adsOffFor(host))
                 tabs.forEach { refreshShield(it) }
@@ -2661,18 +2667,8 @@ class MainActivity : AppCompatActivity() {
         refreshChromeSoon()
     }
 
-    private fun kindOf(request: WebResourceRequest): String {
-        val accept = request.requestHeaders?.get("Accept")?.lowercase() ?: ""
-        return when {
-            accept.contains("image/") -> "image"
-            accept.contains("text/css") -> "stylesheet"
-            accept.contains("javascript") -> "script"
-            accept.contains("text/html") -> "subdocument"
-            accept.contains("video/") || accept.contains("audio/") -> "media"
-            accept.contains("font") -> "font"
-            else -> "xmlhttprequest"
-        }
-    }
+    private fun kindOf(request: WebResourceRequest): String =
+        Ads.kindOf(request.requestHeaders?.get("Accept"))
 
     private fun blockedResponse(): WebResourceResponse =
         WebResourceResponse("text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0)))
@@ -3437,6 +3433,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
+            // A new page starts the count again: the number in the shield sheet
+            // is what was stopped on the page he is looking at, nothing older.
+            blockedHere = 0
+            pageHost = Urls.host(url)
             if (url != null && !restoringTabs && !Prefs.googleInside && GoogleSignIn.isSignIn(url)) {
                 // A redirect, a meta refresh or a script can land here without a
                 // navigation Bab ever sees as a link.
@@ -3551,6 +3551,7 @@ class MainActivity : AppCompatActivity() {
                         engine.blocks(url, host, kind)
                     ) {
                         blockedHere++
+                        Ads.noteBlocked(host)
                         Playback.note(url, kind, true)
                         refreshChromeSoon()
                         return blockedResponse()
@@ -4035,6 +4036,9 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         dismissPrompt()
         Prefs.lastTabs = tabs.joinToString("\n") { it.web.url ?: it.url }.trim()
+        // The running total is written down here rather than on every stopped
+        // request: a preference write per ad would be a write per ad.
+        Prefs.adsBlockedTotal = Ads.blockedSoFar()
         CookieManager.getInstance().flush()
     }
 

@@ -126,9 +126,15 @@ object Prefs {
         get() = sp.getBoolean("popup_guard", true)
         set(value) = sp.edit().putBoolean("popup_guard", value).apply()
 
+    /** On from the first launch: a shield he has to find is a shield he does not have. */
     var adsEnabled: Boolean
-        get() = sp.getBoolean("ads", false)
+        get() = sp.getBoolean("ads", true)
         set(value) = sp.edit().putBoolean("ads", value).apply()
+
+    /** Everything the shield has stopped since Bab was installed. */
+    var adsBlockedTotal: Long
+        get() = sp.getLong("ads_blocked", 0L)
+        set(value) = sp.edit().putLong("ads_blocked", value).apply()
 
     /** Sites where he turned blocking off; keyed by host. */
     fun adsOffFor(host: String): Boolean = sp.getStringSet("ads_off", emptySet())?.contains(host) ?: false

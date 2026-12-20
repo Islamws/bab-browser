@@ -172,6 +172,7 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         row("Sites where it is off", adsOffSummary()) { showAdsOffSites() }
+        row("Blocked so far", Ads.blockedSoFar().toString() + " requests") {}
         switchRow(
             "Popup guard",
             "Popups open only after a tap on a link; stops the tap-anywhere ads",

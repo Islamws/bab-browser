@@ -31,6 +31,48 @@ object Ads {
         val popupOnly: Boolean = false
     )
 
+    // ------------------------------------------------------------- the count
+
+    /** The running total of what the shield has stopped, kept across launches. */
+    private val blocked = java.util.concurrent.atomic.AtomicLong(-1)
+
+    /** What it stopped on each site since Bab started, for the shield sheet. */
+    private val blockedOnHost = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicInteger>()
+
+    fun blockedSoFar(): Long {
+        val now = blocked.get()
+        if (now >= 0) return now
+        val kept = Prefs.adsBlockedTotal
+        blocked.compareAndSet(-1, kept)
+        return blocked.get()
+    }
+
+    /** One request stopped: the site's count and the running total both move. */
+    fun noteBlocked(host: String) {
+        blockedSoFar()
+        blocked.incrementAndGet()
+        if (host.isNotEmpty()) {
+            blockedOnHost.computeIfAbsent(host) { java.util.concurrent.atomic.AtomicInteger(0) }.incrementAndGet()
+        }
+    }
+
+    /** What was stopped on this site since Bab started. */
+    fun blockedOn(host: String): Int = blockedOnHost[host]?.get() ?: 0
+
+    /** What kind of thing a request is, from what it says it accepts. */
+    fun kindOf(accept: String?): String {
+        val said = (accept ?: "").lowercase()
+        return when {
+            said.contains("image/") -> "image"
+            said.contains("text/css") -> "stylesheet"
+            said.contains("javascript") -> "script"
+            said.contains("text/html") -> "subdocument"
+            said.contains("video/") || said.contains("audio/") -> "media"
+            said.contains("font") -> "font"
+            else -> "xmlhttprequest"
+        }
+    }
+
     /** The words an address is made of, the same way a rule's token is cut. */
     fun tokensOf(url: String): Set<String> {
         val out = HashSet<String>()

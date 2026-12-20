@@ -17,6 +17,9 @@ import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
+import androidx.webkit.ScriptHandler
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
 
 /**
  * A private tab that is actually private. It runs in its own process, and that
@@ -66,16 +69,98 @@ class PrivateActivity : AppCompatActivity() {
                 super.onPageFinished(view, url)
                 progress.visibility = View.GONE
                 if (!url.isNullOrBlank()) address.setText(Urls.prettyReadable(url))
+                // The hiding rules for this site, for the ones the start of the
+                // page was too early for.
+                hideHere(view, url)
             }
 
             override fun onPageStarted(view: WebView, url: String?, favicon: android.graphics.Bitmap?) {
                 super.onPageStarted(view, url, favicon)
                 progress.visibility = View.VISIBLE
+                pageHost = Urls.host(url)
+            }
+
+            /**
+             * The same shield as the rest of Bab: the same lists, the same
+             * sites he switched it off for. A private tab is not a way round a
+             * choice he made about a site.
+             */
+            override fun shouldInterceptRequest(
+                view: WebView,
+                request: android.webkit.WebResourceRequest
+            ): android.webkit.WebResourceResponse? {
+                try {
+                    if (!Prefs.adsEnabled || request.isForMainFrame) return null
+                    val host = pageHost
+                    if (host.isEmpty() || Prefs.adsOffFor(host)) return null
+                    val engine = Ads.engine(this@PrivateActivity)
+                    if (engine.size == 0) return null
+                    val url = request.url.toString()
+                    val kind = Ads.kindOf(request.requestHeaders?.get("Accept"))
+                    if (engine.blocks(url, host, kind)) {
+                        Ads.noteBlocked(host)
+                        return android.webkit.WebResourceResponse(
+                            "text/plain", "utf-8", java.io.ByteArrayInputStream(ByteArray(0))
+                        )
+                    }
+                } catch (e: Throwable) {
+                    // A page must never fail because the shield did.
+                }
+                return null
             }
         }
+        startShield()
 
         val start = intent?.getStringExtra("url")
         web.loadUrl(if (start.isNullOrBlank()) "about:blank" else start)
+    }
+
+    /** The site the page in this tab is on, read before any request goes out. */
+    @Volatile
+    private var pageHost: String = ""
+
+    /**
+     * Reads the lists off the main thread, then puts the hiding rules in place
+     * for the page at its very start. A page that loads before they are ready
+     * still gets them when it finishes.
+     */
+    private fun startShield() {
+        if (!Prefs.adsEnabled) return
+        Thread {
+            try {
+                Ads.engine(this)
+                val cosmetic = Ads.cosmetic(this)
+                val code = cosmetic.documentStartScript(Prefs.adsOffForSet())
+                runOnUiThread {
+                    try {
+                        if (code != null && WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+                            shieldScript = WebViewCompat.addDocumentStartJavaScript(web, code, setOf("*"))
+                        }
+                        hideHere(web, web.url)
+                    } catch (e: Throwable) {
+                        CrashLog.record(this, "putting the shield on a private tab", e)
+                    }
+                }
+            } catch (e: Throwable) {
+                CrashLog.record(this, "getting the shield ready in a private tab", e)
+            }
+        }.start()
+    }
+
+    private var shieldScript: ScriptHandler? = null
+
+    /** This site's own hiding rules, once the page is there. */
+    private fun hideHere(view: WebView, url: String?) {
+        try {
+            if (!Prefs.adsEnabled) return
+            val host = Urls.host(url)
+            if (host.isEmpty() || Prefs.adsOffFor(host)) return
+            val cosmetic = Ads.cosmeticIfLoaded() ?: return
+            val code = cosmetic.pageScript(host, withGeneric = true) ?: return
+            view.evaluateJavascript(code, null)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "hiding ads in a private tab", e)
+        }
     }
 
     /** The screen, in the app's own shapes, with a plain marker that it is private. */
