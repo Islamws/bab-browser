@@ -291,6 +291,21 @@ class NewTabPage(private val host: Activity) {
         }
         arrange.addView(face)
 
+        // The clock's colours: the sky at this hour, or the sunset it always had.
+        val sky = TextView(host)
+        sky.text = if (Prefs.clockSky) "Sky" else "Sunset"
+        sky.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        sky.setTextColor(textPrimary())
+        sky.gravity = Gravity.CENTER
+        sky.setPadding(dp(8), 0, dp(8), 0)
+        sky.contentDescription = "Clock colours"
+        sky.setOnClickListener {
+            Prefs.clockSky = !Prefs.clockSky
+            sky.text = if (Prefs.clockSky) "Sky" else "Sunset"
+            showTime()
+        }
+        arrange.addView(sky)
+
         val slider = SeekBar(host)
         slider.max = SIZES.size - 1
         slider.progress = sizeIndex(Prefs.clockSize)
@@ -797,6 +812,8 @@ class NewTabPage(private val host: Activity) {
             val now = Date()
             clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, Prefs.clockSize.toFloat())
             clock.setFace(faceFor(Prefs.clockStyle))
+            val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
+            clock.setColours(if (Prefs.clockSky) SkyClock.colours(hour) else CLOCK_COLOURS)
             val pattern = if (Prefs.clock24) "HH:mm" else "h:mm"
             val time = SimpleDateFormat(pattern, Locale.getDefault()).format(now)
             if (Prefs.clock24) {
@@ -854,6 +871,14 @@ class NewTabPage(private val host: Activity) {
     private class GradientClock(context: android.content.Context) : TextView(context) {
         private var current: Typeface? = null
         private var measured = 0f
+        private var colours: IntArray = CLOCK_COLOURS
+
+        fun setColours(next: IntArray) {
+            if (next.contentEquals(colours)) return
+            colours = next
+            measured = 0f
+            invalidate()
+        }
 
         fun setFace(typeface: Typeface) {
             if (current === typeface) return
@@ -892,7 +917,7 @@ class NewTabPage(private val host: Activity) {
                 measured = width
                 brush.shader = LinearGradient(
                     0f, 0f, width, width * 0.30f,
-                    CLOCK_COLOURS, floatArrayOf(0f, 0.5f, 1f),
+                    colours, floatArrayOf(0f, 0.5f, 1f),
                     Shader.TileMode.CLAMP
                 )
             }

@@ -127,6 +127,7 @@ class SettingsActivity : AppCompatActivity() {
         ) { on -> Prefs.askBeforeDownload = on }
         row("Page text size", Prefs.textZoom.toString() + "% on every page") { chooseTextSize() }
         row("Reader text size", Prefs.readerSize.toString() + "pt when reader mode is on") { chooseReaderSize() }
+        row("Reader look", ReaderLook.name(Prefs.readerLook)) { chooseReaderLook() }
         row("Tab appearance", TabStyles.name(Prefs.tabStyle)) { chooseTabStyle() }
         row("Send to app", SendApp.pickedName(this) ?: "Ask the first time") {
             SendApp.pick(this, onChange = { build() })
@@ -322,6 +323,23 @@ class SettingsActivity : AppCompatActivity() {
                 toast("Text size " + value + "%")
             }
             percent += 10
+        }
+        sheet.show()
+    }
+
+    private fun chooseReaderLook() {
+        val sheet = Panel.sheet(this)
+        sheet.title("Reader look")
+        ReaderLook.names.forEachIndexed { index, name ->
+            val sub = when (index) {
+                ReaderLook.FOLLOW -> "Light or dark, as Bab is"
+                ReaderLook.PAPER -> "A warm page with book type, for long reads"
+                else -> null
+            }
+            sheet.row(name, sub = sub, trailing = if (ReaderLook.clamp(Prefs.readerLook) == index) "Used" else null) {
+                Prefs.readerLook = index
+                build()
+            }
         }
         sheet.show()
     }

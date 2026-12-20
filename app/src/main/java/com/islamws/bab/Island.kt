@@ -153,3 +153,82 @@ class ReadLine(private val density: Float) : Drawable() {
     @Deprecated("Deprecated in Java")
     override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
 }
+
+/** How far the downloads that are running have got, for the ring on the pill. */
+object DownloadRing {
+    /** Nothing running: null. Running with no sizes known: -1. Otherwise 0 to 1. */
+    fun fraction(running: List<Pair<Long, Long>>): Float? {
+        if (running.isEmpty()) return null
+        val sized = running.filter { it.second > 0 }
+        if (sized.isEmpty()) return -1f
+        val total = sized.sumOf { it.second }
+        val done = sized.sumOf { it.first.coerceIn(0, it.second) }
+        return (done.toFloat() / total).coerceIn(0f, 1f)
+    }
+}
+
+/**
+ * A ring around the download arrow on the pill while files are coming in. A
+ * full ring that sweeps round when the sizes are not known yet.
+ */
+class RingDrawable(private val density: Float) : Drawable() {
+
+    /** See DownloadRing.fraction. */
+    var fraction: Float? = null
+        set(value) {
+            if (value != field) {
+                field = value
+                invalidateSelf()
+            }
+        }
+
+    /** Where the sweep is, for a ring with no size behind it. */
+    var spin: Float = 0f
+        set(value) {
+            field = value
+            if (fraction == -1f) invalidateSelf()
+        }
+
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeWidth = 2.2f * density
+    }
+    private val arc = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeWidth = 2.2f * density
+    }
+    private val oval = RectF()
+
+    fun setColors(trackColor: Int, arcColor: Int) {
+        track.color = trackColor
+        arc.color = arcColor
+        invalidateSelf()
+    }
+
+    override fun draw(canvas: Canvas) {
+        val f = fraction ?: return
+        val b = bounds
+        val r = 12.5f * density
+        val cx = b.exactCenterX()
+        val cy = b.exactCenterY()
+        oval.set(cx - r, cy - r, cx + r, cy + r)
+        canvas.drawOval(oval, track)
+        if (f < 0f) {
+            canvas.drawArc(oval, spin - 90f, 90f, false, arc)
+        } else {
+            canvas.drawArc(oval, -90f, 360f * f, false, arc)
+        }
+    }
+
+    override fun setAlpha(alpha: Int) {
+        arc.alpha = alpha
+    }
+
+    override fun setColorFilter(colorFilter: ColorFilter?) {
+        arc.colorFilter = colorFilter
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
+}

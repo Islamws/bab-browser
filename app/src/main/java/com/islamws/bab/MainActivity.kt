@@ -153,6 +153,42 @@ class MainActivity : AppCompatActivity() {
     private lateinit var arcPrev: ArcView
     private lateinit var arcNext: ArcView
     private lateinit var readLine: ReadLine
+    private lateinit var downloadRing: RingDrawable
+    private var navBottom = 0
+    private var stripColor: Int? = null
+    private val stripCheck = Runnable { checkBottomBar() }
+    private val ringReader = java.util.concurrent.Executors.newSingleThreadExecutor()
+    private var ringWatching = false
+    private var ringTicks = 0
+
+    /**
+     * The ring around the download arrow follows the queue while Bab is on
+     * screen: the database is read off the main thread every second, and an
+     * unsized download's sweep moves in between.
+     */
+    private val ringTick = object : Runnable {
+        override fun run() {
+            if (!ringWatching) return
+            if (ringTicks % 4 == 0) {
+                try {
+                    ringReader.execute {
+                        val running = try {
+                            db.jobs().filter { it.status == Jobs.RUNNING }.map { it.done to it.total }
+                        } catch (e: Throwable) {
+                            emptyList()
+                        }
+                        val fraction = DownloadRing.fraction(running)
+                        runOnUiThread { downloadRing.fraction = fraction }
+                    }
+                } catch (e: Throwable) {
+                    // A closed reader: nothing to follow.
+                }
+            }
+            ringTicks++
+            downloadRing.spin = (downloadRing.spin + 30f) % 360f
+            linkBadge.postDelayed(this, 250)
+        }
+    }
     private lateinit var addressWrap: LinearLayout
     private lateinit var addressInput: EditText
     private lateinit var addressCopy: ImageView
@@ -310,6 +346,12 @@ class MainActivity : AppCompatActivity() {
         // the narrowest phone: what is left of the width after the pill's
         // buttons, the arcs, the + and the margins.
         pillTitle.maxWidth = (resources.displayMetrics.widthPixels - dp(268)).coerceIn(dp(60), dp(200))
+        downloadRing = RingDrawable(resources.displayMetrics.density)
+        downloadRing.setColors(
+            (getColor(R.color.text_secondary) and 0x00FFFFFF) or 0x33000000,
+            getColor(R.color.accent)
+        )
+        linkBadge.background = downloadRing
         readLine = ReadLine(resources.displayMetrics.density)
         readLine.setColor(getColor(R.color.accent))
         pill.background = android.graphics.drawable.LayerDrawable(
@@ -561,7 +603,8 @@ class MainActivity : AppCompatActivity() {
     private fun applyInsets() {
         ViewCompat.setOnApplyWindowInsetsListener(findViewById(R.id.root)) { _, insets ->
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
-            webContainer.setPadding(0, bars.top, 0, 0)
+            navBottom = bars.bottom
+            webContainer.setPadding(0, bars.top, 0, if (stripColor != null) stripHeight() else 0)
             pullRefresh.setProgressViewOffset(false, bars.top - dp(40), bars.top + dp(36))
             bottomColumn.setPadding(dp(10), 0, dp(10), bars.bottom + dp(10))
             insets
@@ -569,6 +612,48 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
+
+    private fun stripHeight(): Int = dp(60) + navBottom
+
+    /** Asks the page, a moment after it settles, whether it keeps a toolbar at the bottom. */
+    private fun checkBottomBarSoon(delay: Long = 450) {
+        val strip = findViewById<View>(R.id.bottomStrip) ?: return
+        strip.removeCallbacks(stripCheck)
+        strip.postDelayed(stripCheck, delay)
+    }
+
+    private fun checkBottomBar() {
+        val web = currentTab()?.web ?: return
+        try {
+            web.evaluateJavascript(BottomStrip.JS) { result ->
+                if (web !== currentTab()?.web) return@evaluateJavascript
+                applyStrip(BottomStrip.parse(unwrapJsString(result)))
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "looking for the page's bottom bar", e)
+        }
+    }
+
+    /**
+     * A page with its own toolbar at the bottom (a chat box, a video app's
+     * tabs) gets a strip in its own colour under the pill, and the page is
+     * made shorter by that much, so its toolbar sits above the pill instead of
+     * under it. Every other page runs to the bottom of the screen as before.
+     */
+    private fun applyStrip(color: Int?) {
+        if (color == stripColor) return
+        stripColor = color
+        val strip = findViewById<View>(R.id.bottomStrip) ?: return
+        if (color == null) {
+            strip.visibility = View.GONE
+            webContainer.setPadding(0, webContainer.paddingTop, 0, 0)
+        } else {
+            strip.layoutParams = strip.layoutParams.apply { height = stripHeight() }
+            strip.setBackgroundColor(color)
+            strip.visibility = View.VISIBLE
+            webContainer.setPadding(0, webContainer.paddingTop, 0, stripHeight())
+        }
+    }
 
     private fun scanQr() {
         try {
@@ -902,7 +987,10 @@ class MainActivity : AppCompatActivity() {
         }
         web.setOnScrollChangeListener { _, _, y, _, oldY ->
             try {
-                if (web === currentTab()?.web) updateReadLine()
+                if (web === currentTab()?.web) {
+                    updateReadLine()
+                    checkBottomBarSoon()
+                }
                 if (y <= 0) showPill()
                 else if (y > oldY + dp(6)) hidePill()
                 else if (y < oldY - dp(6)) showPill()
@@ -982,6 +1070,8 @@ class MainActivity : AppCompatActivity() {
         webContainer.addView(tab.web)
         tab.web.requestFocus()
         updateChrome()
+        applyStrip(null)
+        checkBottomBarSoon(150)
     }
 
     private fun closeTab(index: Int) {
@@ -2588,6 +2678,17 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** A private tab runs in its own process, so it cannot touch his sessions. */
+    private fun openPrivateAt(url: String) {
+        try {
+            val intent = Intent(this, PrivateActivity::class.java)
+            intent.putExtra("url", url)
+            startActivity(intent)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "opening a link in a private tab", e)
+            toast("Bab could not open a private tab")
+        }
+    }
+
     private fun openPrivate(carryPage: Boolean = true) {
         try {
             val intent = Intent(this, PrivateActivity::class.java)
@@ -2647,7 +2748,7 @@ class MainActivity : AppCompatActivity() {
                 inReader = true
                 tab.web.loadDataWithBaseURL(
                     readerSource,
-                    WebScripts.readerPage(title, html, Prefs.readerSize),
+                    WebScripts.readerPage(title, html, Prefs.readerSize, ReaderLook.colours(Prefs.readerLook, Prefs.nightMode)),
                     "text/html",
                     "utf-8",
                     readerSource
@@ -3837,6 +3938,7 @@ class MainActivity : AppCompatActivity() {
             hideOnPage(view, url)
             collectLinks(view)
             checkDesktop(tab, view, url)
+            if (view === currentTab()?.web) checkBottomBarSoon()
             if (tab.icon == null) {
                 val siteHost = Urls.host(url)
                 if (siteHost.isNotEmpty()) {
@@ -4177,6 +4279,12 @@ class MainActivity : AppCompatActivity() {
         val host = Urls.host(url)
         val icon = Favicons.cached(this, host) ?: Favicons.letter(host, 48)
         sheet.rowWithIcon(Urls.pretty(url).take(60), host, icon) {}
+        if (url.startsWith("http")) {
+            sheet.rowIcon("Preview", "Look without leaving this page", R.drawable.ic_peek) {
+                sheet.dismiss()
+                peek(url)
+            }
+        }
         sheet.rowIcon("Open in this tab", null, R.drawable.ic_forward) { load(url) }
         sheet.rowIcon("Open in a new tab", null, R.drawable.ic_open_tab) { newTab(url) }
         sheet.rowIcon("Copy link address", null, R.drawable.ic_copy) { copy(url) }
@@ -4192,6 +4300,32 @@ class MainActivity : AppCompatActivity() {
         sheet.rowIcon("Share link", null, R.drawable.ic_share) { share(url) }
         sheet.rowIcon("Open in another app", null, R.drawable.ic_external) { openExternal(url) }
         sheet.show()
+    }
+
+    /** The link in a card over the page: see LinkPeek. */
+    private fun peek(url: String) {
+        try {
+            LinkPeek(
+                this,
+                agentFor(url),
+                { request, host -> peekBlocks(request, host) },
+                onOpen = { newTab(it) },
+                onPrivate = { openPrivateAt(it) },
+                onShare = { share(it) }
+            ).show(url)
+        } catch (e: Throwable) {
+            CrashLog.record(this, "previewing a link", e)
+            newTab(url)
+        }
+    }
+
+    /** The same shield the tabs have, for the preview card. Runs on a network thread. */
+    private fun peekBlocks(request: WebResourceRequest, host: String): Boolean {
+        if (!Prefs.adsEnabled || host.isEmpty()) return false
+        val url = request.url.toString()
+        if (sameSite(host, Urls.host(url))) return false
+        val engine = adsEngine()
+        return engine.size > 0 && !Prefs.adsOffFor(host) && engine.blocks(url, host, kindOf(request))
     }
 
     private fun clipboard(): String {
@@ -4285,6 +4419,10 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (!ringWatching) {
+            ringWatching = true
+            linkBadge.post(ringTick)
+        }
         backdrop.refresh()
         // The sign-in switch changes the name Bab sends, and it is read again
         // here so the switch works the moment he comes back from Settings
@@ -4385,6 +4523,8 @@ class MainActivity : AppCompatActivity() {
 
     override fun onPause() {
         super.onPause()
+        ringWatching = false
+        linkBadge.removeCallbacks(ringTick)
         dismissPrompt()
         Prefs.lastTabs = tabs.joinToString("\n") { it.web.url ?: it.url }.trim()
         // The running total is written down here rather than on every stopped

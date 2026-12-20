@@ -191,6 +191,11 @@ object Prefs {
         set(value) = sp.edit().putInt("clock_style", value.coerceIn(0, 3)).apply()
 
     /** False means a 12 hour clock, which is what he asked for. */
+    /** The clock in the colours of the sky at this hour, rather than the fixed sunset. */
+    var clockSky: Boolean
+        get() = sp.getBoolean("clock_sky", true)
+        set(value) = sp.edit().putBoolean("clock_sky", value).apply()
+
     var clock24: Boolean
         get() = sp.getBoolean("clock_24", false)
         set(value) = sp.edit().putBoolean("clock_24", value).apply()
@@ -219,6 +224,11 @@ object Prefs {
     var tabStyle: Int
         get() = sp.getInt("tab_style", TabStyles.CHIP)
         set(value) = sp.edit().putInt("tab_style", value).apply()
+
+    /** How the reader looks; see ReaderLook. */
+    var readerLook: Int
+        get() = sp.getInt("reader_look", ReaderLook.FOLLOW)
+        set(value) = sp.edit().putInt("reader_look", ReaderLook.clamp(value)).apply()
 
     var readerSize: Int
         get() = sp.getInt("reader_size", 18)
