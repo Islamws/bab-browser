@@ -142,10 +142,12 @@ class Cosmetic {
         return """
             (function () {
               if (document.getElementById('__babHideSite')) { return; }
+              var root = document.head || document.documentElement;
+              if (!root) { return; }
               var style = document.createElement('style');
               style.id = '__babHideSite';
               style.textContent = ${JSONObject.quote(css)};
-              (document.head || document.documentElement).appendChild(style);
+              root.appendChild(style);
             })();
         """.trimIndent()
     }

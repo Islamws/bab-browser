@@ -221,6 +221,10 @@ class MainActivity : AppCompatActivity() {
         var shieldKey: String? = null
         /** Dark pages, put on before the page draws anything, so nothing flashes white. */
         var darkScript: ScriptHandler? = null
+
+        /** The desktop width, put in before the page's own scripts run. */
+        var desktopScript: ScriptHandler? = null
+        var desktopOn: Boolean = false
         var darkOn: Boolean? = null
         /** Whether his last tap on this page was on a real link, and when. */
         @Volatile var tapOnLink: Boolean = false
@@ -1016,6 +1020,7 @@ class MainActivity : AppCompatActivity() {
             web.settings.useWideViewPort = true
             web.settings.loadWithOverviewMode = true
         }
+        tabOf(web)?.let { refreshDesktop(it, url) }
     }
 
     private fun desktopHere(url: String?): Boolean {
@@ -2659,6 +2664,33 @@ class MainActivity : AppCompatActivity() {
             tab.darkScript = WebViewCompat.addDocumentStartJavaScript(tab.web, WebScripts.DARK_JS, setOf("*"))
         } catch (e: Throwable) {
             CrashLog.record(this, "putting the dark pages on at the start", e)
+        }
+    }
+
+    /**
+     * The desktop width from the very first line of the page.
+     *
+     * Put in after the page had already started, a desktop page began laying
+     * itself out at phone width with a desktop name in front of it, a state no
+     * laptop ever shows it, and a page that reads its own width while it boots
+     * can take a path it has no layout for. The width now goes in before the
+     * page's own scripts run, and the script itself survives a document that
+     * has no root yet instead of throwing.
+     */
+    private fun refreshDesktop(tab: Tab, url: String?) {
+        val on = desktopHere(url)
+        if (tab.desktopOn == on) return
+        tab.desktopOn = on
+        try {
+            tab.desktopScript?.remove()
+            tab.desktopScript = null
+            if (!on) return
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+            tab.desktopScript = WebViewCompat.addDocumentStartJavaScript(
+                tab.web, WebScripts.DESKTOP_JS, setOf("*")
+            )
+        } catch (e: Throwable) {
+            CrashLog.record(this, "putting the desktop width on at the start", e)
         }
     }
 

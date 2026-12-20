@@ -297,13 +297,27 @@ object WebScripts {
     val DESKTOP_JS: String = """
         (function () {
           var width = 'width=1280';
-          var meta = document.querySelector('meta[name=viewport]');
-          if (!meta) {
-            meta = document.createElement('meta');
-            meta.setAttribute('name', 'viewport');
-            (document.head || document.documentElement).appendChild(meta);
+          function put() {
+            try {
+              var root = document.head || document.documentElement;
+              if (!root) { return false; }
+              var meta = document.querySelector('meta[name=viewport]');
+              if (!meta) {
+                meta = document.createElement('meta');
+                meta.setAttribute('name', 'viewport');
+                root.appendChild(meta);
+              }
+              if (meta.getAttribute('content') !== width) { meta.setAttribute('content', width); }
+              return true;
+            } catch (e) { return false; }
           }
-          if (meta.getAttribute('content') !== width) { meta.setAttribute('content', width); }
+          if (!put()) {
+            try {
+              var watch = new MutationObserver(function () { if (put()) { watch.disconnect(); } });
+              watch.observe(document, { childList: true, subtree: true });
+            } catch (e) {}
+          }
+          if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', put); }
         })();
     """.trimIndent()
 
