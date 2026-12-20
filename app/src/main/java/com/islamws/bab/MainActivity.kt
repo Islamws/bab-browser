@@ -2685,9 +2685,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** A popup or a jump the shield stopped, remembered so he can still open it. */
-    private fun notePopupStopped(target: String) {
+    private fun notePopupStopped(target: String, why: String = "Bab stopped a popup") {
         popupsStopped++
         lastStoppedPopup = target
+        // Said out loud as well as counted: a stopped window that says nothing
+        // reads as a tap that did nothing.
+        toast(why)
         refreshChromeSoon()
     }
 
@@ -3608,35 +3611,19 @@ class MainActivity : AppCompatActivity() {
                     val tab = tabOf(view)
                     if (tab != null && tab.links.add(url)) refreshChromeSoon()
                 }
-                // A tap on a release asset redirects to another host and comes
-                // back as a file with no ending in its address. The response is
-                // the only thing that says so, so it is asked before the page
-                // swallows the tap.
-                if (request.isForMainFrame && (FileNav.mayProbe(url, host) || FileNav.looksLikeFile(url))) {
-                    // Nothing here may touch the WebView: the agent is the one
-                    // this page was loaded with, kept when it was chosen.
-                    val agent = mobileUa
-                    val cookies = try {
-                        CookieManager.getInstance().getCookie(url)
-                    } catch (e: Throwable) {
-                        null
-                    }
-                    // One request, as a browser makes it: the answer that says
-                    // "file" is held open and the downloader reads its bytes,
-                    // because some links answer only the first time they are
-                    // asked for.
-                    val referer = request.requestHeaders?.entries
-                        ?.firstOrNull { it.key.equals("Referer", ignoreCase = true) }?.value
-                    val live = Handoff.open(url, agent, cookies, referer)
-                    if (live != null && FileNav.isFileResponse(live.mime, live.disposition)) {
-                        Handoff.keep(live)
-                        runOnUiThread {
-                            askDownload(url, agent, live.disposition, live.mime, live.size, startedByTap = true)
-                        }
-                    }
-                    // A page after all: the WebView asks for it itself.
-                    live?.connection?.disconnect()
-                }
+                // Nothing is fetched here on his behalf. A page used to be asked
+                // for a second time before the WebView was allowed to ask, so a
+                // release asset that redirects and answers with a disposition
+                // could be caught. It cost far more than it gave: the request
+                // stood between his tap and the page for up to thirty-five
+                // seconds, and on a host that answers once (a free forum, a
+                // one-time link, anything counting requests) the second request
+                // was refused, so the site never opened at all.
+                //
+                // The response still says it is a file when the WebView asks for
+                // it, and that is what the tab's download listener is for: it
+                // fires for exactly those answers, with the disposition and the
+                // type, and the download question follows.
             } catch (e: Throwable) {
                 // Sniffing must never get in the way of a page loading.
             }
@@ -3699,6 +3686,12 @@ class MainActivity : AppCompatActivity() {
                             } else {
                                 newTab(target)
                             }
+                        } else if (target.startsWith("http")) {
+                            // The page opened this by itself, with no tap behind
+                            // it. It is not opened, and he is told, because a
+                            // window that vanishes in silence reads as a broken
+                            // link.
+                            notePopupStopped(target, "Bab stopped a popup the page opened by itself")
                         }
                         seen.destroy()
                         return true
@@ -4026,8 +4019,7 @@ class MainActivity : AppCompatActivity() {
         val target = Urls.host(url)
         if (sameSite(host, target)) return false
         if (!adsEngine().blocksPopup(url, host)) return false
-        notePopupStopped(url)
-        toast("Bab stopped a jump to an ad site")
+        notePopupStopped(url, "Bab stopped a jump to an ad site")
         return true
     }
 
