@@ -177,6 +177,10 @@ class MainActivity : AppCompatActivity() {
     /** Popups and jumps to ad sites the shield stopped on this page. */
     @Volatile private var popupsStopped = 0
     @Volatile private var popupToldHere = false
+
+    /** The card about a page that drew nothing, and the sites it has been shown for. */
+    private var blankCard: Panel.Sheet? = null
+    private val blankTold = HashSet<String>()
     @Volatile private var lastStoppedPopup: String? = null
     private var shieldScriptKey: String? = null
     private var shieldScriptCode: String? = null
@@ -903,6 +907,7 @@ class MainActivity : AppCompatActivity() {
     private fun selectTab(index: Int) {
         if (index < 0 || index >= tabs.size) return
         dismissPrompt()
+        dismissBlankCard()
         // The page he is leaving is remembered before it is taken away.
         tabs.getOrNull(current)?.takeIf { it !== tabs.getOrNull(index) }?.let { rememberPreview(it) }
         current = index
@@ -3031,6 +3036,94 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * A page that loaded and drew nothing is said out loud, once per site, and
+     * only after it has had time to draw: a page that fills itself in after a
+     * second is a slow page, not a blank one.
+     */
+    private fun checkBlankPage(view: WebView, url: String?) {
+        if (url.isNullOrBlank() || !url.startsWith("http")) return
+        val tab = tabOf(view) ?: return
+        if (tab.showingError) return
+        if (view !== currentTab()?.web) return
+        val host = Urls.host(url)
+        if (host.isEmpty() || blankTold.contains(host)) return
+        view.postDelayed({
+            try {
+                if (view.url == url && !tab.showingError) measureBlankPage(view, url, tab, host)
+            } catch (e: Throwable) {
+                // A page that cannot be measured is a page Bab says nothing about.
+            }
+        }, 3000)
+    }
+
+    /** Asks the page what it is made of, and says so when the answer is nothing. */
+    private fun measureBlankPage(view: WebView, url: String, tab: Tab, host: String) {
+        view.evaluateJavascript(BlankPage.MEASURE_JS) { result ->
+            try {
+                val clean = unwrapJsString(result) ?: return@evaluateJavascript
+                val parts = clean.split("|")
+                if (parts.size != 4) return@evaluateJavascript
+                val scripts = parts[0].trim().toIntOrNull() ?: return@evaluateJavascript
+                val text = parts[1].trim().toIntOrNull() ?: return@evaluateJavascript
+                val media = parts[2].trim().toIntOrNull() ?: return@evaluateJavascript
+                val elements = parts[3].trim().toIntOrNull() ?: return@evaluateJavascript
+                if (!BlankPage.looksBlank(scripts, text, media, elements)) return@evaluateJavascript
+                if (view.url != url || view !== currentTab()?.web) return@evaluateJavascript
+                if (tab.showingError) return@evaluateJavascript
+                // A card on top of a question he is already being asked is
+                // noise; the next page gets its own turn.
+                if (prompt != null) return@evaluateJavascript
+                blankTold.add(host)
+                showBlankCard(url)
+            } catch (e: Throwable) {
+                // A page that cannot be measured is a page Bab says nothing about.
+            }
+        }
+    }
+
+    /** The card itself: what happened, and the two things worth doing about it. */
+    private fun showBlankCard(url: String) {
+        try {
+            blankCard?.dismiss()
+            val sheet = Panel.sheet(this)
+            sheet.title("This page shows nothing")
+            sheet.row(
+                "It loaded, but the site drew nothing.",
+                sub = "Some sites refuse to run inside an app's own browser."
+            ) {}
+            sheet.action("Open it in Chrome") {
+                blankCard = null
+                sheet.dismiss()
+                openInBrowser(url)
+            }
+            sheet.action("Try again") {
+                blankCard = null
+                sheet.dismiss()
+                currentTab()?.web?.reload()
+            }
+            sheet.action("Not now") {
+                blankCard = null
+                sheet.dismiss()
+            }
+            blankCard = sheet
+            sheet.show()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "saying a page drew nothing", e)
+        }
+    }
+
+    /** A card about the page he has left has nothing left to say. */
+    private fun dismissBlankCard() {
+        val open = blankCard ?: return
+        blankCard = null
+        try {
+            open.dismiss()
+        } catch (e: Throwable) {
+            // Already gone.
+        }
+    }
+
     /** Nothing left asking about a page he has already moved on from. */
     private fun dismissPrompt() {
         val open = prompt ?: return
@@ -3489,6 +3582,7 @@ class MainActivity : AppCompatActivity() {
             // is what was stopped on the page he is looking at, nothing older.
             blockedHere = 0
             popupToldHere = false
+            if (view === currentTab()?.web) dismissBlankCard()
             pageHost = Urls.host(url)
             if (url != null && !restoringTabs && !Prefs.googleInside && GoogleSignIn.isSignIn(url)) {
                 // A redirect, a meta refresh or a script can land here without a
@@ -3587,6 +3681,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+                checkBlankPage(view, url)
             } catch (e: Throwable) {
                 // Nothing on a finished page may crash the browser.
             }
