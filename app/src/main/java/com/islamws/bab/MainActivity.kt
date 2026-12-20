@@ -149,6 +149,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var linkBadge: ImageView
     private lateinit var siteIcon: ImageView
     private lateinit var pill: LinearLayout
+    private lateinit var pillRow: LinearLayout
+    private lateinit var arcPrev: ArcView
+    private lateinit var arcNext: ArcView
+    private lateinit var readLine: ReadLine
     private lateinit var addressWrap: LinearLayout
     private lateinit var addressInput: EditText
     private lateinit var addressCopy: ImageView
@@ -298,6 +302,19 @@ class MainActivity : AppCompatActivity() {
         linkBadge = findViewById(R.id.linkBadge)
         siteIcon = findViewById(R.id.siteIcon)
         pill = findViewById(R.id.pill)
+        pillRow = findViewById(R.id.pillRow)
+        arcPrev = findViewById(R.id.arcPrev)
+        arcNext = findViewById(R.id.arcNext)
+        arcNext.left = false
+        // The arcs and the + take room from the title, so the row still fits
+        // the narrowest phone: what is left of the width after the pill's
+        // buttons, the arcs, the + and the margins.
+        pillTitle.maxWidth = (resources.displayMetrics.widthPixels - dp(268)).coerceIn(dp(60), dp(200))
+        readLine = ReadLine(resources.displayMetrics.density)
+        readLine.setColor(getColor(R.color.accent))
+        pill.background = android.graphics.drawable.LayerDrawable(
+            arrayOf(pill.background, readLine)
+        )
         addressWrap = findViewById(R.id.addressWrap)
         addressInput = findViewById(R.id.addressInput)
         addressCopy = findViewById(R.id.addressCopy)
@@ -618,6 +635,16 @@ class MainActivity : AppCompatActivity() {
         }
         pill.setOnClickListener { openAddress() }
 
+        // The round + beside the pill: a new tab, or a private one on a hold.
+        findViewById<View>(R.id.newTabButton).setOnClickListener { newTab(null) }
+        findViewById<View>(R.id.newTabButton).setOnLongClickListener {
+            openPrivate(carryPage = false)
+            true
+        }
+        // The arcs either side go to the tab they point at.
+        arcPrev.setOnClickListener { if (current > 0) selectTab(current - 1) }
+        arcNext.setOnClickListener { if (current < tabs.size - 1) selectTab(current + 1) }
+
         // Swiping the pill moves between tabs. This detector only watches the
         // finger: the listener always returns false, so the tap above still
         // lands at once and nothing waits on a gesture to finish.
@@ -697,6 +724,38 @@ class MainActivity : AppCompatActivity() {
         linkBadge.contentDescription = Arrow.WHAT_IT_IS
         linkBadge.setColorFilter(getColor(Arrow.tintRes(tab.links.isNotEmpty())))
         pillTitle.contentDescription = if (tab.title.isEmpty()) host else tab.title
+        updateArcs()
+        updateReadLine()
+    }
+
+    /** The "( )" either side of the pill: shown when a tab is that way, in its colour. */
+    private fun updateArcs() {
+        try {
+            val (before, after) = Neighbors.of(current, tabs.size)
+            paintArc(arcPrev, before?.let { tabs.getOrNull(it) })
+            paintArc(arcNext, after?.let { tabs.getOrNull(it) })
+        } catch (e: Throwable) {
+            CrashLog.record(this, "drawing the tab arcs", e)
+        }
+    }
+
+    private fun paintArc(arc: ArcView, tab: Tab?) {
+        if (tab == null) {
+            arc.visibility = View.INVISIBLE
+            return
+        }
+        val host = Urls.host(tab.web.url ?: tab.url)
+        val icon = tab.icon ?: if (host.isEmpty()) null else Favicons.cached(this, host)
+        arc.setColor(TabTint.of(icon) ?: getColor(R.color.text_secondary))
+        arc.contentDescription = (if (arc === arcPrev) "Previous tab: " else "Next tab: ") +
+            (tab.title.ifEmpty { host.ifEmpty { "new tab" } })
+        arc.visibility = View.VISIBLE
+    }
+
+    /** The line along the pill that shows how far down the page he is. */
+    private fun updateReadLine() {
+        val web = currentTab()?.web as? BabWebView
+        readLine.fraction = web?.readFraction() ?: 0f
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -843,6 +902,7 @@ class MainActivity : AppCompatActivity() {
         }
         web.setOnScrollChangeListener { _, _, y, _, oldY ->
             try {
+                if (web === currentTab()?.web) updateReadLine()
                 if (y <= 0) showPill()
                 else if (y > oldY + dp(6)) hidePill()
                 else if (y < oldY - dp(6)) showPill()
@@ -1077,7 +1137,7 @@ class MainActivity : AppCompatActivity() {
         if (!addressReveal.start()) return
         val raw = tab.web.url ?: ""
         val shown = if (raw == "about:blank") "" else raw
-        pill.visibility = View.GONE
+        pillRow.visibility = View.GONE
         findWrap.visibility = View.GONE
         suggestions.visibility = View.GONE
         addressWrap.visibility = View.VISIBLE
@@ -1175,7 +1235,7 @@ class MainActivity : AppCompatActivity() {
             // Nothing to put back.
         }
         addressWrap.visibility = View.GONE
-        pill.visibility = View.VISIBLE
+        pillRow.visibility = View.VISIBLE
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         imm.hideSoftInputFromWindow(addressInput.windowToken, 0)
         window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE)
@@ -1559,8 +1619,8 @@ class MainActivity : AppCompatActivity() {
         if (pillHidden) return
         pillHidden = true
         try {
-            pill.animate()
-                .translationY(pill.height + dp(24).toFloat())
+            pillRow.animate()
+                .translationY(pillRow.height + dp(24).toFloat())
                 .alpha(0f)
                 .setDuration(180)
                 .start()
@@ -1573,7 +1633,7 @@ class MainActivity : AppCompatActivity() {
         if (!pillHidden) return
         pillHidden = false
         try {
-            pill.animate().translationY(0f).alpha(1f).setDuration(180).start()
+            pillRow.animate().translationY(0f).alpha(1f).setDuration(180).start()
         } catch (e: Throwable) {
             // Leave it where it is.
         }
@@ -2528,10 +2588,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** A private tab runs in its own process, so it cannot touch his sessions. */
-    private fun openPrivate() {
+    private fun openPrivate(carryPage: Boolean = true) {
         try {
             val intent = Intent(this, PrivateActivity::class.java)
-            currentTab()?.web?.url?.takeIf { it.startsWith("http") }?.let { intent.putExtra("url", it) }
+            if (carryPage) {
+                currentTab()?.web?.url?.takeIf { it.startsWith("http") }?.let { intent.putExtra("url", it) }
+            }
             startActivity(intent)
         } catch (e: Throwable) {
             CrashLog.record(this, "opening a private tab", e)
