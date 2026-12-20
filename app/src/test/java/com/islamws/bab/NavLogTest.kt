@@ -61,4 +61,11 @@ class NavLogTest {
         assertTrue(!step.host.contains("secret"))
         assertEquals("www.google.com", step.host)
     }
+
+    @Test
+    fun aPrivateTabKeepsNothing() {
+        assertTrue(NavLog.keepsNothing("com.islamws.bab:private"))
+        assertTrue(!NavLog.keepsNothing("com.islamws.bab"))
+        assertTrue(!NavLog.keepsNothing(null))
+    }
 }

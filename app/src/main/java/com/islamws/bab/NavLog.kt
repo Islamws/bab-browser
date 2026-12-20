@@ -26,7 +26,30 @@ object NavLog {
 
     private val steps = ArrayList<Step>()
 
+    /**
+     * A private tab runs in its own process (PrivateActivity is declared with
+     * android:process=":private"), so the whole record can be turned off by
+     * asking which process this is. Nothing from a private tab is kept, not
+     * even in memory: the private process holds an empty record for its life.
+     */
+    internal fun keepsNothing(processName: String?): Boolean =
+        processName != null && processName.endsWith(":private")
+
+    private fun privateProcess(): Boolean {
+        val name = try {
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                android.app.Application.getProcessName()
+            } else {
+                null
+            }
+        } catch (e: Throwable) {
+            null
+        }
+        return keepsNothing(name)
+    }
+
     fun record(url: String, what: String, why: String) {
+        if (privateProcess()) return
         val site = siteOf(url)
         if (site.isEmpty()) return
         synchronized(steps) {
