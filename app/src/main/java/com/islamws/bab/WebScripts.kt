@@ -297,17 +297,34 @@ object WebScripts {
     val DESKTOP_JS: String = """
         (function () {
           var WIDTH = 'width=1280';
+          // The width is the desktop mode. Almost every page declares its own
+          // phone width (width=device-width), and a page left with that lays
+          // itself out as a phone whatever the name says: the mode reloaded the
+          // page and it came back exactly as before. So the page's own viewport
+          // is answered with the desktop width as the parser meets it, before
+          // the first layout, and only while the document is still loading.
+          function isViewport(node) {
+            return node && node.nodeType === 1 && node.tagName === 'META' &&
+              String(node.getAttribute('name') || '').toLowerCase() === 'viewport';
+          }
+          function claim(meta) {
+            try { if (meta.getAttribute('content') !== WIDTH) { meta.setAttribute('content', WIDTH); } } catch (e) {}
+          }
+          function claimAll() {
+            var found = false;
+            try {
+              var metas = document.getElementsByTagName('meta');
+              for (var i = 0; i < metas.length; i++) {
+                if (isViewport(metas[i])) { claim(metas[i]); found = true; }
+              }
+            } catch (e) {}
+            return found;
+          }
           function put() {
             try {
-              if (document.getElementById('__babDesktop')) { return true; }
+              if (claimAll()) { return true; }
               var root = document.head || document.documentElement;
               if (!root) { return false; }
-              // A page that declared its own width knows what it wants. The
-              // width is set once, before the page's own scripts run, and it is
-              // never rewritten after that: rewriting it under a page that has
-              // already laid itself out is what made a page come back and
-              // reload instead of opening.
-              if (document.querySelector('meta[name=viewport]')) { return true; }
               var meta = document.createElement('meta');
               meta.id = '__babDesktop';
               meta.setAttribute('name', 'viewport');
@@ -316,12 +333,27 @@ object WebScripts {
               return true;
             } catch (e) { return false; }
           }
-          if (!put()) {
-            try {
-              var watch = new MutationObserver(function () { if (put()) { watch.disconnect(); } });
-              watch.observe(document, { childList: true, subtree: true });
-            } catch (e) {}
-          }
+          put();
+          try {
+            var watch = new MutationObserver(function (records) {
+              for (var r = 0; r < records.length; r++) {
+                var rec = records[r];
+                if (rec.type === 'attributes') { if (isViewport(rec.target)) { claim(rec.target); } continue; }
+                for (var n = 0; n < rec.addedNodes.length; n++) {
+                  var node = rec.addedNodes[n];
+                  if (isViewport(node)) { claim(node); }
+                }
+              }
+              if (!document.getElementById('__babDesktop')) { put(); }
+            });
+            watch.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ['content', 'name'] });
+            var done = function () { put(); watch.disconnect(); };
+            if (document.readyState === 'loading') {
+              document.addEventListener('DOMContentLoaded', done);
+            } else {
+              done();
+            }
+          } catch (e) {}
         })();
     """.trimIndent()
 
