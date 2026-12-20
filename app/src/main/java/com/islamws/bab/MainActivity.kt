@@ -3693,8 +3693,10 @@ class MainActivity : AppCompatActivity() {
                         Playback.popup(target, isUserGesture)
                         if (isUserGesture && target.startsWith("http")) {
                             if (popupIsAd(view, target)) {
+                                NavLog.record(target, "stopped", popupWhy(view, target))
                                 notePopupStopped(target)
                             } else {
+                                NavLog.record(target, "opened", "a window he tapped")
                                 newTab(target)
                             }
                         } else if (target.startsWith("http")) {
@@ -3702,6 +3704,7 @@ class MainActivity : AppCompatActivity() {
                             // it. It is not opened, and he is told, because a
                             // window that vanishes in silence reads as a broken
                             // link.
+                            NavLog.record(target, "stopped", "a window with no tap behind it")
                             notePopupStopped(target, "Bab stopped a popup the page opened by itself")
                         }
                         seen.destroy()
@@ -4002,20 +4005,35 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * True when a window the page wants to open is an ad: the lists name its
-     * site, or, with the popup guard on, it goes to another site and his last
-     * tap was not on a link (the "tap anywhere" popups of streaming sites).
+     * True when a window the page wants to open is the page's own and not his.
+     *
+     * A window within a few seconds of a touch anywhere on the page is his, and
+     * is never stopped. Without a touch behind it, the lists name its site or,
+     * with the popup guard on, it goes to another site and it is the "tap
+     * anywhere" popups of streaming sites that this exists for.
      */
     private fun popupIsAd(view: WebView, target: String): Boolean {
         val tab = tabOf(view) ?: return false
+        // A window that follows a touch anywhere on the page is his, whatever
+        // the hit test made of the touch and whatever the lists say: a tap is a
+        // tap, and a result that opens in its own window is still the result he
+        // asked for. Swallowing one is how a search result stopped opening.
+        if (Popups.isHis(System.currentTimeMillis() - tab.tapAt)) return false
         val host = Urls.host(tab.web.url ?: tab.url)
         if (!shieldOn(host)) return false
         val targetHost = Urls.host(target)
         if (sameSite(host, targetHost)) return false
         if (adsEngine().blocksPopup(target, host)) return true
-        if (!Prefs.popupGuard) return false
-        val recentLinkTap = tab.tapOnLink && System.currentTimeMillis() - tab.tapAt < 3000
-        return !recentLinkTap
+        // No touch behind it: the guard is the only thing left that can stop it.
+        return Prefs.popupGuard
+    }
+
+    /** Why a window was stopped: the lists named its site, or no touch was behind it. */
+    private fun popupWhy(view: WebView, target: String): String {
+        val tab = tabOf(view)
+        val host = Urls.host(tab?.web?.url ?: tab?.url)
+        return if (adsEngine().blocksPopup(target, host)) "a window on the lists"
+        else "a window with no tap behind it"
     }
 
     /** Stops the whole tab being sent to an advertising site. */
