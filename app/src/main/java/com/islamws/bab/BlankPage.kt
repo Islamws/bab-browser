@@ -29,7 +29,7 @@ object BlankPage {
      * a page's own script could not care less about the format and the app only
      * has to split a string.
      */
-    const val MEASURE_JS: String = """
+    val MEASURE_JS: String = """
         (function () {
           try {
             var b = document.body;
