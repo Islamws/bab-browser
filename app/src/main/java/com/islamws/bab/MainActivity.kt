@@ -755,6 +755,11 @@ class MainActivity : AppCompatActivity() {
         // A tap on the page is what makes a download his. The page can start one
         // by itself on every load, and that must not put a card in front of him.
         web.setOnTouchListener { _, event ->
+            if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                // Stamped on the way down too: a desktop page opens its result
+                // from a mousedown, which happens before the finger lifts.
+                tab.tapAt = System.currentTimeMillis()
+            }
             if (event.actionMasked == MotionEvent.ACTION_DOWN ||
                 event.actionMasked == MotionEvent.ACTION_UP
             ) {
@@ -3691,21 +3696,31 @@ class MainActivity : AppCompatActivity() {
                     ): Boolean {
                         val target = request.url.toString()
                         Playback.popup(target, isUserGesture)
-                        if (isUserGesture && target.startsWith("http")) {
-                            if (popupIsAd(view, target)) {
-                                NavLog.record(target, "stopped", popupWhy(view, target))
-                                notePopupStopped(target)
-                            } else {
+                        if (target.startsWith("http")) {
+                            // The touch decides, not the WebView's gesture flag.
+                            // A desktop page opens its result on the way down,
+                            // before the finger lifts, and a page that opens its
+                            // window a moment after the touch loses the flag
+                            // altogether. A window inside the tap window is his
+                            // either way; a window with no touch behind it is
+                            // the page's own and the guard still decides.
+                            val opener = tabOf(view)
+                            val his = opener != null &&
+                                Popups.isHis(System.currentTimeMillis() - opener.tapAt)
+                            if (his) {
                                 NavLog.record(target, "opened", "a window he tapped")
                                 newTab(target)
+                            } else if (isUserGesture && !popupIsAd(view, target)) {
+                                NavLog.record(target, "opened", "a window the page asked for")
+                                newTab(target)
+                            } else {
+                                NavLog.record(target, "stopped", popupWhy(view, target))
+                                notePopupStopped(
+                                    target,
+                                    if (isUserGesture) "Bab stopped a popup"
+                                    else "Bab stopped a popup the page opened by itself"
+                                )
                             }
-                        } else if (target.startsWith("http")) {
-                            // The page opened this by itself, with no tap behind
-                            // it. It is not opened, and he is told, because a
-                            // window that vanishes in silence reads as a broken
-                            // link.
-                            NavLog.record(target, "stopped", "a window with no tap behind it")
-                            notePopupStopped(target, "Bab stopped a popup the page opened by itself")
                         }
                         seen.destroy()
                         return true
@@ -4005,20 +4020,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * True when a window the page wants to open is the page's own and not his.
+     * True when a window with no touch behind it is the page's own.
      *
-     * A window within a few seconds of a touch anywhere on the page is his, and
-     * is never stopped. Without a touch behind it, the lists name its site or,
-     * with the popup guard on, it goes to another site and it is the "tap
-     * anywhere" popups of streaming sites that this exists for.
+     * The touch is tested by the caller, so this only ever sees a window that
+     * came with no touch on the page at all. The lists name its site, or, with
+     * the popup guard on, it goes to another site: the "tap anywhere" popups of
+     * streaming sites are what this exists for.
      */
     private fun popupIsAd(view: WebView, target: String): Boolean {
         val tab = tabOf(view) ?: return false
-        // A window that follows a touch anywhere on the page is his, whatever
-        // the hit test made of the touch and whatever the lists say: a tap is a
-        // tap, and a result that opens in its own window is still the result he
-        // asked for. Swallowing one is how a search result stopped opening.
-        if (Popups.isHis(System.currentTimeMillis() - tab.tapAt)) return false
         val host = Urls.host(tab.web.url ?: tab.url)
         if (!shieldOn(host)) return false
         val targetHost = Urls.host(target)
