@@ -1154,7 +1154,8 @@ class MainActivity : AppCompatActivity() {
                 bookmarked = url.isNotEmpty() && url != "about:blank" && db.isBookmarked(url),
                 pinned = tab.pinned,
                 desktop = host.isNotEmpty() && db.isDesktop(host),
-                reader = inReader
+                reader = inReader,
+                sendTo = SendApp.pickedName(this)
             )
             QuickPanel.show(this, state) { action -> quickAction(action) }
         } catch (e: Throwable) {
@@ -1215,6 +1216,9 @@ class MainActivity : AppCompatActivity() {
             QuickPanel.EXTENSIONS -> showPageExtensions()
             QuickPanel.SCAN_QR -> scanQr()
             QuickPanel.SEND_APP -> if (url.isEmpty()) toast("Nothing to send yet.") else SendApp.send(this, url)
+            // The same card can change where links go, with "ask me every time"
+            // in it, so a wrong destination is never more than one tap away.
+            QuickPanel.SEND_APP_CHANGE -> SendApp.pick(this, onChange = {})
         }
     }
 

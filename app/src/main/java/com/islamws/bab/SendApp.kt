@@ -61,6 +61,10 @@ object SendApp {
         if (component != null) {
             try {
                 activity.startActivity(intentFor(url, component))
+                // Where it went, said out loud: a wrong destination is then
+                // visible at the moment it goes wrong, not after it has landed.
+                val name = pickedName(activity)
+                toast(activity, if (name != null) "Sent to " + name else "Sent")
                 return
             } catch (e: Throwable) {
                 Prefs.sendApp = null
@@ -72,15 +76,22 @@ object SendApp {
     private fun start(activity: Activity, url: String, target: Target) {
         try {
             activity.startActivity(intentFor(url, target.component))
+            toast(activity, "Sent to " + target.label)
         } catch (e: Throwable) {
-            android.widget.Toast.makeText(activity, target.label + " could not take the link", android.widget.Toast.LENGTH_SHORT).show()
+            toast(activity, target.label + " could not take the link")
         }
+    }
+
+    private fun toast(activity: Activity, text: String) {
+        android.widget.Toast.makeText(activity, text, android.widget.Toast.LENGTH_SHORT).show()
     }
 
     /** The list of apps to send to. The one he taps is remembered. */
     fun pick(activity: Activity, afterPick: ((Target) -> Unit)? = null, onChange: () -> Unit = {}) {
         val all = targets(activity)
-        val sheet = Panel.sheet(activity).title("Send links to")
+        // Reached from the send control it is a question about this link; from
+        // Settings it is about every link, and says so.
+        val sheet = Panel.sheet(activity).title(if (afterPick != null) "Send this link to…" else "Send links to")
         if (all.isEmpty()) {
             sheet.row("No app on this phone takes a shared link")
         }

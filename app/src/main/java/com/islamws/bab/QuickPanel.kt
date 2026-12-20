@@ -49,6 +49,7 @@ object QuickPanel {
     const val OPEN_APP = "open_app"
     const val EXTENSIONS = "extensions"
     const val SEND_APP = "send_app"
+    const val SEND_APP_CHANGE = "send_app_change"
     const val SCAN_QR = "scan_qr"
 
     /** The text size Settings offers, in percent, from one end to the other. */
@@ -61,11 +62,19 @@ object QuickPanel {
         val bookmarked: Boolean,
         val pinned: Boolean,
         val desktop: Boolean,
-        val reader: Boolean
+        val reader: Boolean,
+        /** The app a link is sent to, when he has picked one. */
+        val sendTo: String? = null
     )
 
     /** One shortcut: what it says, its icon, and whether it is switched on. */
     class Item(val key: String, val label: String, val icon: Int, val on: Boolean)
+
+    /** What the send tile says: the app it goes to, or that it will ask. */
+    fun sendLabel(state: State): String {
+        val app = state.sendTo?.trim().orEmpty()
+        return if (app.isEmpty()) "Send to app" else app
+    }
 
     /** The shortcuts in his order. */
     fun items(state: State): List<Item> = listOf(
@@ -90,9 +99,26 @@ object QuickPanel {
         Item(EDIT, "Edit", R.drawable.ic_edit, false),
         Item(OPEN_APP, "Open in app", R.drawable.ic_external, false),
         Item(EXTENSIONS, "Extensions", R.drawable.ic_extension, false),
-        Item(SEND_APP, "Send to app", R.drawable.ic_send, false),
+        Item(SEND_APP, sendLabel(state), R.drawable.ic_send, false),
         Item(SCAN_QR, "Scan QR", R.drawable.ic_qr, false)
     )
+
+    /**
+     * The shortcuts, with one more when a link already goes to a named app:
+     * a way to change it from the same card, rather than only from Settings.
+     */
+    fun panel(state: State): List<Item> {
+        val all = items(state)
+        if (state.sendTo?.trim().isNullOrEmpty()) return all
+        val out = ArrayList<Item>(all.size + 1)
+        all.forEach { item ->
+            out.add(item)
+            if (item.key == SEND_APP) {
+                out.add(Item(SEND_APP_CHANGE, "Change app", R.drawable.ic_edit, false))
+            }
+        }
+        return out
+    }
 
     /** Text sizes run in steps of ten percent between the two ends. */
     fun percentFor(progress: Int): Int = TEXT_MIN + progress.coerceAtLeast(0) * 10
@@ -132,7 +158,7 @@ object QuickPanel {
         scroll.addView(grid)
         card.addView(scroll, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
 
-        addGrid(activity, grid, items(state)) { key ->
+        addGrid(activity, grid, panel(state)) { key ->
             dialog.dismiss()
             onAction(key)
         }
