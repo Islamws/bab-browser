@@ -994,12 +994,8 @@ class MainActivity : AppCompatActivity() {
     /** The site decides its layout from this, so it has to be right before the
      *  request leaves, not after the page has already arrived. */
     private fun applyUserAgent(web: WebView, url: String?) {
-        val host = Urls.host(url)
-        val desktop = host.isNotEmpty() && db.isDesktop(host)
-        val wanted = when {
-            desktop -> desktopUa
-            else -> mobileUa
-        }
+        val desktop = desktopHere(url)
+        val wanted = agentFor(url)
         if (web.settings.userAgentString != wanted) {
             web.settings.userAgentString = wanted
         }
@@ -1040,6 +1036,9 @@ class MainActivity : AppCompatActivity() {
         }
         tabOf(web)?.let { refreshDesktop(it, url) }
     }
+
+    /** The name a page at this address is asked for under. */
+    private fun agentFor(url: String?): String = if (desktopHere(url)) desktopUa else mobileUa
 
     private fun desktopHere(url: String?): Boolean {
         val host = Urls.host(url)
@@ -3608,7 +3607,32 @@ class MainActivity : AppCompatActivity() {
                     return true
                 }
                 // A link into another site must leave with that site's own
-                // identity, not the one the page we are leaving was using.
+                // identity, not the one the page we are leaving was using. The
+                // name cannot be changed in place here: the engine reloads a
+                // page that is loading when its name changes, so the link was
+                // dropped and the page he left came back, every time he tapped
+                // (a desktop Google result into a phone site). The link is
+                // taken over and loaded fresh under the right name instead.
+                if (AgentSwitch.needsFreshLoad(
+                        request.isForMainFrame, view.settings.userAgentString, agentFor(url)
+                    )
+                ) {
+                    if (handleUrl(url)) {
+                        NavLog.record(url, "left Bab", "another app")
+                        return true
+                    }
+                    NavLog.record(url, "allowed", "a page, loaded under its own name")
+                    val from = view.url
+                    view.post {
+                        try {
+                            applyUserAgent(view, url)
+                            view.loadUrl(url, AgentSwitch.headersFrom(from))
+                        } catch (e: Throwable) {
+                            CrashLog.record(this@MainActivity, "loading a link under its own name", e)
+                        }
+                    }
+                    return true
+                }
                 if (request.isForMainFrame) applyUserAgent(view, url)
                 val sent = handleUrl(url)
                 if (request.isForMainFrame) {
