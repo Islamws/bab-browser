@@ -21,6 +21,15 @@
             android:layout_height="match_parent" />
     </androidx.swiperefreshlayout.widget.SwipeRefreshLayout>
 
+    <!-- In the site's own colour, under the pill, when the pill would cover
+         a toolbar the site keeps at the bottom of the screen. -->
+    <View
+        android:id="@+id/bottomStrip"
+        android:layout_width="match_parent"
+        android:layout_height="60dp"
+        android:layout_gravity="bottom"
+        android:visibility="gone" />
+
     <ProgressBar
         android:id="@+id/progress"
         style="?android:attr/progressBarStyleHorizontal"

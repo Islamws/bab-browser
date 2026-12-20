@@ -358,25 +358,27 @@ object WebScripts {
     """.trimIndent()
 
     /** Wraps the extracted article in something readable. */
-    fun readerPage(title: String, bodyHtml: String, size: Int): String {
+    fun readerPage(title: String, bodyHtml: String, size: Int, look: ReaderLook.Colours = ReaderLook.DARK_COLOURS): String {
         val safeTitle = title.replace("<", "&lt;")
+        val c = look
         return """
             <!DOCTYPE html>
             <html><head>
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <style>
-              :root { color-scheme: dark; }
-              body { margin: 0; padding: 18px 20px 60px; background: #121212; color: #e6e1e5;
-                     font-family: -apple-system, "Roboto", sans-serif; font-size: ${size}px; line-height: 1.62; }
-              h1 { font-size: ${size + 8}px; line-height: 1.3; margin: 0 0 18px; }
-              h2, h3 { line-height: 1.35; margin: 26px 0 10px; }
+              :root { color-scheme: ${c.scheme}; }
+              html { background: ${c.background}; }
+              body { margin: 0; padding: 18px 20px 60px; background: ${c.background}; color: ${c.text};
+                     font-family: ${c.bodyFont}; font-size: ${size}px; line-height: 1.62; ${c.extra} }
+              h1 { font-family: ${ReaderLook.SERIF}; font-size: ${size + 9}px; line-height: 1.25; margin: 0 0 18px; }
+              h2, h3 { font-family: ${ReaderLook.SERIF}; line-height: 1.35; margin: 26px 0 10px; }
               p { margin: 0 0 16px; }
-              a { color: #d0bcff; }
+              a { color: ${c.link}; }
               img, video { max-width: 100%; height: auto; border-radius: 10px; }
               figure { margin: 20px 0; }
-              figcaption { font-size: ${size - 3}px; color: #b3afba; }
-              pre, code { background: #1e1e1e; border-radius: 8px; padding: 2px 6px; font-size: ${size - 2}px; }
-              blockquote { border-left: 3px solid #d0bcff; margin: 16px 0; padding: 2px 14px; color: #cfc9d6; }
+              figcaption { font-size: ${size - 3}px; color: ${c.muted}; }
+              pre, code { background: ${c.code}; border-radius: 8px; padding: 2px 6px; font-size: ${size - 2}px; }
+              blockquote { border-left: 3px solid ${c.link}; margin: 16px 0; padding: 2px 14px; color: ${c.muted}; }
               table { max-width: 100%; }
             </style>
             </head><body>
