@@ -2640,7 +2640,11 @@ class MainActivity : AppCompatActivity() {
             tab.darkScript = null
             if (!on) return
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
-            tab.darkScript = WebViewCompat.addDocumentStartJavaScript(tab.web, WebScripts.DARK_JS, setOf("*"))
+            // The sheet first, so the page's own white is never painted, then
+            // the walk that darkens the surfaces the sheet cannot know about.
+            tab.darkScript = WebViewCompat.addDocumentStartJavaScript(
+                tab.web, WebScripts.DARK_BASE_JS + "\n" + WebScripts.DARK_JS, setOf("*")
+            )
         } catch (e: Throwable) {
             CrashLog.record(this, "putting the dark pages on at the start", e)
         }
@@ -3396,6 +3400,7 @@ class MainActivity : AppCompatActivity() {
                 if (!Prefs.googleInside && GoogleSignIn.isSignIn(url)) {
                     // Google refuses sign-in inside an embedded view. It happens
                     // in a real browser, and he comes back to the page he was on.
+                    NavLog.record(url, "left Bab", "Google sign-in")
                     showSignInNotice(url)
                     openInBrowser(url)
                     return true
@@ -3404,11 +3409,13 @@ class MainActivity : AppCompatActivity() {
                 if (url.startsWith("blob:")) {
                     // A file the page built: only the page can read it, so it is
                     // taken from there rather than navigated to.
+                    NavLog.record(url, "taken", "a file the page built")
                     startBlob(url, "")
                     return true
                 }
                 if (request.isForMainFrame && stopAdJump(view, url)) return true
                 if (request.isForMainFrame && Extensions.looksLikeScript(url)) {
+                    NavLog.record(url, "stopped", "an extension prompt")
                     ExtensionPrompt.offerFromUrl(this@MainActivity, url, view.settings.userAgentString) {
                         onExtensionsChanged()
                     }
@@ -3417,6 +3424,7 @@ class MainActivity : AppCompatActivity() {
                 if (FileNav.looksLikeFile(url)) {
                     // An address that names a file is not a page: asking is the
                     // whole job, and letting it navigate is what did nothing.
+                    NavLog.record(url, "download", "an address that names a file")
                     askDownload(
                         url, view.settings.userAgentString, null, null, -1,
                         startedByTap = true
@@ -3426,7 +3434,11 @@ class MainActivity : AppCompatActivity() {
                 // A link into another site must leave with that site's own
                 // identity, not the one the page we are leaving was using.
                 if (request.isForMainFrame) applyUserAgent(view, url)
-                handleUrl(url)
+                val sent = handleUrl(url)
+                if (request.isForMainFrame) {
+                    NavLog.record(url, if (sent) "left Bab" else "allowed", if (sent) "another app" else "a page")
+                }
+                sent
             } catch (e: Throwable) {
                 // Never let a page callback take the app down.
                 false
@@ -3466,17 +3478,14 @@ class MainActivity : AppCompatActivity() {
             pageHost = Urls.host(url)
             if (url != null && !restoringTabs && !Prefs.googleInside && GoogleSignIn.isSignIn(url)) {
                 // A redirect, a meta refresh or a script can land here without a
-                // navigation Bab ever sees as a link.
+                // navigation Bab ever sees as a link. He is told and the browser
+                // opens, but the tab is not rewound: being thrown back to the
+                // page he came from, with the address he tapped gone, is how a
+                // link that did open looked like one that never did.
                 GoogleSignIn.note(url, true, "a redirect landed on it")
-                view.stopLoading()
+                NavLog.record(url, "left Bab", "Google sign-in")
                 showSignInNotice(url)
                 openInBrowser(url)
-                try {
-                    if (view.canGoBack()) view.goBack()
-                } catch (e: Throwable) {
-                    // Nothing to go back to; the notice stands.
-                }
-                return
             }
             if (!url.isNullOrBlank()) Prefs.pageAgent = view.settings.userAgentString ?: ""
             // A new page starts with no touch of his on it. The card is not
@@ -4019,6 +4028,7 @@ class MainActivity : AppCompatActivity() {
         val target = Urls.host(url)
         if (sameSite(host, target)) return false
         if (!adsEngine().blocksPopup(url, host)) return false
+        NavLog.record(url, "stopped", "an ad jump")
         notePopupStopped(url, "Bab stopped a jump to an ad site")
         return true
     }

@@ -150,6 +150,7 @@ class SettingsActivity : AppCompatActivity() {
         Playback.lastPopup()?.let { seen -> row("Last popup the page asked for", seen) }
         Playback.lastPageError()?.let { seen -> row("Last page error", seen) }
         GoogleSignIn.line()?.let { seen -> row("Last sign-in handoff", seen) }
+        row("Navigation record", "The last pages Bab allowed or stopped, and why") { showNavLog() }
         TikTok.summary(Prefs.tiktokLast)?.let { seen ->
             row("Last TikTok post read", seen) { showTikTokRecord() }
         }
@@ -817,6 +818,29 @@ class SettingsActivity : AppCompatActivity() {
             else -> "$days days ago"
         }
         return "Fetched $whenText; again by itself every week"
+    }
+
+    /**
+     * The last main-frame navigations and what Bab did with each: allowed,
+     * stopped, or left for another app. This is the record that answers "why did
+     * that link not open" with a fact instead of a guess.
+     */
+    private fun showNavLog() {
+        val steps = NavLog.recent()
+        val sheet = Panel.sheet(this).title("Navigation record")
+        if (steps.isEmpty()) {
+            sheet.row("Nothing recorded yet", sub = "Open a page and come back") {}
+        }
+        steps.forEach { step ->
+            sheet.row(step.what, sub = step.why + "   ·   " + step.url) {}
+        }
+        if (steps.isNotEmpty()) {
+            sheet.row("Clear the record") {
+                NavLog.clear()
+                build()
+            }
+        }
+        sheet.show()
     }
 
     private fun updateLists() {
