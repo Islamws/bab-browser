@@ -120,6 +120,22 @@ class SettingsActivity : AppCompatActivity() {
         switchRow("Open PDFs in Bab", "Off saves a PDF link to Downloads instead", Prefs.pdfInBab) { on ->
             Prefs.pdfInBab = on
         }
+        switchRow("Sleep unused tabs", "A tab left alone for 30 minutes lets its page go and wakes where it was", Prefs.sleepTabs) { on ->
+            Prefs.sleepTabs = on
+        }
+        switchRow("Try https first", "An http:// link opens securely when the site can", Prefs.httpsFirst) { on ->
+            Prefs.httpsFirst = on
+            if (!on) Prefs.clearHttpOnly()
+        }
+        switchRow("Hide cookie boxes", "The \"we use cookies\" pop-ups of the common consent tools", Prefs.hideCookieBanners) { on ->
+            Prefs.hideCookieBanners = on
+        }
+        row("Check for updates", "You have Bab 1.0." + BuildConfig.VERSION_CODE) {
+            Updater.check(this, quiet = false) { found ->
+                if (found != null) Updater.offer(this, found)
+                else toast("Bab is up to date")
+            }
+        }
         switchRow(
             "Ask before downloading",
             "Off saves a file the moment you tap its link",

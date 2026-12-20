@@ -51,6 +51,8 @@ object QuickPanel {
     const val SEND_APP = "send_app"
     const val SEND_APP_CHANGE = "send_app_change"
     const val SCAN_QR = "scan_qr"
+    const val SAVE_LATER = "save_later"
+    const val READ_LIST = "read_list"
 
     /** The text size Settings offers, in percent, from one end to the other. */
     const val TEXT_MIN = 50
@@ -100,7 +102,9 @@ object QuickPanel {
         Item(OPEN_APP, "Open in app", R.drawable.ic_external, false),
         Item(EXTENSIONS, "Extensions", R.drawable.ic_extension, false),
         Item(SEND_APP, sendLabel(state), R.drawable.ic_send, false),
-        Item(SCAN_QR, "Scan QR", R.drawable.ic_qr, false)
+        Item(SCAN_QR, "Scan QR", R.drawable.ic_qr, false),
+        Item(SAVE_LATER, "Read later", R.drawable.ic_later, false),
+        Item(READ_LIST, "Saved pages", R.drawable.ic_reader, false)
     )
 
     /**

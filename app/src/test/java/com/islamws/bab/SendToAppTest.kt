@@ -32,9 +32,9 @@ class SendToAppTest {
         val keys = QuickPanel.panel(state("SnapTube")).map { it.key }
         val at = keys.indexOf(QuickPanel.SEND_APP)
         assertEquals(QuickPanel.SEND_APP_CHANGE, keys[at + 1])
-        assertEquals(24, keys.size)
+        assertEquals(26, keys.size)
         // Nothing picked, nothing to change.
         assertFalse(QuickPanel.panel(state(null)).any { it.key == QuickPanel.SEND_APP_CHANGE })
-        assertTrue(QuickPanel.panel(state(null)).size == 23)
+        assertTrue(QuickPanel.panel(state(null)).size == 25)
     }
 }

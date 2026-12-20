@@ -266,6 +266,19 @@ class MainActivity : AppCompatActivity() {
         var desktopScript: ScriptHandler? = null
         var desktopOn: Boolean = false
         var darkOn: Boolean? = null
+        /** Cookie boxes hidden from the first line of every page. */
+        var cookieScript: ScriptHandler? = null
+        var cookiesOn: Boolean? = null
+        /** Asleep: the page let go, its address and history kept (see TabSleep). */
+        var asleep: Boolean = false
+        var sleepState: android.os.Bundle? = null
+        var lastSeen: Long = System.currentTimeMillis()
+        /** Where the tab is, asleep or awake: a sleeping tab's WebView has loaded nothing. */
+        fun address(): String? = if (asleep) url else web.url
+        /** The http address an https try stood in for, and for which site, and when. */
+        var upgradedFrom: String? = null
+        var upgradedHost: String = ""
+        var upgradedAt: Long = 0L
         /** Whether his last tap on this page was on a real link, and when. */
         @Volatile var tapOnLink: Boolean = false
         @Volatile var tapAt: Long = 0L
@@ -419,9 +432,9 @@ class MainActivity : AppCompatActivity() {
             if (plan.recoveredFromCrash) toast(Startup.RECOVERED)
         } else {
             restoringTabs = true
-            plan.tabs.forEach { url ->
+            plan.tabs.forEachIndexed { index, url ->
                 try {
-                    newTab(url, select = false)
+                    newTab(url, select = false, sleeping = index > 0)
                 } catch (e: Throwable) {
                     // One tab that will not open must not stop the rest.
                     CrashLog.record(this, "restoring a tab", e)
@@ -844,9 +857,34 @@ class MainActivity : AppCompatActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun newTab(url: String?, select: Boolean = true): Tab {
+    private fun newTab(url: String?, select: Boolean = true, sleeping: Boolean = false): Tab {
         dismissPrompt()
         val tab = Tab(nextTabId++)
+        val web = buildWeb(tab)
+        CookieManager.getInstance().setAcceptCookie(true)
+        tab.web = web
+        tabs.add(tab)
+        val start = if (!url.isNullOrBlank()) url else if (Prefs.homeUrl.isNotBlank()) Prefs.homeUrl else "about:blank"
+        if (sleeping && start != "about:blank") {
+            // A tab brought back at launch waits for him to open it before it
+            // loads anything: ten tabs used to load ten pages at once.
+            tab.url = start
+            tab.asleep = true
+            tab.lastSeen = 0L
+        } else {
+            if (select) selectTab(tabs.size - 1)
+            applyUserAgent(web, start)
+            web.loadUrl(upgradeTyped(tab, start))
+        }
+        updateChrome()
+        // A tab opened while the stack is up joins it with its card easing in,
+        // rather than only being there the next time he looks.
+        refreshTabsSheet()
+        return tab
+    }
+
+    /** A WebView set up the way every tab's is, not yet loading anything. */
+    private fun buildWeb(tab: Tab): BabWebView {
         val web = BabWebView(this)
         web.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
@@ -910,6 +948,7 @@ class MainActivity : AppCompatActivity() {
         refreshStartScript(tab)
         refreshShield(tab)
         refreshDark(tab)
+        refreshCookies(tab)
         // A tap on the page is what makes a download his. The page can start one
         // by itself on every load, and that must not put a card in front of him.
         web.setOnTouchListener { _, event ->
@@ -1003,18 +1042,125 @@ class MainActivity : AppCompatActivity() {
                 findCount.text = if (total == 0) "0/0" else "$active/$total"
             }
         }
-        CookieManager.getInstance().setAcceptCookie(true)
-        tab.web = web
-        tabs.add(tab)
-        if (select) selectTab(tabs.size - 1)
-        val start = if (!url.isNullOrBlank()) url else if (Prefs.homeUrl.isNotBlank()) Prefs.homeUrl else "about:blank"
-        applyUserAgent(web, start)
-        web.loadUrl(start)
-        updateChrome()
-        // A tab opened while the stack is up joins it with its card easing in,
-        // rather than only being there the next time he looks.
-        refreshTabsSheet()
-        return tab
+        return web
+    }
+
+    /**
+     * Puts a tab to sleep: its history is kept, its page is let go, and a fresh
+     * WebView that has loaded nothing stands in its place until he opens it.
+     */
+    private fun sleepTab(tab: Tab) {
+        if (tab.asleep || tab === currentTab() || tab.hasSound()) return
+        try {
+            rememberPreview(tab)
+            val state = android.os.Bundle()
+            val old = tab.web
+            tab.url = old.url ?: tab.url
+            if (tab.title.isEmpty()) tab.title = old.title ?: ""
+            old.saveState(state)
+            tab.sleepState = state
+            listOf(tab.startScript, tab.shieldScript, tab.youTubeAdsScript, tab.darkScript,
+                tab.desktopScript, tab.cookieScript).forEach { it?.remove() }
+            tab.startScript = null
+            tab.extensionsRevision = -1
+            tab.shieldScript = null
+            tab.youTubeAdsScript = null
+            tab.shieldKey = null
+            tab.darkScript = null
+            tab.darkOn = null
+            tab.desktopScript = null
+            tab.desktopOn = false
+            tab.cookieScript = null
+            tab.cookiesOn = null
+            tab.links.clear()
+            tab.asleep = true
+            tab.web = buildWeb(tab)
+            (old.parent as? ViewGroup)?.removeView(old)
+            old.stopLoading()
+            old.destroy()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "putting a tab to sleep", e)
+        }
+    }
+
+    /** Wakes a sleeping tab where it was: its history back, its page loaded again. */
+    private fun wakeTab(tab: Tab) {
+        if (!tab.asleep) return
+        tab.asleep = false
+        try {
+            val state = tab.sleepState
+            tab.sleepState = null
+            applyUserAgent(tab.web, tab.url)
+            val restored = if (state != null) tab.web.restoreState(state) else null
+            if (restored == null || restored.size == 0) {
+                if (tab.url.isNotBlank()) tab.web.loadUrl(tab.url)
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "waking a tab", e)
+            if (tab.url.isNotBlank()) tab.web.loadUrl(tab.url)
+        }
+    }
+
+    /** Puts to sleep the tabs he has left alone; with all, every tab but this one. */
+    private fun sleepIdleTabs(all: Boolean = false) {
+        if (!Prefs.sleepTabs && !all) return
+        val now = System.currentTimeMillis()
+        val here = currentTab()
+        val ids = TabSleep.toSleep(tabs.map {
+            TabSleep.Candidate(
+                it.id, it === here, it.hasSound(), it.asleep,
+                !(it.web.url ?: it.url).let { u -> u.isBlank() || u == "about:blank" }, it.lastSeen
+            )
+        }, now, all)
+        tabs.filter { it.id in ids }.forEach { sleepTab(it) }
+    }
+
+    private val sleepTick = object : Runnable {
+        override fun run() {
+            sleepIdleTabs()
+            webContainer.postDelayed(this, 60_000L)
+        }
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        // The phone is short of memory: every tab he is not on lets its page go,
+        // which is what keeps Bab itself from being closed.
+        @Suppress("DEPRECATION")
+        if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            try { sleepIdleTabs(all = true) } catch (e: Throwable) { }
+        }
+    }
+
+    /** An http:// address he typed or was handed is tried over https first. */
+    private fun upgradeTyped(tab: Tab, url: String): String {
+        if (!Prefs.httpsFirst) return url
+        val secure = HttpsFirst.upgrade(url, Prefs.httpOnlyHosts) ?: return url
+        tab.upgradedFrom = url
+        tab.upgradedHost = HttpsFirst.hostOf(url)
+        tab.upgradedAt = System.currentTimeMillis()
+        return secure
+    }
+
+    /**
+     * The https try failed on this site: it is remembered as http only and the
+     * address he asked for is opened as it was. True when that is what happened.
+     */
+    private fun fallBackToHttp(view: WebView, failedUrl: String): Boolean {
+        val tab = tabOf(view) ?: return false
+        val from = tab.upgradedFrom ?: return false
+        if (HttpsFirst.hostOf(failedUrl) != tab.upgradedHost) return false
+        tab.upgradedFrom = null
+        Prefs.addHttpOnly(tab.upgradedHost)
+        NavLog.record(from, "allowed", "the site has no working https")
+        view.post {
+            try {
+                view.loadUrl(from)
+            } catch (e: Throwable) {
+                CrashLog.record(this, "opening a site over http", e)
+            }
+        }
+        return true
     }
 
     /**
@@ -1062,9 +1208,12 @@ class MainActivity : AppCompatActivity() {
         dismissBlankCard()
         // The page he is leaving is remembered before it is taken away.
         tabs.getOrNull(current)?.takeIf { it !== tabs.getOrNull(index) }?.let { rememberPreview(it) }
+        tabs.getOrNull(current)?.lastSeen = System.currentTimeMillis()
         current = index
         inReader = false
         val tab = tabs[index]
+        tab.lastSeen = System.currentTimeMillis()
+        wakeTab(tab)
         webContainer.removeAllViews()
         (tab.web.parent as? ViewGroup)?.removeView(tab.web)
         webContainer.addView(tab.web)
@@ -1120,8 +1269,9 @@ class MainActivity : AppCompatActivity() {
         if (url.isBlank()) return
         val tab = currentTab() ?: newTab(url)
         inReader = false
-        applyUserAgent(tab.web, url)
-        tab.web.loadUrl(url)
+        val target = upgradeTyped(tab, url)
+        applyUserAgent(tab.web, target)
+        tab.web.loadUrl(target)
     }
 
     /**
@@ -1138,7 +1288,7 @@ class MainActivity : AppCompatActivity() {
         desktopUa = UserAgents.desktop(mobileUa)
         Agents.remember(mobileUa)
         // The open tabs are told before they next ask for a page.
-        tabs.forEach { tab -> applyUserAgent(tab.web, tab.web.url) }
+        tabs.forEach { tab -> applyUserAgent(tab.web, tab.address()) }
     }
 
     /** The site decides its layout from this, so it has to be right before the
@@ -1396,6 +1546,8 @@ class MainActivity : AppCompatActivity() {
             QuickPanel.COPY -> if (url.isEmpty()) toast("Nothing to copy yet.") else copy(url)
             QuickPanel.FIND -> openFind()
             QuickPanel.TRANSLATE -> translatePage(url)
+            QuickPanel.SAVE_LATER -> saveForLater()
+            QuickPanel.READ_LIST -> showReadLater()
             QuickPanel.PDF -> saveAsPdf()
             QuickPanel.RELOAD -> tab.web.reload()
             QuickPanel.PRIVATE -> openPrivate()
@@ -1566,9 +1718,92 @@ class MainActivity : AppCompatActivity() {
             toast("Open a page first.")
             return
         }
+        // A page already translated goes back to its own words.
+        Translate.originalOf(url)?.let { original ->
+            load(original)
+            return
+        }
         val phone = java.util.Locale.getDefault().language
         val target = if (phone.isEmpty() || phone == "en") "ar" else phone
-        newTab("https://translate.google.com/translate?sl=auto&tl=" + target + "&u=" + Uri.encode(url))
+        // In this tab, through Google's page proxy: the page's own links go on
+        // translating, and Translate again shows the original.
+        val inPlace = Translate.urlFor(url, target)
+        if (inPlace != null) {
+            NavLog.record(url, "allowed", "translated into " + target)
+            load(inPlace)
+        } else {
+            newTab("https://translate.google.com/translate?sl=auto&tl=" + target + "&u=" + Uri.encode(url))
+        }
+    }
+
+    /**
+     * Keeps the page to read later: its article when the reader can find one,
+     * so it reads without a connection, and its address either way.
+     */
+    private fun saveForLater() {
+        val tab = currentTab() ?: return
+        val url = tab.address() ?: ""
+        if (!url.startsWith("http")) {
+            toast("Open a page first.")
+            return
+        }
+        val title = (tab.web.title ?: "").ifBlank { Urls.host(url) }
+        try {
+            tab.web.evaluateJavascript(WebScripts.READER_JS) { result ->
+                val html = try {
+                    unwrapJsString(result)?.let { JSONObject(it).optString("html", "") }
+                        ?.takeIf { it.length >= 200 }
+                } catch (e: Throwable) {
+                    null
+                }
+                val item = ReadLater.Item(url, title, System.currentTimeMillis(), html)
+                Thread { ReadLater.add(applicationContext, item) }.start()
+                toast(if (html != null) "Saved to read later, offline too" else "Saved to read later")
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "saving a page for later", e)
+        }
+    }
+
+    private fun showReadLater() {
+        val items = ReadLater.all(this)
+        val sheet = Panel.sheet(this).title("Saved pages")
+        if (items.isEmpty()) {
+            sheet.row("Nothing saved yet", sub = "Pull the bar down on a page, or tap Read later") {}
+        }
+        val day = java.text.SimpleDateFormat("d MMM", java.util.Locale.getDefault())
+        items.forEach { item ->
+            val sub = Urls.host(item.url) + "  ·  " + day.format(java.util.Date(item.saved)) +
+                if (item.html != null) "  ·  offline" else ""
+            sheet.row(item.title.ifBlank { Urls.host(item.url) }, sub = sub) { openSaved(item) }
+        }
+        sheet.show()
+    }
+
+    private fun openSaved(item: ReadLater.Item) {
+        val sheet = Panel.sheet(this).title(item.title.ifBlank { Urls.host(item.url) })
+        if (item.html != null) {
+            sheet.row("Read it", sub = "The saved copy, without a connection") { readSaved(item) }
+        }
+        sheet.row("Open the page") { load(item.url) }
+        sheet.row("Remove") {
+            ReadLater.remove(this, item.url)
+            toast("Removed")
+        }
+        sheet.show()
+    }
+
+    private fun readSaved(item: ReadLater.Item) {
+        val tab = currentTab() ?: newTab(null)
+        val html = item.html ?: return
+        readerSource = item.url
+        inReader = true
+        tab.web.loadDataWithBaseURL(
+            item.url,
+            WebScripts.readerPage(item.title, html, Prefs.readerSize,
+                ReaderLook.colours(Prefs.readerLook, Prefs.nightMode)),
+            "text/html", "utf-8", item.url
+        )
     }
 
     /** The system print screen, where "Save as PDF" lives. */
@@ -1625,6 +1860,13 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    if (!dragged && event.actionMasked == MotionEvent.ACTION_UP &&
+                        event.rawY - startY > dp(44)
+                    ) {
+                        // Pulled down: the page is kept to read later.
+                        saveForLater()
+                        return true
+                    }
                     if (dragged) {
                         val rise = startY - event.rawY
                         // Far enough, or flicked up: it opens.
@@ -1957,7 +2199,7 @@ class MainActivity : AppCompatActivity() {
     private fun fillTabActions() {
         val row = tabsActions ?: return
         row.removeAllViews()
-        val empties = tabs.count { Tabs.isBlank(it.web.url) }
+        val empties = tabs.count { Tabs.isBlank(it.address()) }
         val open = tabs.size
         row.addView(
             tabAction(
@@ -2088,10 +2330,10 @@ class MainActivity : AppCompatActivity() {
         try {
             while (index >= 0) {
                 val tab = tabs[index]
-                if (Tabs.isBlank(tab.web.url) && index != current && tabs.size > 1) {
+                if (Tabs.isBlank(tab.address()) && index != current && tabs.size > 1) {
                     // Only a real page is worth remembering: an empty tab has
                     // nothing to reopen.
-                    tab.web.url?.takeIf { !Tabs.isBlank(it) }?.let { closedTabs.add(it) }
+                    tab.address()?.takeIf { !Tabs.isBlank(it) }?.let { closedTabs.add(it) }
                     closeTab(index)
                     closed++
                 }
@@ -2108,7 +2350,7 @@ class MainActivity : AppCompatActivity() {
     private fun askCloseAll() {
         val here = currentTab()
         val where = here?.let { tab ->
-            val host = Urls.host(tab.web.url)
+            val host = Urls.host(tab.address())
             Urls.displayName(tab.title.ifBlank { host }, host).ifBlank { "a blank tab" }
         } ?: "a blank tab"
         val sheet = Panel.sheet(this)
@@ -2123,7 +2365,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun closeEveryTab() {
         tabs.forEach { tab ->
-            tab.web.url?.takeIf { !Tabs.isBlank(it) }?.let { closedTabs.add(it) }
+            tab.address()?.takeIf { !Tabs.isBlank(it) }?.let { closedTabs.add(it) }
             (tab.web.parent as? ViewGroup)?.removeView(tab.web)
             try {
                 tab.web.stopLoading()
@@ -2218,8 +2460,8 @@ class MainActivity : AppCompatActivity() {
             askForNotificationPermission()
             PlaybackService.update(
                 this,
-                title = state.title.ifBlank { Urls.pretty(tab.web.url) },
-                host = Urls.host(tab.web.url),
+                title = state.title.ifBlank { Urls.pretty(tab.address()) },
+                host = Urls.host(tab.address()),
                 artwork = state.artwork,
                 playing = true,
                 position = state.position,
@@ -2303,10 +2545,10 @@ class MainActivity : AppCompatActivity() {
         fillTabActions()
         val wanted = ArrayList<Pair<Int, View>>()
         tabs.forEachIndexed { index, tab ->
-            val host = Urls.host(tab.web.url)
+            val host = Urls.host(tab.address())
             val raw = tab.title.ifBlank { host.ifEmpty { "New tab" } }
             val label = Urls.displayName(raw, host).ifEmpty { "New tab" }
-            val sub = Urls.prettyReadable(tab.web.url).ifEmpty { "Empty tab" }
+            val sub = Urls.prettyReadable(tab.address()).ifEmpty { "Empty tab" }
             val icon = tab.icon ?: Favicons.cached(this, host) ?: Favicons.letter(host, 48)
             val tabId = tab.id
             val card = tabCard(label, sub, host, icon, index == current, tab.pinned, tab.preview) {
@@ -2836,6 +3078,22 @@ class MainActivity : AppCompatActivity() {
      * finished loading. Applied at the end, the page drew itself white first and
      * the dark arrived a moment later: that was the flash on every navigation.
      */
+    /** The cookie boxes hidden from the first line of the page (see CookieBanners). */
+    private fun refreshCookies(tab: Tab) {
+        val on = Prefs.hideCookieBanners
+        if (tab.cookiesOn == on) return
+        tab.cookiesOn = on
+        try {
+            tab.cookieScript?.remove()
+            tab.cookieScript = null
+            if (!on) return
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+            tab.cookieScript = WebViewCompat.addDocumentStartJavaScript(tab.web, CookieBanners.JS, setOf("*"))
+        } catch (e: Throwable) {
+            CrashLog.record(this, "hiding cookie boxes", e)
+        }
+    }
+
     private fun refreshDark(tab: Tab) {
         val on = Prefs.nightMode
         if (tab.darkOn == on) return
@@ -3800,6 +4058,36 @@ class MainActivity : AppCompatActivity() {
                 // dropped and the page he left came back, every time he tapped
                 // (a desktop Google result into a phone site). The link is
                 // taken over and loaded fresh under the right name instead.
+                if (request.isForMainFrame && Prefs.httpsFirst && url.startsWith("http://")) {
+                    val tab = tabOf(view)
+                    val host = HttpsFirst.hostOf(url)
+                    if (tab != null && tab.upgradedHost == host &&
+                        System.currentTimeMillis() - tab.upgradedAt < 15_000L
+                    ) {
+                        // The site sent the https try straight back to http: it
+                        // has no https of its own, and is opened as it is.
+                        Prefs.addHttpOnly(host)
+                        tab.upgradedFrom = null
+                        NavLog.record(url, "allowed", "the site sends https back to http")
+                    } else if (tab != null) {
+                        val secure = HttpsFirst.upgrade(url, Prefs.httpOnlyHosts)
+                        if (secure != null) {
+                            tab.upgradedFrom = url
+                            tab.upgradedHost = host
+                            tab.upgradedAt = System.currentTimeMillis()
+                            NavLog.record(url, "allowed", "tried over https first")
+                            view.post {
+                                try {
+                                    applyUserAgent(view, secure)
+                                    view.loadUrl(secure, AgentSwitch.headersFrom(view.url))
+                                } catch (e: Throwable) {
+                                    CrashLog.record(this@MainActivity, "trying https first", e)
+                                }
+                            }
+                            return true
+                        }
+                    }
+                }
                 if (AgentSwitch.needsFreshLoad(
                         request.isForMainFrame, view.settings.userAgentString, agentFor(url)
                     )
@@ -3920,6 +4208,9 @@ class MainActivity : AppCompatActivity() {
             try {
             val tab = tabOf(view) ?: return
             tab.url = url ?: tab.url
+            if (url != null && url.startsWith("https://") && HttpsFirst.hostOf(url) == tab.upgradedHost) {
+                tab.upgradedFrom = null
+            }
             if (url != null && url != "about:blank") db.addHistory(url, view.title ?: "")
             if (view === currentTab()?.web) {
                 progress.visibility = View.GONE
@@ -4032,6 +4323,7 @@ class MainActivity : AppCompatActivity() {
 
         override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
             try {
+            if (request.isForMainFrame && fallBackToHttp(view, request.url.toString())) return
             if (request.isForMainFrame) {
                 progress.visibility = View.GONE
                 val failed = request.url.toString()
@@ -4053,6 +4345,13 @@ class MainActivity : AppCompatActivity() {
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
             handler.cancel()
+            // A site whose https was only being tried has a broken certificate:
+            // it is opened over http, as he asked for it, instead of refused.
+            try {
+                if (fallBackToHttp(view, error.url ?: "")) return
+            } catch (e: Throwable) {
+                // The refusal below stands.
+            }
             toast("The certificate for this site is not valid, so Bab did not open it.")
         }
     }
@@ -4382,7 +4681,7 @@ class MainActivity : AppCompatActivity() {
                 )
                 FileNav.Route.PAGE -> {
                     val tab = currentTab()
-                    if (tab != null && (tab.web.url.isNullOrEmpty() || tab.web.url == "about:blank")) {
+                    if (tab != null && (tab.address().isNullOrEmpty() || tab.address() == "about:blank")) {
                         tab.web.loadUrl(url)
                     } else {
                         newTab(url)
@@ -4438,9 +4737,19 @@ class MainActivity : AppCompatActivity() {
             refreshStartScript(tab)
             refreshShield(tab)
             refreshDark(tab)
+            refreshCookies(tab)
         }
         if (currentTab() != null) updateChrome()
+        webContainer.removeCallbacks(sleepTick)
+        webContainer.postDelayed(sleepTick, 60_000L)
+        if (!updateAsked && Updater.due(Prefs.updateCheckedAt, System.currentTimeMillis())) {
+            updateAsked = true
+            Updater.check(this, quiet = true) { found -> if (found != null && !isFinishing) Updater.offer(this, found) }
+        }
     }
+
+    /** Asked once a launch at most, and only when the last check is half a day old. */
+    private var updateAsked = false
 
     /**
      * True when a window with no touch behind it is the page's own.
@@ -4525,6 +4834,7 @@ class MainActivity : AppCompatActivity() {
         super.onPause()
         ringWatching = false
         linkBadge.removeCallbacks(ringTick)
+        webContainer.removeCallbacks(sleepTick)
         dismissPrompt()
         Prefs.lastTabs = tabs.joinToString("\n") { it.web.url ?: it.url }.trim()
         // The running total is written down here rather than on every stopped

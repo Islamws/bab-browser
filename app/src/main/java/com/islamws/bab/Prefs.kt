@@ -225,6 +225,40 @@ object Prefs {
         get() = sp.getInt("tab_style", TabStyles.CHIP)
         set(value) = sp.edit().putInt("tab_style", value).apply()
 
+    /** When Bab last asked GitHub for a newer build. */
+    var updateCheckedAt: Long
+        get() = sp.getLong("update_checked_at", 0L)
+        set(value) = sp.edit().putLong("update_checked_at", value).apply()
+
+    /** Tabs left alone for half an hour let their page go. */
+    var sleepTabs: Boolean
+        get() = sp.getBoolean("sleep_tabs", true)
+        set(value) = sp.edit().putBoolean("sleep_tabs", value).apply()
+
+    /** http:// links are tried over https first. */
+    var httpsFirst: Boolean
+        get() = sp.getBoolean("https_first", true)
+        set(value) = sp.edit().putBoolean("https_first", value).apply()
+
+    /** Sites found to have no working https. */
+    val httpOnlyHosts: Set<String>
+        get() = sp.getStringSet("http_only_hosts", emptySet())?.toSet() ?: emptySet()
+
+    fun addHttpOnly(host: String) {
+        if (host.isEmpty()) return
+        val next = (httpOnlyHosts + host).toList().takeLast(500).toSet()
+        sp.edit().putStringSet("http_only_hosts", next).apply()
+    }
+
+    fun clearHttpOnly() {
+        sp.edit().remove("http_only_hosts").apply()
+    }
+
+    /** The consent boxes of the common cookie tools are hidden. */
+    var hideCookieBanners: Boolean
+        get() = sp.getBoolean("hide_cookie_banners", true)
+        set(value) = sp.edit().putBoolean("hide_cookie_banners", value).apply()
+
     /** How the reader looks; see ReaderLook. */
     var readerLook: Int
         get() = sp.getInt("reader_look", ReaderLook.FOLLOW)
