@@ -71,4 +71,21 @@ class MedioraHandoffTest {
     fun `package list starts with primary Mediora package`() {
         assertEquals("com.islamws.all_in_one", MedioraHandoff.PACKAGES.first())
     }
+
+    @Test
+    fun `a plain file in Downloads goes over as a content link, not a file link`() {
+        val context = RuntimeEnvironment.getApplication()
+        @Suppress("DEPRECATION")
+        // On a phone the public Downloads folder is Download/ under external
+        // storage; Robolectric keeps the two apart, so the path is built here.
+        val folder = java.io.File(
+            android.os.Environment.getExternalStorageDirectory(),
+            android.os.Environment.DIRECTORY_DOWNLOADS + "/Bab"
+        )
+        folder.mkdirs()
+        val file = java.io.File(folder, "song.mp3").apply { writeText("x") }
+        val intent = MedioraHandoff.viewIntent(context, "com.islamws.all_in_one", file.path, "audio/mpeg")
+        assertNotNull(intent)
+        assertEquals("content", intent!!.data!!.scheme)
+    }
 }
