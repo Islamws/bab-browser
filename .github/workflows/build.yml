@@ -3,6 +3,8 @@ name: Build APK
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -82,3 +84,26 @@ jobs:
           # been cached anywhere, so they always deliver the build they name.
           gh release upload apk out/bab.apk out/bab-apk.zip "out/bab-$NAME.apk" "out/bab-$NAME.zip" --clobber
           echo "Published bab-$NAME.zip and bab-$NAME.apk"
+
+      - name: Prune old release builds (keep latest 10)
+        if: github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          json=$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/apk")
+          keep=$(printf '%s' "$json" | jq -r '[.assets[].name | capture("^bab-1\\.0\\.(?<b>[0-9]+)\\.(apk|zip)$") | (.b | tonumber)] | unique | sort | reverse | .[:10] | .[]')
+          for name in $(printf '%s' "$json" | jq -r '.assets[].name'); do
+            if [ "$name" = "bab.apk" ] || [ "$name" = "bab-apk.zip" ]; then
+              continue
+            fi
+            build=$(printf '%s' "$name" | sed -nE 's/^bab-1\.0\.([0-9]+)\.(apk|zip)$/\1/p')
+            if [ -z "$build" ]; then
+              continue
+            fi
+            if ! printf '%s\n' "$keep" | grep -qx "$build"; then
+              echo "Removing old asset: $name"
+              gh release delete-asset apk "$name" --yes || true
+            fi
+          done

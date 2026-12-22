@@ -57,15 +57,7 @@ class NewTabPage(private val host: Activity) {
         const val MEDIORA = "app://mediora"
 
         /** What Mediora may be installed as; the first that answers is his app. */
-        private val MEDIORA_PACKAGES = listOf(
-            // What the app's own project config generates, so it comes first.
-            "com.islamws.all_in_one",
-            "com.islamws.mediora",
-            "com.islamws.mymediaapp",
-            "com.islamws.my_media_app",
-            "com.example.my_media_app",
-            "com.islamws.allinone"
-        )
+        private val MEDIORA_PACKAGES get() = MedioraHandoff.PACKAGES
 
         /** The clock's gradient, left to right, as the design draws it. */
         private val CLOCK_COLOURS = intArrayOf(0xFFF2762F.toInt(), 0xFFD6417A.toInt(), 0xFF6D2FBF.toInt())
