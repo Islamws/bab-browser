@@ -1218,6 +1218,14 @@ class DownloadsActivity : AppCompatActivity() {
             val done = job.status == Jobs.DONE
             if (done) {
                 sheet.rowIcon("Open", null, R.drawable.ic_forward) { open(job) }
+                val medioraPkg = if (job.target != null && MedioraHandoff.canHandle(job.name, job.mime)) {
+                    MedioraHandoff.resolvePackage(this)
+                } else null
+                if (medioraPkg != null) {
+                    sheet.rowIcon("Open in Mediora", null, R.drawable.ic_external) {
+                        openInMediora(job, medioraPkg)
+                    }
+                }
                 sheet.rowIcon("Open in another app", null, R.drawable.ic_external) { openExternal(job) }
                 sheet.rowIcon("Share", null, R.drawable.ic_share) { share(job) }
                 // The only way to ask for a file he already has: Bab will not
@@ -1294,6 +1302,20 @@ class DownloadsActivity : AppCompatActivity() {
         } catch (e: Throwable) {
             fail(e, "showing where a download went")
         }
+    }
+
+    private fun openInMediora(job: Job, pkg: String) {
+        try {
+            val target = job.target ?: return
+            val intent = MedioraHandoff.viewIntent(this, pkg, target, job.mime)
+            if (intent != null) {
+                startActivity(intent)
+                return
+            }
+        } catch (_: Throwable) {
+            // Fall through to the normal chooser below.
+        }
+        openExternal(job)
     }
 
     private fun openExternal(job: Job) {

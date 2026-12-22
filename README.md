@@ -19,6 +19,12 @@ everything; the page is the screen.
   from a link, a file, by pasting, or by tapping a `.user.js` link on a page.
   They run only in the top page of the sites they name, never in Incognito.
 
+- Mediora handoff: finished media, PDF, and archive downloads offer **Open in Mediora**
+  when Mediora is installed on the phone.
+- Self-updater: checks GitHub releases at most twice a day and verifies package
+  name, newer version code, and matching signing certificate before launching
+  Android's installer.
+
 ## Builds
 
 Every push to `main` builds the APK, runs the unit tests and publishes:
@@ -30,5 +36,6 @@ The app shows its build number in Settings.
 
 ## Scope
 
-No YouTube stream extraction, no ad stripping, no DRM circumvention. Direct
-links, files and open HLS/DASH streams only.
+- Built for direct links, files, and open HLS/DASH streams, without DRM circumvention.
+- Includes optional YouTube ad hiding (`YouTubeAds.kt`) and in-page audio handling (`YouTube.kt`),
+  controlled by the per-site shield settings.
