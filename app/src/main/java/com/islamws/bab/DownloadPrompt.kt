@@ -28,6 +28,7 @@ object DownloadPrompt {
         subtitle: String,
         size: String,
         primaryLabel: String = "Download",
+        warning: String? = null,
         onCopy: (() -> Unit)? = null,
         onPrimary: () -> Unit
     ): Dialog? {
@@ -108,6 +109,22 @@ object DownloadPrompt {
                 top,
                 LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             )
+
+            // A file that can run code says so, in words, before the buttons:
+            // the one download he should never start without noticing.
+            if (!warning.isNullOrBlank()) {
+                val warningView = TextView(activity)
+                warningView.text = warning
+                warningView.setTextColor(colour(R.color.warning))
+                warningView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                warningView.setTypeface(warningView.typeface, Typeface.BOLD)
+                val warningParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                warningParams.topMargin = dp(14)
+                card.addView(warningView, warningParams)
+            }
 
             val buttons = LinearLayout(activity)
             buttons.orientation = LinearLayout.HORIZONTAL

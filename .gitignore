@@ -6,3 +6,12 @@ local.properties
 .idea/
 app/keystore.properties
 app/release.jks
+
+# Signing material and local machine paths: never committed, anywhere.
+*.jks
+*.keystore
+keystore.properties
+key.properties
+**/keystore.properties
+**/key.properties
+local.properties

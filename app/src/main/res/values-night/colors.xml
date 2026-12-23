@@ -16,4 +16,5 @@
     <color name="on_accent">#1A1030</color>
     <color name="page_dark">#121212</color>
     <color name="page_light">#FFFFFF</color>
+    <color name="warning">#F2B8B5</color>
 </resources>

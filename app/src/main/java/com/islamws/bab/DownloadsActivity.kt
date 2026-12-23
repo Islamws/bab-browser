@@ -197,15 +197,16 @@ class DownloadsActivity : AppCompatActivity() {
     private fun showSelectionChrome() {
         val picking = selection.active
         findViewById<TextView>(R.id.title)?.text =
-            if (picking) selection.size.toString() + " selected" else "Downloads"
+            if (picking) getString(R.string.downloads_selected_count, selection.size)
+            else getString(R.string.downloads_title)
         findViewById<View>(R.id.pauseAll)?.visibility = if (picking) View.GONE else View.VISIBLE
         findViewById<View>(R.id.later)?.visibility = if (picking) View.GONE else View.VISIBLE
         findViewById<View>(R.id.search)?.visibility = if (picking) View.GONE else View.VISIBLE
         findViewById<View>(R.id.folder)?.visibility = if (picking) View.GONE else View.VISIBLE
         findViewById<TextView>(R.id.selectAll)?.text = when {
-            !picking -> "Select"
-            selection.allOf(shownIds()) -> "None"
-            else -> "All"
+            !picking -> getString(R.string.downloads_select)
+            selection.allOf(shownIds()) -> getString(R.string.downloads_none)
+            else -> getString(R.string.downloads_all)
         }
         findViewById<View>(R.id.selectionBar)?.visibility = if (picking) View.VISIBLE else View.GONE
         val jobs = if (picking) picked() else emptyList()

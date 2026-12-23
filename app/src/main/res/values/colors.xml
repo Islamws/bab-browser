@@ -22,4 +22,5 @@
     <color name="quick_icon">#1C1C1E</color>
     <color name="quick_label">#6C6C70</color>
     <color name="quick_header">#8E8E93</color>
+    <color name="warning">#B3261E</color>
 </resources>

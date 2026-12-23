@@ -27,7 +27,7 @@
             android:id="@+id/back"
             android:layout_width="44dp"
             android:layout_height="44dp"
-            android:contentDescription="Back"
+            android:contentDescription="@string/common_back"
             android:padding="11dp"
             android:src="@drawable/ic_back"
             android:tint="@color/text_primary" />
@@ -39,7 +39,7 @@
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="1"
-            android:text="Downloads"
+            android:text="@string/downloads_title"
             android:textColor="@color/text_primary"
             android:textSize="18sp" />
 
@@ -48,7 +48,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:padding="8dp"
-            android:text="Select"
+            android:text="@string/downloads_select"
             android:textColor="@color/accent"
             android:textSize="12sp" />
 
@@ -57,7 +57,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:padding="8dp"
-            android:text="Pause"
+            android:text="@string/downloads_pause"
             android:textColor="@color/accent"
             android:textSize="12sp" />
 
@@ -66,7 +66,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:padding="8dp"
-            android:text="Add link"
+            android:text="@string/downloads_add_link"
             android:textColor="@color/accent"
             android:textSize="12sp" />
 
@@ -75,7 +75,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:padding="8dp"
-            android:text="Later"
+            android:text="@string/downloads_later"
             android:textColor="@color/accent"
             android:textSize="12sp" />
 
@@ -84,7 +84,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:padding="8dp"
-            android:text="Find"
+            android:text="@string/downloads_find"
             android:textColor="@color/accent"
             android:textSize="13sp" />
 
@@ -93,7 +93,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:padding="8dp"
-            android:text="Folder"
+            android:text="@string/downloads_folder"
             android:textColor="@color/accent"
             android:textSize="14sp" />
     </LinearLayout>
@@ -141,7 +141,7 @@
             android:layout_height="wrap_content"
             style="@style/SelectionAction"
             android:drawableTop="@drawable/ic_play"
-            android:text="Resume" />
+            android:text="@string/downloads_resume" />
 
         <TextView
             android:id="@+id/selPause"
@@ -149,7 +149,7 @@
             android:layout_height="wrap_content"
             style="@style/SelectionAction"
             android:drawableTop="@drawable/ic_pause"
-            android:text="Pause" />
+            android:text="@string/downloads_pause" />
 
         <TextView
             android:id="@+id/selRemove"
@@ -157,7 +157,7 @@
             android:layout_height="wrap_content"
             style="@style/SelectionAction"
             android:drawableTop="@drawable/ic_close"
-            android:text="Remove" />
+            android:text="@string/downloads_remove" />
 
         <TextView
             android:id="@+id/selDelete"
@@ -165,7 +165,7 @@
             android:layout_height="wrap_content"
             style="@style/SelectionAction"
             android:drawableTop="@drawable/ic_delete"
-            android:text="Delete" />
+            android:text="@string/downloads_delete" />
     </LinearLayout>
 
     <TextView
@@ -174,7 +174,7 @@
         android:layout_height="wrap_content"
         android:gravity="center"
         android:padding="30dp"
-        android:text="Nothing downloaded yet"
+        android:text="@string/downloads_empty"
         android:textColor="@color/text_secondary"
         android:textSize="14sp"
         android:visibility="gone" />

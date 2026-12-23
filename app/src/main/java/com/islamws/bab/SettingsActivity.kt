@@ -38,7 +38,7 @@ class SettingsActivity : AppCompatActivity() {
                 }
                 Prefs.saveFolder = uri.toString()
                 build()
-                toast("Downloads go to the folder you picked")
+                toast(getString(R.string.settings_downloads_folder_picked))
             }
         }
 
@@ -102,194 +102,213 @@ class SettingsActivity : AppCompatActivity() {
         findViewById<BackdropView>(R.id.backdrop)?.refresh()
         val crash = CrashLog.report(this)
 
-        section("Browsing")
-        switchRow("Night mode", "Dark pages; off keeps a site's own colours", Prefs.nightMode) { on ->
+        section(getString(R.string.settings_section_browsing))
+        switchRow(R.drawable.ic_moon, getString(R.string.settings_night_mode), getString(R.string.settings_night_mode_sub), Prefs.nightMode) { on ->
             Night.set(on)
         }
-        row("Search engine", engineName(Prefs.engine)) { chooseEngine() }
-        switchRow("Search suggestions", "Suggestions from the search engine as you type", Prefs.searchSuggestions) { on ->
+        row(R.drawable.ic_search, getString(R.string.settings_search_engine), engineName(Prefs.engine)) { chooseEngine() }
+        switchRow(R.drawable.ic_search, getString(R.string.settings_search_suggestions), getString(R.string.settings_search_suggestions_sub), Prefs.searchSuggestions) { on ->
             Prefs.searchSuggestions = on
         }
         row(
-            "Home page",
-            if (Prefs.homeUrl.isBlank()) "New tab" else Urls.pretty(Prefs.homeUrl)
+            R.drawable.ic_globe,
+            getString(R.string.settings_home_page),
+            if (Prefs.homeUrl.isBlank()) getString(R.string.settings_home_page_new_tab) else Urls.pretty(Prefs.homeUrl)
         ) { editHome() }
-        switchRow("Desktop site everywhere", "Off by default; you can set it per site", Prefs.desktopDefault) { on ->
+        switchRow(R.drawable.ic_desktop, getString(R.string.settings_desktop_site), getString(R.string.settings_desktop_site_sub), Prefs.desktopDefault) { on ->
             Prefs.desktopDefault = on
         }
-        switchRow("Pull down to reload", "At the top of a page, pull it down to reload it", Prefs.pullToRefresh) { on ->
+        switchRow(R.drawable.ic_refresh, getString(R.string.settings_pull_to_reload), getString(R.string.settings_pull_to_reload_sub), Prefs.pullToRefresh) { on ->
             Prefs.pullToRefresh = on
         }
-        switchRow("Open PDFs in Bab", "Off saves a PDF link to Downloads instead", Prefs.pdfInBab) { on ->
+        switchRow(R.drawable.ic_pdf, getString(R.string.settings_open_pdfs), getString(R.string.settings_open_pdfs_sub), Prefs.pdfInBab) { on ->
             Prefs.pdfInBab = on
         }
-        switchRow("Sleep unused tabs", "A tab left alone for 30 minutes lets its page go and wakes where it was", Prefs.sleepTabs) { on ->
+        switchRow(R.drawable.ic_moon, getString(R.string.settings_sleep_tabs), getString(R.string.settings_sleep_tabs_sub), Prefs.sleepTabs) { on ->
             Prefs.sleepTabs = on
         }
-        switchRow("Try https first", "An http:// link opens securely when the site can", Prefs.httpsFirst) { on ->
+        switchRow(R.drawable.ic_shield, getString(R.string.settings_https_first), getString(R.string.settings_https_first_sub), Prefs.httpsFirst) { on ->
             Prefs.httpsFirst = on
             if (!on) Prefs.clearHttpOnly()
         }
-        switchRow("Hide cookie boxes", "The \"we use cookies\" pop-ups of the common consent tools", Prefs.hideCookieBanners) { on ->
+        switchRow(R.drawable.ic_shield, getString(R.string.settings_hide_cookies), getString(R.string.settings_hide_cookies_sub), Prefs.hideCookieBanners) { on ->
             Prefs.hideCookieBanners = on
         }
-        row("Check for updates", "You have Bab 1.0." + BuildConfig.VERSION_CODE) {
+        row(R.drawable.ic_refresh, getString(R.string.settings_check_updates), getString(R.string.settings_check_updates_sub, BuildConfig.VERSION_NAME)) {
             Updater.check(this, quiet = false) { found ->
                 if (found != null) Updater.offer(this, found)
-                else toast("Bab is up to date")
+                else toast(getString(R.string.settings_up_to_date))
             }
         }
         switchRow(
-            "Ask before downloading",
-            "Off saves a file the moment you tap its link",
+            R.drawable.ic_download,
+            getString(R.string.settings_ask_download),
+            getString(R.string.settings_ask_download_sub),
             Prefs.askBeforeDownload
         ) { on -> Prefs.askBeforeDownload = on }
-        row("Page text size", Prefs.textZoom.toString() + "% on every page") { chooseTextSize() }
-        row("Reader text size", Prefs.readerSize.toString() + "pt when reader mode is on") { chooseReaderSize() }
-        row("Reader look", ReaderLook.name(Prefs.readerLook)) { chooseReaderLook() }
-        row("Tab appearance", TabStyles.name(Prefs.tabStyle)) { chooseTabStyle() }
-        row("Tabs screen", TabScreens.name(Prefs.tabsLook)) { chooseTabsLook() }
-        row("Send to app", SendApp.pickedName(this) ?: "Ask the first time") {
+        row(R.drawable.ic_text, getString(R.string.settings_page_text_size), getString(R.string.settings_page_text_size_sub, Prefs.textZoom)) { chooseTextSize() }
+        row(R.drawable.ic_text, getString(R.string.settings_reader_text_size), getString(R.string.settings_reader_text_size_sub, Prefs.readerSize)) { chooseReaderSize() }
+        row(R.drawable.ic_reader, getString(R.string.settings_reader_look), ReaderLook.name(Prefs.readerLook)) { chooseReaderLook() }
+        row(R.drawable.ic_layers, getString(R.string.settings_tab_appearance), TabStyles.name(Prefs.tabStyle)) { chooseTabStyle() }
+        row(R.drawable.ic_layers, getString(R.string.settings_tabs_screen), TabScreens.name(Prefs.tabsLook)) { chooseTabsLook() }
+        row(R.drawable.ic_send, getString(R.string.settings_send_to_app), SendApp.pickedName(this) ?: getString(R.string.settings_send_to_app_ask)) {
             SendApp.pick(this, onChange = { build() })
         }
         // A video that will not start leaves nothing to look at; this says what
         // the player asked for and whether Bab stood in its way.
-        row("Extensions", extensionsSummary()) {
+        row(R.drawable.ic_extension, getString(R.string.settings_extensions), extensionsSummary()) {
             startActivity(Intent(this, ExtensionsActivity::class.java))
         }
         switchRow(
-            "Sign in to Google inside Bab",
-            "Every site gets Chrome's plain name, so Google lets you sign in",
+            R.drawable.ic_key,
+            getString(R.string.settings_google_inside),
+            getString(R.string.settings_google_inside_sub),
             Prefs.googleInside
         ) { on -> Prefs.googleInside = on }
         switchRow(
-            "Insecure content on secure pages",
-            "Off lets in pictures and video only; on also lets in scripts",
+            R.drawable.ic_shield,
+            getString(R.string.settings_insecure_content),
+            getString(R.string.settings_insecure_content_sub),
             Prefs.mixedContentAll
         ) { on -> Prefs.mixedContentAll = on }
-        Playback.line()?.let { seen -> row("Last video request", seen) }
-        Playback.lastPopup()?.let { seen -> row("Last popup the page asked for", seen) }
-        Playback.lastPageError()?.let { seen -> row("Last page error", seen) }
-        GoogleSignIn.line()?.let { seen -> row("Last sign-in handoff", seen) }
-        row("Navigation record", "The last pages Bab allowed or stopped, and why") { showNavLog() }
+        Playback.line()?.let { seen -> row(R.drawable.ic_video, getString(R.string.settings_last_video_request), seen) }
+        Playback.lastPopup()?.let { seen -> row(R.drawable.ic_open_tab, getString(R.string.settings_last_popup), seen) }
+        Playback.lastPageError()?.let { seen -> row(R.drawable.ic_info, getString(R.string.settings_last_page_error), seen) }
+        GoogleSignIn.line()?.let { seen -> row(R.drawable.ic_key, getString(R.string.settings_last_signin), seen) }
+        row(R.drawable.ic_history, getString(R.string.settings_navigation_record), getString(R.string.settings_navigation_record_sub)) { showNavLog() }
         TikTok.summary(Prefs.tiktokLast)?.let { seen ->
-            row("Last TikTok post read", seen) { showTikTokRecord() }
+            row(R.drawable.ic_video, getString(R.string.settings_last_tiktok), seen) { showTikTokRecord() }
         }
         YouTube.summary(Prefs.youtubeLast)?.let { seen ->
-            row("Last YouTube video read", seen) { showYouTubeRecord() }
+            row(R.drawable.ic_video, getString(R.string.settings_last_youtube), seen) { showYouTubeRecord() }
         }
         backgroundRow()
 
-        section("Shield")
+        section(getString(R.string.settings_section_shield))
         switchRow(
-            "Ad blocking",
-            "Ads and trackers, and YouTube's own ads",
+            R.drawable.ic_shield,
+            getString(R.string.settings_ad_blocking),
+            getString(R.string.settings_ad_blocking_sub),
             Prefs.adsEnabled
         ) { on ->
             Prefs.adsEnabled = on
             if (on && (!Ads.rulesFile(this).exists() || Ads.stale())) {
                 updateLists()
             } else {
-                toast(if (on) "Ad blocking on" else "Ad blocking off")
+                toast(getString(if (on) R.string.settings_ad_blocking_on else R.string.settings_ad_blocking_off))
             }
         }
-        row("Sites where it is off", adsOffSummary()) { showAdsOffSites() }
-        row("Blocked so far", Ads.blockedSoFar().toString() + " requests") {}
+        row(R.drawable.ic_globe, getString(R.string.settings_sites_shield_off), adsOffSummary()) { showAdsOffSites() }
+        row(R.drawable.ic_shield, getString(R.string.settings_blocked_so_far), getString(R.string.settings_blocked_count, Ads.blockedSoFar())) {}
         switchRow(
-            "Popup guard",
-            "Popups open only after a tap on a link; stops the tap-anywhere ads",
+            R.drawable.ic_open_tab,
+            getString(R.string.settings_popup_guard),
+            getString(R.string.settings_popup_guard_sub),
             Prefs.popupGuard
         ) { on -> Prefs.popupGuard = on }
-        row("Update ad lists", listsUpdatedLine()) { updateLists() }
-        row("Which lists Bab uses", "Third-party lists, their own licence lines") { showLists() }
+        row(R.drawable.ic_refresh, getString(R.string.settings_update_lists), listsUpdatedLine()) { updateLists() }
+        row(R.drawable.ic_doc, getString(R.string.settings_which_lists), getString(R.string.settings_which_lists_sub)) { showLists() }
 
-        section("Downloads")
+        section(getString(R.string.settings_section_downloads))
         switchRow(
-            "Download on Wi-Fi only",
-            "A download waits for Wi-Fi and starts by itself when it is back",
+            R.drawable.ic_wifi,
+            getString(R.string.settings_wifi_only),
+            getString(R.string.settings_wifi_only_sub),
             Prefs.wifiOnly
         ) { on -> Prefs.wifiOnly = on }
         row(
-            "Downloads at once",
-            Prefs.maxConcurrent.toString() + " at the same time, the rest wait in the queue"
+            R.drawable.ic_layers,
+            getString(R.string.settings_downloads_at_once),
+            getString(R.string.settings_downloads_at_once_sub, Prefs.maxConcurrent)
         ) { chooseConcurrent() }
         row(
-            "Connections per download",
-            if (Prefs.connections == 0) "Bab decides, up to 16" else "Fixed at ${Prefs.connections}"
+            R.drawable.ic_link,
+            getString(R.string.settings_connections),
+            if (Prefs.connections == 0) getString(R.string.settings_connections_auto)
+            else getString(R.string.settings_connections_fixed, Prefs.connections)
         ) { chooseConnections() }
         row(
-            "Maximum speed",
-            if (Prefs.maxSpeedKb <= 0) "No limit" else Prefs.maxSpeedKb.toString() + " KB/s for everything together"
+            R.drawable.ic_bolt,
+            getString(R.string.settings_max_speed),
+            if (Prefs.maxSpeedKb <= 0) getString(R.string.settings_max_speed_none)
+            else getString(R.string.settings_max_speed_value, Prefs.maxSpeedKb)
         ) { chooseSpeed() }
         row(
-            "Save downloads in",
+            R.drawable.ic_folder,
+            getString(R.string.settings_save_downloads_in),
             PublicStorage.whereNow(this)
         ) { chooseFolder() }
         if (Net.chromiumAvailable()) {
             switchRow(
-                "Download with the browser's own network",
-                "Chromium, as Chrome and the pages use; off uses Android's",
+                R.drawable.ic_globe,
+                getString(R.string.settings_browser_network),
+                getString(R.string.settings_browser_network_sub),
                 Prefs.chromiumNet
             ) { on -> Prefs.chromiumNet = on }
         }
-                row("Open the download list", "Everything saved, still going, and failed") {
+                row(R.drawable.ic_download, getString(R.string.settings_open_download_list), getString(R.string.settings_open_download_list_sub)) {
             startActivity(Intent(this, DownloadsActivity::class.java))
         }
 
-        section("Your stuff")
-        row("Bookmarks", db.bookmarkCount().toString() + " saved") {
+        section(getString(R.string.settings_section_your_stuff))
+        row(R.drawable.ic_bookmarks, getString(R.string.settings_bookmarks), getString(R.string.settings_bookmarks_count, db.bookmarkCount())) {
             openLibrary(LibraryActivity.MODE_BOOKMARKS)
         }
-        row("History", db.historyCount().toString() + " pages visited") {
+        row(R.drawable.ic_history, getString(R.string.settings_history), getString(R.string.settings_history_count, db.historyCount())) {
             openLibrary(LibraryActivity.MODE_HISTORY)
         }
         row(
-            "Saved passwords",
+            R.drawable.ic_key,
+            getString(R.string.settings_saved_passwords),
             savedPasswordsSummary()
         ) { showPasswords() }
-        row("Export bookmarks and history", "One file you can keep or move") { exportBackup() }
-        row("Import a backup", "Adds what is in the file to this phone") {
-            pickBackup.launch(arrayOf("application/json", "text/plain", "*/*"))
+        row(R.drawable.ic_share, getString(R.string.settings_export_backup), getString(R.string.settings_export_backup_sub)) { exportBackup() }
+        row(R.drawable.ic_download, getString(R.string.settings_import_backup), getString(R.string.settings_import_backup_sub)) {
+            pickBackup.launch(arrayOf("application/json", "text/html", "text/plain", "*/*"))
         }
-        row("Clear history", "Removes the pages you visited") {
+        row(R.drawable.ic_history, getString(R.string.settings_clear_history), getString(R.string.settings_clear_history_sub)) {
             db.clearHistory()
-            toast("History cleared")
+            toast(getString(R.string.settings_history_cleared))
             build()
         }
 
-        section("Privacy")
+        section(getString(R.string.settings_section_privacy))
         switchRow(
-            "Lock private tabs",
-            "Your fingerprint, face or PIN before a private tab opens",
+            R.drawable.ic_fingerprint,
+            getString(R.string.settings_lock_private),
+            getString(R.string.settings_lock_private_sub),
             Prefs.lockPrivate
         ) { on -> Prefs.lockPrivate = on }
         switchRow(
-            "Lock saved passwords",
-            "Your fingerprint, face or PIN before they show",
+            R.drawable.ic_fingerprint,
+            getString(R.string.settings_lock_passwords),
+            getString(R.string.settings_lock_passwords_sub),
             Prefs.lockPasswords
         ) { on -> Prefs.lockPasswords = on }
         switchRow(
-            "Clear when Bab closes",
-            "Cookies, site data, cache and history; tabs and bookmarks stay",
+            R.drawable.ic_delete,
+            getString(R.string.settings_clear_on_exit),
+            getString(R.string.settings_clear_on_exit_sub),
             Prefs.clearOnExit
         ) { on -> Prefs.clearOnExit = on }
-        row("Sites kept signed in", keptSummary()) { editKept() }
-        row("Site permissions", sitePermsSummary()) { showSitePerms() }
-        row("Text size by site", siteTextSummary()) { showSiteText() }
+        row(R.drawable.ic_globe, getString(R.string.settings_sites_kept), keptSummary()) { editKept() }
+        row(R.drawable.ic_shield, getString(R.string.settings_site_permissions), sitePermsSummary()) { showSitePerms() }
+        row(R.drawable.ic_text_size, getString(R.string.settings_text_size_by_site), siteTextSummary()) { showSiteText() }
 
-        section("Spaces and apps")
-        row("Spaces", spacesSummary()) { showSpacesList() }
-        row("Web apps on the Home screen", webAppsSummary()) { showWebApps() }
+        section(getString(R.string.settings_section_spaces))
+        row(R.drawable.ic_spaces, getString(R.string.settings_spaces), spacesSummary()) { showSpacesList() }
+        row(R.drawable.ic_home_add, getString(R.string.settings_web_apps), webAppsSummary()) { showWebApps() }
 
-        section("About")
-        row("What's new", "What this version of Bab added") { WhatsNew.show(this) }
-        row("Gesture guide", "How the bar at the bottom works") {
+        section(getString(R.string.settings_section_about))
+        row(R.drawable.ic_info, getString(R.string.settings_whats_new), getString(R.string.settings_whats_new_sub)) { WhatsNew.show(this) }
+        row(R.drawable.ic_bolt, getString(R.string.settings_gesture_guide), getString(R.string.settings_gesture_guide_sub)) {
             toast("Open a page: the guide plays over it")
             Prefs.tourSeen = 0
             finish()
         }
         row(
-            "Last crash",
+            R.drawable.ic_info,
+            getString(R.string.settings_last_crash),
             crashLine(crash)
         ) { showCrash(crash) }
         row("Bab ${BuildConfig.VERSION_NAME}", "Build ${BuildConfig.VERSION_CODE}") {}
@@ -464,7 +483,7 @@ class SettingsActivity : AppCompatActivity() {
     /** The line worth reading first: what went wrong, not the timestamp. */
     /** The line under "Last crash": when, which build, and whether it is news. */
     private fun crashLine(crash: CrashLog.Report?): String {
-        if (crash == null) return "No errors recorded"
+        if (crash == null) return getString(R.string.settings_no_errors)
         val whenText = crash.shortReadable()
         return if (crash.fromThisBuild()) {
             whenText + " · " + CrashLog.firstLine(crash)
@@ -565,15 +584,15 @@ class SettingsActivity : AppCompatActivity() {
                 input.readBytes().toString(Charsets.UTF_8)
             }
             if (text.isNullOrBlank()) {
-                toast("That file is empty")
+                toast(getString(R.string.settings_import_empty))
                 return
             }
             val (bookmarks, history) = Backup.import(db, text)
             build()
-            toast("Added " + bookmarks + " bookmarks and " + history + " pages")
+            toast(getString(R.string.settings_import_done, bookmarks, history))
         } catch (e: Throwable) {
             CrashLog.record(this, "importing a backup", e)
-            toast("That file is not a Bab backup")
+            toast(getString(R.string.settings_import_refused))
         }
     }
 
@@ -674,11 +693,19 @@ class SettingsActivity : AppCompatActivity() {
      * A setting in the current card. A short answer ("Google", "On") sits on
      * the right beside the arrow; a longer one reads under the name.
      */
-    private fun row(title: String, sub: String?, onClick: (() -> Unit)? = null): LinearLayout {
+    private fun row(title: String, sub: String?, onClick: (() -> Unit)? = null): LinearLayout =
+        row(iconFor(title), title, sub, onClick)
+
+    /**
+     * A row whose picture is named outright, for the rows whose words come
+     * from the string resources: a translated title cannot be matched
+     * against English words to find its icon.
+     */
+    private fun row(icon: Int, title: String, sub: String?, onClick: (() -> Unit)? = null): LinearLayout {
         val short = sub != null && onClick != null && sub.length <= SHORT_VALUE
         val row = Grouped.row(
             this,
-            iconFor(title),
+            icon,
             title,
             sub = if (short) null else sub,
             value = if (short) sub else null,
@@ -689,7 +716,11 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun switchRow(title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-        currentCard().add(Grouped.switchRow(this, iconFor(title), title, sub, checked, onChange))
+        switchRow(iconFor(title), title, sub, checked, onChange)
+    }
+
+    private fun switchRow(icon: Int, title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+        currentCard().add(Grouped.switchRow(this, icon, title, sub, checked, onChange))
     }
 
     private fun chooseEngine() {
@@ -729,8 +760,9 @@ class SettingsActivity : AppCompatActivity() {
      */
     private fun backgroundRow() {
         val row = row(
-            "Background",
-            if (Prefs.bgKind == Prefs.BG_PICTURE) "Your picture, dimmed behind the app" else colourName(Prefs.bgColor)
+            R.drawable.ic_palette,
+            getString(R.string.settings_background),
+            if (Prefs.bgKind == Prefs.BG_PICTURE) getString(R.string.settings_background_picture) else colourName(Prefs.bgColor)
         ) { chooseBackground() }
         try {
             val preview = BackdropView(this)

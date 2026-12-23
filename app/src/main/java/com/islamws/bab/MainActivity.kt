@@ -4399,21 +4399,29 @@ class MainActivity : AppCompatActivity() {
             sameFilePending(url, userAgent, mime, name, pending)
             return
         }
+        // A file that can run code is always asked about, with the warning on
+        // the card, even when he turned the usual question off or picked the
+        // link from a menu himself. Everything else keeps the old rules.
+        val safety = DownloadSafety.check(name, url, mime)
         // He picked this from a menu of his own: no question, no skipping.
-        if (explicit) {
+        if (explicit && safety == null) {
             startDownload(url, userAgent, mime, name)
             return
         }
         // A file he already has is not a question. A page that starts a download
         // by itself is not one either. And he can turn the question off.
         val already = SavedFile.finishedFor(db.jobs(), url) != null || Prefs.finishedBefore(url)
-        when (DownloadAsk.decide(already, Prefs.askBeforeDownload, startedByTap)) {
-            DownloadAsk.Choice.SKIP -> return
-            DownloadAsk.Choice.START -> {
-                startDownload(url, userAgent, mime, name)
-                return
+        if (!explicit) {
+            when (DownloadAsk.decide(already, Prefs.askBeforeDownload, startedByTap)) {
+                DownloadAsk.Choice.SKIP -> return
+                DownloadAsk.Choice.START -> {
+                    if (safety == null) {
+                        startDownload(url, userAgent, mime, name)
+                        return
+                    }
+                }
+                DownloadAsk.Choice.ASK -> Unit
             }
-            DownloadAsk.Choice.ASK -> Unit
         }
         showPrompt(
             DownloadPrompt.ask(
@@ -4421,6 +4429,7 @@ class MainActivity : AppCompatActivity() {
                 name = Urls.displayName(name, Urls.host(url)),
                 subtitle = if (already) "You already have this one. Download it again?" else "Download this file?",
                 size = sizeLabel(length),
+                warning = safety?.let { DownloadSafety.warning(it) },
                 onCopy = { copy(url) }
             ) { startDownload(url, userAgent, mime, name) }
         )

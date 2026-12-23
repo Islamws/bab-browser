@@ -16,7 +16,7 @@ android {
         targetSdk 34
         versionCode buildNo
         versionName "1.0." + buildNo
-        resourceConfigurations += ["en"]
+        resourceConfigurations += ["en", "ar"]
     }
 
     signingConfigs {
