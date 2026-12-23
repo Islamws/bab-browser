@@ -367,4 +367,34 @@ object Prefs {
     var lastTabs: String
         get() = sp.getString("last_tabs", "") ?: ""
         set(value) = sp.edit().putString("last_tabs", value).apply()
+
+    /** Ask for the phone's lock before a private tab opens. Off unless he turns it on. */
+    var lockPrivate: Boolean
+        get() = sp.getBoolean("lock_private", false)
+        set(value) = sp.edit().putBoolean("lock_private", value).apply()
+
+    /** Ask for the phone's lock before saved passwords show. Off unless he turns it on. */
+    var lockPasswords: Boolean
+        get() = sp.getBoolean("lock_passwords", false)
+        set(value) = sp.edit().putBoolean("lock_passwords", value).apply()
+
+    /** Clear cookies, site data, cache and history when Bab closes. Off unless he turns it on. */
+    var clearOnExit: Boolean
+        get() = sp.getBoolean("clear_on_exit", false)
+        set(value) = sp.edit().putBoolean("clear_on_exit", value).apply()
+
+    /** The sites "clear when Bab closes" leaves signed in, one per line. */
+    var clearOnExitKeep: String
+        get() = sp.getString("clear_on_exit_keep", "") ?: ""
+        set(value) = sp.edit().putString("clear_on_exit_keep", value).apply()
+
+    /** The version whose "What's new" he has seen; 0 on a phone that never ran Bab. */
+    var whatsNewSeen: Int
+        get() = sp.getInt("whats_new_seen", 0)
+        set(value) = sp.edit().putInt("whats_new_seen", value).apply()
+
+    /** The gesture tour he has seen, by its number, so a new tour shows once. */
+    var tourSeen: Int
+        get() = sp.getInt("tour_seen", 0)
+        set(value) = sp.edit().putInt("tour_seen", value).apply()
 }

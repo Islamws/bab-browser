@@ -78,6 +78,16 @@
                 android:textSize="14sp" />
 
             <ImageView
+                android:id="@+id/addressMic"
+                android:layout_width="36dp"
+                android:layout_height="36dp"
+                android:background="?android:attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Search by voice"
+                android:padding="8dp"
+                android:src="@drawable/ic_mic"
+                android:tint="@color/text_secondary" />
+
+            <ImageView
                 android:id="@+id/addressCopy"
                 android:layout_width="36dp"
                 android:layout_height="36dp"

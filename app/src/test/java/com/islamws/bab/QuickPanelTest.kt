@@ -39,11 +39,13 @@ class QuickPanelTest {
                 QuickPanel.RELOAD, QuickPanel.PRIVATE, QuickPanel.BOOKMARKS, QuickPanel.HISTORY,
                 QuickPanel.DOWNLOADS, QuickPanel.PASSWORDS, QuickPanel.EDIT, QuickPanel.OPEN_APP,
                 QuickPanel.EXTENSIONS, QuickPanel.SEND_APP, QuickPanel.SCAN_QR,
-                QuickPanel.SAVE_LATER, QuickPanel.READ_LIST
+                QuickPanel.SAVE_LATER, QuickPanel.READ_LIST,
+                QuickPanel.SPACES, QuickPanel.ADD_HOME, QuickPanel.SAVE_OFFLINE, QuickPanel.OFFLINE_LIST,
+                QuickPanel.SCREENSHOT, QuickPanel.LISTEN, QuickPanel.SITE_TEXT, QuickPanel.VOICE
             ),
             keys
         )
-        assertEquals(25, keys.size)
+        assertEquals(33, keys.size)
         assertEquals(keys.size, keys.toSet().size)
     }
 

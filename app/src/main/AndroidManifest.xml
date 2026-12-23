@@ -98,6 +98,16 @@
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden|density"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".SettingsActivity" android:exported="false" />
+        <!-- A site from the Home screen, as an app: each one its own card in
+             Recents, opened by the shortcut Bab pinned for it. -->
+        <activity
+            android:name=".WebAppActivity"
+            android:exported="false"
+            android:documentLaunchMode="intoExisting"
+            android:taskAffinity=""
+            android:autoRemoveFromRecents="false"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden|density"
+            android:windowSoftInputMode="adjustResize" />
         <activity android:name=".ExtensionsActivity" android:exported="false" />
 
         <service
@@ -139,6 +149,21 @@
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" />
                 <data android:mimeType="application/pdf" />
+            </intent-filter>
+        </activity>
+
+        <!-- Markdown files (.md) open formatted. Only from another app's own
+             provider, as with PDFs. -->
+        <activity
+            android:name=".MarkdownActivity"
+            android:exported="true"
+            android:label="Bab Markdown">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="text/markdown" />
+                <data android:mimeType="text/x-markdown" />
             </intent-filter>
         </activity>
 

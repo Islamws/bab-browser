@@ -1131,6 +1131,12 @@ class DownloadsActivity : AppCompatActivity() {
                 PdfActivity.openFile(this, target, job.name)
                 return
             }
+            if (target != null && Markdown.isMarkdown(job.name, job.mime)) {
+                // A .md file reads formatted in Bab, as a PDF does.
+                val uri = if (target.startsWith("content://")) Uri.parse(target) else Uri.fromFile(File(target))
+                startActivity(Intent(this, MarkdownActivity::class.java).setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                return
+            }
             if (target != null && target.startsWith("content://")) {
                 val intent = Intent(Intent.ACTION_VIEW)
                 intent.setDataAndType(Uri.parse(target), job.mime ?: "*/*")

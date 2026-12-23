@@ -1,0 +1,296 @@
+package com.islamws.bab
+
+import android.app.Activity
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Rect
+import android.os.Handler
+import android.os.Looper
+import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
+import android.view.PixelCopy
+import android.webkit.WebView
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Locale
+
+/**
+ * Things done to the page he is on: keep it for reading with no connection,
+ * take a picture of all of it from top to bottom, and read it out loud.
+ */
+object PageTools {
+
+    // ---- Offline pages ------------------------------------------------------
+
+    class Offline(val file: File, val title: String, val savedAt: Long)
+
+    fun offlineDir(ctx: Context): File = File(ctx.filesDir, "offline").apply { mkdirs() }
+
+    /** A file name made from the title: letters, digits and spaces, short. */
+    fun fileName(title: String, now: Long): String {
+        val clean = title.replace(Regex("[^\\p{L}\\p{N} ._-]"), " ").replace(Regex("\\s+"), " ").trim().take(60)
+        return now.toString() + "_" + clean.ifEmpty { "page" } + ".mht"
+    }
+
+    fun titleOf(file: File): String =
+        file.name.removeSuffix(".mht").substringAfter('_').ifEmpty { "Saved page" }
+
+    fun offlinePages(ctx: Context): List<Offline> =
+        (offlineDir(ctx).listFiles() ?: emptyArray())
+            .filter { it.isFile && it.name.endsWith(".mht") && it.length() > 0 }
+            .map { Offline(it, titleOf(it), it.name.substringBefore('_').toLongOrNull() ?: it.lastModified()) }
+            .sortedByDescending { it.savedAt }
+
+    /** True for a page Bab kept, which is the only file:// a tab may open. */
+    fun isOffline(ctx: Context, url: String?): Boolean {
+        if (url == null || !url.startsWith("file://")) return false
+        return try {
+            val path = File(android.net.Uri.parse(url).path ?: return false).canonicalPath
+            path.startsWith(offlineDir(ctx).canonicalPath + File.separator)
+        } catch (e: Throwable) {
+            false
+        }
+    }
+
+    /** The whole page, pictures and all, in one file. Done answers the file or null. */
+    fun saveOffline(ctx: Context, web: WebView, title: String, done: (File?) -> Unit) {
+        val target = File(offlineDir(ctx), fileName(title, System.currentTimeMillis()))
+        try {
+            web.saveWebArchive(target.absolutePath, false) { saved ->
+                val file = saved?.let { File(it) }?.takeIf { it.exists() && it.length() > 0 }
+                done(file)
+            }
+        } catch (e: Throwable) {
+            done(null)
+        }
+    }
+
+    // ---- Full-page screenshot ---------------------------------------------
+
+    /** The most screens one picture takes, so a never-ending page still ends. */
+    const val MOST_SCREENS = 30
+
+    /** How much smaller the picture is drawn so it fits in memory. */
+    fun shrinkFor(width: Int, height: Int, maxBytes: Long = 120L * 1024 * 1024): Float {
+        val bytes = width.toLong() * height.toLong() * 4L
+        if (bytes <= maxBytes) return 1f
+        return kotlin.math.sqrt(maxBytes.toDouble() / bytes.toDouble()).toFloat().coerceAtLeast(0.2f)
+    }
+
+    /** Where each screen is scrolled to, in page pixels: the last one meets the bottom. */
+    fun stops(total: Int, view: Int): List<Int> {
+        if (total <= view || view <= 0) return listOf(0)
+        val out = ArrayList<Int>()
+        var y = 0
+        while (y + view < total && out.size < MOST_SCREENS - 1) {
+            out.add(y)
+            y += view
+        }
+        out.add(total - view)
+        return out.distinct()
+    }
+
+    /**
+     * Scrolls the page one screen at a time and copies what is on the screen,
+     * the way a person would, then sews the screens into one tall picture.
+     * Copying the screen catches video frames and anything the graphics card
+     * drew, which drawing the WebView by hand misses.
+     */
+    fun fullScreenshot(activity: Activity, web: WebView, done: (Bitmap?) -> Unit) {
+        val main = Handler(Looper.getMainLooper())
+        web.evaluateJavascript(
+            "(function(){var d=document.documentElement,b=document.body;" +
+                "return [Math.max(d.scrollHeight,b?b.scrollHeight:0),window.innerHeight,window.scrollY].join(',')})()"
+        ) { answer ->
+            try {
+                val parts = answer.trim('"').split(',').map { it.toDouble() }
+                val totalCss = parts[0]
+                val viewCss = parts[1]
+                val backTo = parts[2]
+                if (viewCss <= 0 || web.width <= 0 || web.height <= 0) {
+                    done(null)
+                    return@evaluateJavascript
+                }
+                val pxPerCss = web.height / viewCss
+                val totalPx = (totalCss * pxPerCss).toInt().coerceAtMost(web.height * MOST_SCREENS)
+                val shrink = shrinkFor(web.width, totalPx)
+                val picture = Bitmap.createBitmap(
+                    (web.width * shrink).toInt().coerceAtLeast(1),
+                    (totalPx * shrink).toInt().coerceAtLeast(1),
+                    Bitmap.Config.ARGB_8888
+                )
+                val canvas = Canvas(picture)
+                val places = stops(totalPx, web.height)
+                val screen = Bitmap.createBitmap(web.width, web.height, Bitmap.Config.ARGB_8888)
+                fun finish(ok: Boolean) {
+                    web.evaluateJavascript("window.scrollTo(0,$backTo)", null)
+                    screen.recycle()
+                    if (ok) done(picture) else {
+                        picture.recycle()
+                        done(null)
+                    }
+                }
+                fun shoot(i: Int) {
+                    if (i >= places.size) {
+                        finish(true)
+                        return
+                    }
+                    val y = places[i]
+                    web.evaluateJavascript("window.scrollTo(0," + (y / pxPerCss) + ")", null)
+                    // Pictures that load as they come into view get a moment.
+                    main.postDelayed({
+                        val at = IntArray(2)
+                        web.getLocationInWindow(at)
+                        val rect = Rect(at[0], at[1], at[0] + web.width, at[1] + web.height)
+                        try {
+                            PixelCopy.request(activity.window, rect, screen, { result ->
+                                if (result != PixelCopy.SUCCESS) {
+                                    finish(false)
+                                    return@request
+                                }
+                                // Where the page really is: the last screen
+                                // stops at the bottom, not a whole screen on.
+                                web.evaluateJavascript("window.scrollY") { realCss ->
+                                    val real = ((realCss.toDoubleOrNull() ?: (y / pxPerCss)) * pxPerCss).toInt()
+                                    canvas.save()
+                                    canvas.scale(shrink, shrink)
+                                    canvas.drawBitmap(screen, 0f, real.toFloat(), null)
+                                    canvas.restore()
+                                    shoot(i + 1)
+                                }
+                            }, main)
+                        } catch (e: Throwable) {
+                            finish(false)
+                        }
+                    }, 380)
+                }
+                shoot(0)
+            } catch (e: Throwable) {
+                done(null)
+            }
+        }
+    }
+
+    fun png(bitmap: Bitmap): ByteArray {
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        return out.toByteArray()
+    }
+
+    // ---- Read aloud -------------------------------------------------------
+
+    /** The page's words, the article if it has one: from the page itself. */
+    const val TEXT_SCRIPT =
+        "(function(){var n=document.querySelector('article')||document.querySelector('main')||document.body;" +
+            "return n?n.innerText.slice(0,120000):''})()"
+
+    /** Arabic when most of the letters are Arabic. */
+    fun isArabic(text: String): Boolean {
+        var arabic = 0
+        var latin = 0
+        for (c in text.take(4000)) {
+            if (c in '\u0600'..'\u06FF' || c in '\u0750'..'\u077F') arabic++
+            else if (c in 'a'..'z' || c in 'A'..'Z') latin++
+        }
+        return arabic > latin
+    }
+
+    /**
+     * The words in pieces the speech engine takes (it refuses one over about
+     * 4000 characters), cut at the end of a sentence or a paragraph.
+     */
+    fun pieces(text: String, most: Int = 3500): List<String> {
+        val out = ArrayList<String>()
+        var rest = text.replace(Regex("[ \\t]+"), " ").replace(Regex("\\n{2,}"), "\n").trim()
+        while (rest.isNotEmpty()) {
+            if (rest.length <= most) {
+                out.add(rest)
+                break
+            }
+            val window = rest.substring(0, most)
+            val cut = listOf(window.lastIndexOf('\n'), window.lastIndexOf(". "), window.lastIndexOf("。"),
+                window.lastIndexOf("؟"), window.lastIndexOf("? "), window.lastIndexOf("! "), window.lastIndexOf(' '))
+                .maxOrNull()?.takeIf { it > most / 3 } ?: most
+            out.add(rest.substring(0, cut + 1).trim())
+            rest = rest.substring(cut + 1).trim()
+        }
+        return out.filter { it.isNotBlank() }
+    }
+
+    private var tts: TextToSpeech? = null
+    private var ready = false
+    @Volatile var speaking = false
+        private set
+    private var onEnd: (() -> Unit)? = null
+
+    /** Reads the words out loud; carries on in the background until the end or Stop. */
+    fun speak(ctx: Context, text: String, ended: () -> Unit, failed: (String) -> Unit) {
+        stop()
+        val parts = pieces(text)
+        if (parts.isEmpty()) {
+            failed("There are no words on this page to read")
+            return
+        }
+        onEnd = ended
+        val start = start@{
+            val engine = tts ?: return@start
+            val locale = if (isArabic(text)) Locale("ar") else Locale.getDefault()
+            val ok = engine.setLanguage(locale)
+            if (ok == TextToSpeech.LANG_MISSING_DATA || ok == TextToSpeech.LANG_NOT_SUPPORTED) {
+                if (locale.language == "ar") {
+                    failed("The phone's voice has no Arabic. Add it in Settings › Text-to-speech")
+                    return@start
+                }
+                engine.setLanguage(Locale.ENGLISH)
+            }
+            speaking = true
+            parts.forEachIndexed { i, part ->
+                engine.speak(part, if (i == 0) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "bab_$i" + if (i == parts.size - 1) "_end" else "")
+            }
+        }
+        if (tts != null && ready) {
+            start()
+            return
+        }
+        tts = TextToSpeech(ctx.applicationContext) { status ->
+            ready = status == TextToSpeech.SUCCESS
+            if (!ready) {
+                failed("The phone has no voice to read with")
+                return@TextToSpeech
+            }
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(id: String?) = Unit
+                override fun onDone(id: String?) {
+                    if (id?.endsWith("_end") == true) {
+                        speaking = false
+                        Handler(Looper.getMainLooper()).post { onEnd?.invoke() }
+                    }
+                }
+                @Deprecated("Deprecated in Java")
+                override fun onError(id: String?) {
+                    speaking = false
+                }
+            })
+            start()
+        }
+    }
+
+    fun stop() {
+        speaking = false
+        try {
+            tts?.stop()
+        } catch (e: Throwable) {
+        }
+    }
+
+    fun shutdown() {
+        stop()
+        try {
+            tts?.shutdown()
+        } catch (e: Throwable) {
+        }
+        tts = null
+        ready = false
+    }
+}

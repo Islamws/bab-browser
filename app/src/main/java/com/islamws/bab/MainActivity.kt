@@ -74,6 +74,11 @@ private const val CARD_NEW_TAB = -1
 
 class MainActivity : AppCompatActivity() {
 
+    private companion object {
+        /** Cleared once per run of the app, not on every screen turn. */
+        var cleanedThisRun = false
+    }
+
     private lateinit var db: Db
     private lateinit var backdrop: BackdropView
     private lateinit var webContainer: FrameLayout
@@ -83,6 +88,19 @@ class MainActivity : AppCompatActivity() {
     private val qrScan = registerForActivityResult(com.journeyapps.barcodescanner.ScanContract()) { result ->
         val text = result?.contents ?: return@registerForActivityResult
         onQrScanned(text)
+    }
+    /** What he said into the microphone, searched or opened like typing it. */
+    private val voiceSearch = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val said = result.data
+            ?.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS)
+            ?.firstOrNull()?.trim()
+        if (result.resultCode == RESULT_OK && !said.isNullOrEmpty()) {
+            openAddress()
+            addressInput.setText(said)
+            submitAddress()
+        }
     }
     private lateinit var progress: ProgressBar
     private lateinit var pillTitle: TextView
@@ -108,6 +126,8 @@ class MainActivity : AppCompatActivity() {
 
     /** The two ways out of a full switcher: empty tabs, or every tab. */
     private var tabsActions: LinearLayout? = null
+    /** The spaces, as chips along the top of the tabs screen. */
+    private var spacesRow: LinearLayout? = null
 
     /** Tabs closed in this session, newest last, so a sweep can be undone. */
     private val closedTabs = ArrayList<String>()
@@ -229,6 +249,8 @@ class MainActivity : AppCompatActivity() {
     private inner class Tab(val id: Int) {
         lateinit var web: WebView
         var pinned: Boolean = false
+        /** The space this tab is in (see Spaces); Main is "". */
+        var space: String = Spaces.MAIN
         var title: String = ""
         var url: String = ""
         /** The address that failed, while its error page is on screen. */
@@ -388,6 +410,7 @@ class MainActivity : AppCompatActivity() {
         linkBadge.setOnClickListener { startActivity(Intent(this, DownloadsActivity::class.java)) }
         linkBadge.setOnLongClickListener { showLinks(); true }
         findViewById<View>(R.id.addressGo).setOnClickListener { submitAddress() }
+        findViewById<View>(R.id.addressMic).setOnClickListener { startVoiceSearch() }
         addressCopy.setOnClickListener { copyAddress() }
         findViewById<View>(R.id.addressClose).setOnClickListener { closeAddress() }
         addressInput.addTextChangedListener(object : android.text.TextWatcher {
@@ -416,6 +439,13 @@ class MainActivity : AppCompatActivity() {
         findViewById<View>(R.id.findNext).setOnClickListener { currentTab()?.web?.findNext(true) }
         findViewById<View>(R.id.findPrev).setOnClickListener { currentTab()?.web?.findNext(false) }
 
+        Spaces.init(this)
+        // "Clear when Bab closes": a start from nothing is a close he may never
+        // have seen, so it is cleared here as well as on the way out.
+        if (savedInstanceState == null && Prefs.clearOnExit && !cleanedThisRun) {
+            cleanedThisRun = true
+            clearOnExitNow()
+        }
         val remembered = savedInstanceState?.getStringArrayList("tabs")
             ?: Prefs.lastTabs.split("\n").filter { it.isNotBlank() }
         val plan = try {
@@ -432,16 +462,25 @@ class MainActivity : AppCompatActivity() {
             if (plan.recoveredFromCrash) toast(Startup.RECOVERED)
         } else {
             restoringTabs = true
+            val known = Spaces.all().mapTo(HashSet()) { it.id }
+            val spaceOf = try {
+                Spaces.spacesFor(plan.tabs, savedInstanceState?.getString("tab_spaces") ?: Spaces.lastTabs, known)
+            } catch (e: Throwable) {
+                plan.tabs.map { Spaces.MAIN }
+            }
             plan.tabs.forEachIndexed { index, url ->
                 try {
-                    newTab(url, select = false, sleeping = index > 0)
+                    newTab(url, select = false, sleeping = index > 0, inSpace = spaceOf.getOrElse(index) { Spaces.MAIN })
                 } catch (e: Throwable) {
                     // One tab that will not open must not stop the rest.
                     CrashLog.record(this, "restoring a tab", e)
                 }
             }
             restoringTabs = false
-            if (tabs.isNotEmpty()) selectTab(0) else newTab(null)
+            // He comes back to the space he was in, at its first tab.
+            val wanted = Spaces.current
+            val first = tabs.indexOfFirst { it.space == wanted }.takeIf { it >= 0 } ?: 0
+            if (tabs.isNotEmpty()) selectTab(first) else newTab(null)
         }
         handleIntent(intent)
         Night.watch(nightWatcher)
@@ -464,6 +503,7 @@ class MainActivity : AppCompatActivity() {
                     WebSettingsCompat.setAlgorithmicDarkeningAllowed(tab.web.settings, false)
                 }
                 tab.web.evaluateJavascript(if (on) WebScripts.DARK_JS else WebScripts.UNDARK_JS, null)
+                pageBackground(tab.web, tab.address())
             } catch (e: Throwable) {
                 CrashLog.record(this, "changing night mode on a tab", e)
             }
@@ -477,6 +517,23 @@ class MainActivity : AppCompatActivity() {
             backdrop.refresh()
         } catch (e: Throwable) {
             CrashLog.record(this, "changing night mode on the bars", e)
+        }
+    }
+
+    /**
+     * What shows behind a page while it loads. A blank tab is see-through, so
+     * the new-tab page and his background show. A website with night mode off
+     * gets white behind it, the colour almost every site starts with: see-through
+     * there showed the dark background for a moment before each white page,
+     * a dark flash on every load. With night mode on the pages are darkened, so
+     * the dark background behind them is already the right colour.
+     */
+    private fun pageBackground(web: WebView, url: String?) {
+        try {
+            val site = url != null && (url.startsWith("http://") || url.startsWith("https://"))
+            web.setBackgroundColor(if (site && !Prefs.nightMode) Color.WHITE else Color.TRANSPARENT)
+        } catch (e: Throwable) {
+            // The look of the gap is not worth a crash.
         }
     }
 
@@ -502,6 +559,26 @@ class MainActivity : AppCompatActivity() {
             if (query.length < 2) {
                 suggestions.visibility = View.GONE
                 return
+            }
+            // A page that is already open in another tab comes first, as a way
+            // back to it instead of a second copy.
+            val lower = query.lowercase()
+            tabs.filterIndexed { i, tab ->
+                i != current && !Tabs.isBlank(tab.address()) &&
+                    (tab.title.lowercase().contains(lower) || tab.address().orEmpty().lowercase().contains(lower))
+            }.take(3).forEach { tab ->
+                val host = Urls.host(tab.address())
+                val title = Urls.displayName(tab.title, host).ifEmpty { Urls.prettyReadable(tab.address()) }
+                val where = if (tab.space != space) "  ·  in " + Spaces.find(tab.space).name else ""
+                val row = suggestionRow("⇥  " + title, "Switch to this open tab" + where, tab.address().orEmpty())
+                val tabId = tab.id
+                row.setOnClickListener {
+                    suggestions.visibility = View.GONE
+                    addressInput.setText("")
+                    closeAddress()
+                    tabs.indexOfFirst { it.id == tabId }.takeIf { it >= 0 }?.let { selectTab(it) }
+                }
+                suggestions.addView(row)
             }
             val found = db.suggest(query, 6)
             found.forEach { entry ->
@@ -740,8 +817,8 @@ class MainActivity : AppCompatActivity() {
             true
         }
         // The arcs either side go to the tab they point at.
-        arcPrev.setOnClickListener { if (current > 0) selectTab(current - 1) }
-        arcNext.setOnClickListener { if (current < tabs.size - 1) selectTab(current + 1) }
+        arcPrev.setOnClickListener { neighbourIndex(-1, wrap = false)?.let { selectTab(it) } }
+        arcNext.setOnClickListener { neighbourIndex(1, wrap = false)?.let { selectTab(it) } }
 
         // Swiping the pill moves between tabs. This detector only watches the
         // finger: the listener always returns false, so the tap above still
@@ -807,13 +884,13 @@ class MainActivity : AppCompatActivity() {
             val host = Urls.host(currentTab()?.web?.url)
             val letter = if (host.isEmpty()) "?" else host.take(1).uppercase()
             tabCount.text = letter
-            tabCount.contentDescription = tabs.size.toString() + " tabs"
+            tabCount.contentDescription = spaceTabs().size.toString() + " tabs"
         } else {
             val blank = currentTab()?.failedUrl == null &&
                 (currentTab()?.web?.url.isNullOrBlank() || currentTab()?.web?.url == "about:blank")
         if (blank) showNewTabPage() else hideNewTabPage()
-        tabCount.text = tabs.size.toString()
-            tabCount.contentDescription = tabs.size.toString() + " tabs"
+        tabCount.text = spaceTabs().size.toString()
+            tabCount.contentDescription = spaceTabs().size.toString() + " tabs"
         }
         backButton.alpha = if (tab.web.canGoBack()) 1f else 0.35f
         // Always there, because the manager is always worth reaching; the accent
@@ -829,9 +906,8 @@ class MainActivity : AppCompatActivity() {
     /** The "( )" either side of the pill: shown when a tab is that way, in its colour. */
     private fun updateArcs() {
         try {
-            val (before, after) = Neighbors.of(current, tabs.size)
-            paintArc(arcPrev, before?.let { tabs.getOrNull(it) })
-            paintArc(arcNext, after?.let { tabs.getOrNull(it) })
+            paintArc(arcPrev, neighbourIndex(-1, wrap = false)?.let { tabs.getOrNull(it) })
+            paintArc(arcNext, neighbourIndex(1, wrap = false)?.let { tabs.getOrNull(it) })
         } catch (e: Throwable) {
             CrashLog.record(this, "drawing the tab arcs", e)
         }
@@ -857,9 +933,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private fun newTab(url: String?, select: Boolean = true, sleeping: Boolean = false): Tab {
+    private fun newTab(
+        url: String?,
+        select: Boolean = true,
+        sleeping: Boolean = false,
+        inSpace: String = space
+    ): Tab {
         dismissPrompt()
         val tab = Tab(nextTabId++)
+        tab.space = inSpace
         val web = buildWeb(tab)
         CookieManager.getInstance().setAcceptCookie(true)
         tab.web = web
@@ -872,6 +954,7 @@ class MainActivity : AppCompatActivity() {
             tab.asleep = true
             tab.lastSeen = 0L
         } else {
+            if (PageTools.isOffline(this, start)) web.settings.allowFileAccess = true
             if (select) selectTab(tabs.size - 1)
             applyUserAgent(web, start)
             web.loadUrl(upgradeTyped(tab, start))
@@ -886,6 +969,9 @@ class MainActivity : AppCompatActivity() {
     /** A WebView set up the way every tab's is, not yet loading anything. */
     private fun buildWeb(tab: Tab): BabWebView {
         val web = BabWebView(this)
+        // A space that keeps its own sign-ins puts its tabs in their own profile,
+        // which has to happen before the WebView is used for anything.
+        SpaceProfiles.apply(web, Spaces.find(tab.space).profile)
         web.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT
         )
@@ -1091,6 +1177,7 @@ class MainActivity : AppCompatActivity() {
             val state = tab.sleepState
             tab.sleepState = null
             applyUserAgent(tab.web, tab.url)
+            if (PageTools.isOffline(this, tab.url)) tab.web.settings.allowFileAccess = true
             val restored = if (state != null) tab.web.restoreState(state) else null
             if (restored == null || restored.size == 0) {
                 if (tab.url.isNotBlank()) tab.web.loadUrl(tab.url)
@@ -1212,6 +1299,10 @@ class MainActivity : AppCompatActivity() {
         current = index
         inReader = false
         val tab = tabs[index]
+        if (tab.space != space) {
+            space = tab.space
+            Spaces.current = space
+        }
         tab.lastSeen = System.currentTimeMillis()
         wakeTab(tab)
         webContainer.removeAllViews()
@@ -1242,10 +1333,25 @@ class MainActivity : AppCompatActivity() {
             newTab(null)
             return
         }
+        val wasCurrent = index == current
         when {
             index < current -> current -= 1
             index == current -> current = minOf(current, tabs.size - 1)
             current >= tabs.size -> current = tabs.size - 1
+        }
+        if (wasCurrent && tabs.getOrNull(current)?.space != tab.space) {
+            // The tab he closed was the last one where it stood in its space:
+            // the nearest one in the same space takes its place, and a space
+            // left empty gets a blank tab rather than throwing him into another.
+            val same = tabs.indices.filter { tabs[it].space == tab.space }
+            val near = same.lastOrNull { it < index } ?: same.firstOrNull()
+            if (near == null) {
+                current = -1
+                newTab(null, inSpace = tab.space)
+                refreshTabsSheet()
+                return
+            }
+            current = near
         }
         selectTab(current)
         // The cards are a plain list of views, so the list is rebuilt from the
@@ -1257,11 +1363,21 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun switchTab(delta: Int) {
-        if (tabs.size < 2) return
-        selectTab((current + delta + tabs.size) % tabs.size)
+        val next = neighbourIndex(delta, wrap = true) ?: return
+        selectTab(next)
     }
 
     private fun currentTab(): Tab? = tabs.getOrNull(current)
+
+    /** The space he is in now. With no other space made, every tab is in Main. */
+    private var space: String = Spaces.MAIN
+
+    /** The tabs in the space he is in, in their order. */
+    private fun spaceTabs(): List<Tab> = tabs.filter { it.space == space }
+
+    /** The tab next to the current one in its space, or null. */
+    private fun neighbourIndex(delta: Int, wrap: Boolean): Int? =
+        Spaces.neighbour(tabs.map { it.space }, current, delta, wrap)
 
     private fun tabOf(web: WebView): Tab? = tabs.firstOrNull { it.web === web }
 
@@ -1430,7 +1546,22 @@ class MainActivity : AppCompatActivity() {
                 -1,
                 startedByTap = true
             )
-            FileNav.Route.PAGE -> load(address)
+            FileNav.Route.PAGE -> {
+                // The page is open already: he is taken to it, not given a twin.
+                val twin = tabs.indexOfFirst { it !== currentTab() && Tabs.sameAddress(it.address(), address) }
+                if (twin >= 0) {
+                    val here = currentTab()
+                    val twinTab = tabs[twin]
+                    selectTab(twin)
+                    if (here != null && Tabs.isBlank(here.address()) && tabs.size > 1) {
+                        tabs.indexOf(here).takeIf { it >= 0 }?.let { closeTab(it) }
+                        tabs.indexOf(twinTab).takeIf { it >= 0 }?.let { selectTab(it) }
+                    }
+                    toast("Already open: Bab took you to that tab")
+                } else {
+                    load(address)
+                }
+            }
         }
     }
 
@@ -1497,7 +1628,9 @@ class MainActivity : AppCompatActivity() {
                 pinned = tab.pinned,
                 desktop = host.isNotEmpty() && db.isDesktop(host),
                 reader = inReader,
-                sendTo = SendApp.pickedName(this)
+                sendTo = SendApp.pickedName(this),
+                listening = PageTools.speaking,
+                siteText = SiteText.own(host) != null
             )
             QuickPanel.show(this, state) { action -> quickAction(action) }
         } catch (e: Throwable) {
@@ -1563,7 +1696,266 @@ class MainActivity : AppCompatActivity() {
             // The same card can change where links go, with "ask me every time"
             // in it, so a wrong destination is never more than one tap away.
             QuickPanel.SEND_APP_CHANGE -> SendApp.pick(this, onChange = {})
+            QuickPanel.SPACES -> showSpaces()
+            QuickPanel.ADD_HOME -> addToHome()
+            QuickPanel.SAVE_OFFLINE -> saveOffline()
+            QuickPanel.OFFLINE_LIST -> showOfflinePages()
+            QuickPanel.SCREENSHOT -> takeFullScreenshot()
+            QuickPanel.LISTEN -> listen()
+            QuickPanel.SITE_TEXT -> chooseSiteText(host)
+            QuickPanel.VOICE -> startVoiceSearch()
         }
+    }
+
+    private fun startVoiceSearch() {
+        try {
+            val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(
+                    android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL,
+                    android.speech.RecognizerIntent.LANGUAGE_MODEL_WEB_SEARCH
+                )
+                .putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, "Say what to search for")
+            voiceSearch.launch(intent)
+        } catch (e: Throwable) {
+            toast("This phone has no voice typing. Google's app or keyboard adds it")
+        }
+    }
+
+    /**
+     * Puts the site on the Home screen as an app. Its name, start page, colour
+     * and icon come from the site's own web app manifest when it has one, and
+     * from the page and its icon when it has not.
+     */
+    private fun addToHome() {
+        val tab = currentTab() ?: return
+        val pageUrl = tab.web.url ?: ""
+        if (!pageUrl.startsWith("https://") && !pageUrl.startsWith("http://")) {
+            toast("Open a website first")
+            return
+        }
+        if (!androidx.core.content.pm.ShortcutManagerCompat.isRequestPinShortcutSupported(this)) {
+            toast("This phone's Home screen does not take shortcuts")
+            return
+        }
+        val agent = tab.web.settings.userAgentString
+        val pageIcon = tab.icon
+        val pageTitle = tab.title
+        toast("Reading the site…")
+        tab.web.evaluateJavascript(
+            "(function(){function h(s){var e=document.querySelector(s);return e?e.href:''}" +
+                "function c(s){var e=document.querySelector(s);return e?e.content:''}" +
+                "return JSON.stringify({m:h('link[rel=\"manifest\"]'),a:h('link[rel=\"apple-touch-icon\"]')," +
+                "t:c('meta[name=\"theme-color\"]'),n:c('meta[name=\"application-name\"]')||c('meta[property=\"og:site_name\"]')})})()"
+        ) { raw ->
+            val info = try {
+                MiniJson.parse(MiniJson.parse(raw) as? String ?: "{}") as? Map<*, *>
+            } catch (e: Throwable) {
+                null
+            } ?: emptyMap<String, Any?>()
+            val manifestUrl = MiniJson.text(info["m"]).orEmpty()
+            val touchIcon = MiniJson.text(info["a"]).orEmpty()
+            val metaColour = MiniJson.text(info["t"])?.let { WebApps.parseColour(it) }
+            val metaName = MiniJson.text(info["n"]).orEmpty()
+            Thread {
+                var found: WebApps.Found? = null
+                if (manifestUrl.isNotEmpty()) {
+                    WebApps.fetch(manifestUrl, agent, 300_000)?.let { bytes ->
+                        found = try {
+                            WebApps.readManifest(String(bytes), manifestUrl, pageUrl)
+                        } catch (e: Throwable) {
+                            null
+                        }
+                    }
+                }
+                val icon = found?.icons?.let { WebApps.pickIcon(it) }
+                var picture = icon?.let { WebApps.decode(WebApps.fetch(it.url, agent)) }
+                var maskable = picture != null && icon?.maskable == true
+                if (picture == null && touchIcon.isNotEmpty()) {
+                    picture = WebApps.decode(WebApps.fetch(touchIcon, agent))
+                    maskable = false
+                }
+                if (picture == null) picture = pageIcon
+                val host = Urls.host(pageUrl)
+                val name = found?.name?.takeIf { it.isNotBlank() }
+                    ?: metaName.takeIf { it.isNotBlank() }
+                    ?: Urls.displayName(pageTitle, host).ifBlank { host }
+                val colour = (found?.colour ?: metaColour ?: picture?.let { TabTint.of(it) } ?: getColor(R.color.accent)) or 0xFF000000.toInt()
+                val start = found?.start ?: pageUrl
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    confirmAddToHome(name, start, colour, picture, maskable)
+                }
+            }.start()
+        }
+    }
+
+    private fun confirmAddToHome(name: String, start: String, colour: Int, picture: android.graphics.Bitmap?, maskable: Boolean) {
+        val sheet = Panel.sheet(this)
+        sheet.title("Add to Home screen")
+        val preview = android.widget.ImageView(this)
+        val icon = WebApps.adaptive(picture, colour, name, maskable)
+        preview.setImageBitmap(icon)
+        preview.clipToOutline = true
+        preview.outlineProvider = object : android.view.ViewOutlineProvider() {
+            override fun getOutline(view: View, outline: android.graphics.Outline) {
+                outline.setRoundRect(0, 0, view.width, view.height, view.width * 0.28f)
+            }
+        }
+        val holder = FrameLayout(this)
+        holder.addView(preview, FrameLayout.LayoutParams(dp(72), dp(72), Gravity.CENTER))
+        holder.setPadding(0, dp(6), 0, dp(6))
+        sheet.add(holder)
+        val field = sheet.input("Name on the Home screen", name) { typed -> pinWebApp(typed, start, colour, icon) }
+        sheet.row("Add", sub = "Opens on its own, like an app: " + Urls.prettyReadable(start)) {
+            pinWebApp(field.text.toString(), start, colour, icon)
+        }
+        sheet.show()
+    }
+
+    private fun pinWebApp(name: String, start: String, colour: Int, icon: android.graphics.Bitmap) {
+        val app = WebApps.App(
+            id = WebApps.idFor(start),
+            name = Spaces.clean(name).ifBlank { Urls.host(start) },
+            start = start,
+            scope = DesktopSite.key(Urls.host(start)),
+            colour = colour
+        )
+        if (WebApps.pin(this, app, icon)) {
+            toast("Added. Your phone may ask you to place it")
+        } else {
+            toast("The Home screen did not take it")
+        }
+    }
+
+    /** The page as it is now, kept on the phone for reading with no connection. */
+    private fun saveOffline() {
+        val tab = currentTab() ?: return
+        val url = tab.web.url ?: ""
+        if (Tabs.isBlank(url) || url.startsWith("file://")) {
+            toast("Open a page first")
+            return
+        }
+        val title = Urls.displayName(tab.title, Urls.host(url)).ifBlank { Urls.host(url) }
+        PageTools.saveOffline(this, tab.web, title) { file ->
+            if (file == null) toast("This page could not be kept") else toast("Saved for offline reading")
+        }
+    }
+
+    private fun showOfflinePages() {
+        val pages = PageTools.offlinePages(this)
+        val sheet = Panel.sheet(this)
+        sheet.title(if (pages.isEmpty()) "Offline pages" else "Offline pages  ·  " + pages.size)
+        if (pages.isEmpty()) {
+            sheet.row("None yet", sub = "\"Save offline\" in this panel keeps the page you are on") {}
+        }
+        val format = java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.MEDIUM, java.text.DateFormat.SHORT)
+        pages.forEach { page ->
+            val size = android.text.format.Formatter.formatShortFileSize(this, page.file.length())
+            sheet.row(page.title, sub = format.format(java.util.Date(page.savedAt)) + "  ·  " + size) {
+                openOffline(page.file)
+            }
+        }
+        if (pages.isNotEmpty()) {
+            sheet.row("Delete a page…") {
+                val pick = Panel.sheet(this)
+                pick.title("Delete which?")
+                pages.forEach { page ->
+                    pick.row(page.title) {
+                        page.file.delete()
+                        toast("Deleted")
+                    }
+                }
+                pick.show()
+            }
+        }
+        sheet.show()
+    }
+
+    private fun openOffline(file: java.io.File) {
+        val tab = newTab(null)
+        tab.web.settings.allowFileAccess = true
+        tab.web.loadUrl(android.net.Uri.fromFile(file).toString())
+    }
+
+    /** All of the page, top to bottom, as one picture in Downloads/Bab/Screenshots. */
+    private fun takeFullScreenshot() {
+        val tab = currentTab() ?: return
+        if (Tabs.isBlank(tab.web.url)) {
+            toast("Open a page first")
+            return
+        }
+        toast("Taking the whole page…")
+        bottomColumn.visibility = View.INVISIBLE
+        PageTools.fullScreenshot(this, tab.web) { picture ->
+            bottomColumn.visibility = View.VISIBLE
+            if (picture == null) {
+                toast("The page could not be pictured")
+                return@fullScreenshot
+            }
+            Thread {
+                val name = "Bab " + java.text.SimpleDateFormat("yyyy-MM-dd HH.mm.ss", java.util.Locale.US)
+                    .format(java.util.Date()) + ".png"
+                val saved = try {
+                    PublicStorage.saveBytes(this, "Screenshots", name, "image/png", PageTools.png(picture))
+                } catch (e: Throwable) {
+                    null
+                } finally {
+                    picture.recycle()
+                }
+                runOnUiThread {
+                    toast(if (saved != null) "Saved in Downloads/Bab/Screenshots" else "The picture could not be saved")
+                }
+            }.start()
+        }
+    }
+
+    /** Reads the page out loud; the same tile stops it. */
+    private fun listen() {
+        if (PageTools.speaking) {
+            PageTools.stop()
+            toast("Stopped reading")
+            return
+        }
+        val tab = currentTab() ?: return
+        tab.web.evaluateJavascript(PageTools.TEXT_SCRIPT) { raw ->
+            val text = try {
+                MiniJson.parse(raw) as? String
+            } catch (e: Throwable) {
+                null
+            }.orEmpty()
+            PageTools.speak(
+                this,
+                text,
+                ended = { },
+                failed = { why -> runOnUiThread { toast(why) } }
+            )
+            if (text.isNotBlank()) toast("Reading the page. Tap Listen again to stop")
+        }
+    }
+
+    /** A text size for this site only; the usual size for every other. */
+    private fun chooseSiteText(host: String) {
+        if (host.isEmpty()) {
+            toast("Open a website first")
+            return
+        }
+        val own = SiteText.own(host)
+        val sheet = Panel.sheet(this)
+        sheet.title("Text size on " + DesktopSite.key(host))
+        sheet.row("Usual size", sub = Prefs.textZoom.toString() + "%  ·  as every other site", trailing = if (own == null) "✓" else null) {
+            SiteText.set(host, null)
+            currentTab()?.web?.settings?.textZoom = Prefs.textZoom
+        }
+        var percent = QuickPanel.TEXT_MIN
+        while (percent <= QuickPanel.TEXT_MAX) {
+            val value = percent
+            sheet.row(value.toString() + "%", trailing = if (own == value) "✓" else null) {
+                SiteText.set(host, value)
+                currentTab()?.web?.settings?.textZoom = SiteText.zoomFor(host)
+            }
+            percent += 10
+        }
+        sheet.show()
     }
 
     /** The shield: whether it is on, what it stopped here, and the site's own switch. */
@@ -2001,6 +2393,17 @@ class MainActivity : AppCompatActivity() {
                 }
                 column.addView(tabsCountLine)
 
+                val spacesScroll = android.widget.HorizontalScrollView(this).apply {
+                    isHorizontalScrollBarEnabled = false
+                }
+                spacesRow = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(dp(2), 0, dp(2), dp(10))
+                }
+                spacesScroll.addView(spacesRow)
+                column.addView(spacesScroll)
+
                 tabsActions = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     setPadding(dp(2), 0, dp(2), dp(10))
@@ -2199,8 +2602,8 @@ class MainActivity : AppCompatActivity() {
     private fun fillTabActions() {
         val row = tabsActions ?: return
         row.removeAllViews()
-        val empties = tabs.count { Tabs.isBlank(it.address()) }
-        val open = tabs.size
+        val empties = spaceTabs().count { Tabs.isBlank(it.address()) }
+        val open = spaceTabs().size
         row.addView(
             tabAction(
                 if (empties > 0) "Close " + empties + " empty" else "No empty tabs",
@@ -2330,7 +2733,7 @@ class MainActivity : AppCompatActivity() {
         try {
             while (index >= 0) {
                 val tab = tabs[index]
-                if (Tabs.isBlank(tab.address()) && index != current && tabs.size > 1) {
+                if (tab.space == space && Tabs.isBlank(tab.address()) && index != current && spaceTabs().size > 1) {
                     // Only a real page is worth remembering: an empty tab has
                     // nothing to reopen.
                     tab.address()?.takeIf { !Tabs.isBlank(it) }?.let { closedTabs.add(it) }
@@ -2354,7 +2757,7 @@ class MainActivity : AppCompatActivity() {
             Urls.displayName(tab.title.ifBlank { host }, host).ifBlank { "a blank tab" }
         } ?: "a blank tab"
         val sheet = Panel.sheet(this)
-        sheet.title("Close all " + tabs.size + " tabs?")
+        sheet.title("Close all " + spaceTabs().size + " tabs?")
         sheet.row(
             "Every tab closes, including the one you are on",
             sub = "You are on: " + where
@@ -2364,6 +2767,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun closeEveryTab() {
+        if (tabs.any { it.space != space }) {
+            // Other spaces keep their tabs: "close all" is about the one he is in.
+            closeSpaceTabs()
+            return
+        }
         tabs.forEach { tab ->
             tab.address()?.takeIf { !Tabs.isBlank(it) }?.let { closedTabs.add(it) }
             (tab.web.parent as? ViewGroup)?.removeView(tab.web)
@@ -2384,6 +2792,242 @@ class MainActivity : AppCompatActivity() {
         }
         refreshTabsSheet()
         toast("Closed every tab. One blank tab is open")
+    }
+
+    /** "Close all" in a space: its tabs go, the other spaces keep theirs. */
+    private fun closeSpaceTabs() {
+        val leaving = tabs.filter { it.space == space }
+        sheetBatching++
+        try {
+            leaving.forEach { tab ->
+                tab.address()?.takeIf { !Tabs.isBlank(it) }?.let { closedTabs.add(it) }
+                val at = tabs.indexOf(tab)
+                if (at < 0) return@forEach
+                if (tab.id == soundOwner) {
+                    soundOwner = -1
+                    PlaybackService.stop(this)
+                }
+                soundTabs.remove(tab.id)
+                tabs.removeAt(at)
+                if (at < current) current--
+                (tab.web.parent as? ViewGroup)?.removeView(tab.web)
+                try {
+                    tab.web.stopLoading()
+                    tab.web.destroy()
+                } catch (e: Throwable) {
+                    // A tab that will not die must not stop the rest.
+                }
+            }
+            current = -1
+            newTab(null, inSpace = space)
+        } finally {
+            sheetBatching--
+        }
+        refreshTabsSheet()
+        toast("Closed the tabs in " + Spaces.find(space).name + ". One blank tab is open")
+    }
+
+    /** The chips along the top of the tabs screen: every space, then a +. */
+    private fun fillSpacesRow() {
+        val row = spacesRow ?: return
+        row.removeAllViews()
+        Spaces.all().forEach { item ->
+            val count = tabs.count { it.space == item.id }
+            val chip = spaceChip(item.name + "  " + count, item.colour, item.id == space)
+            chip.setOnClickListener { goToSpace(item.id) }
+            chip.setOnLongClickListener {
+                editSpace(item)
+                true
+            }
+            row.addView(chip)
+        }
+        val add = spaceChip("+ Space", getColor(R.color.text_secondary), false)
+        add.setOnClickListener { askNewSpace() }
+        row.addView(add)
+    }
+
+    private fun spaceChip(text: String, colour: Int, on: Boolean): TextView {
+        val chip = TextView(this)
+        chip.text = text
+        chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+        chip.setTypeface(chip.typeface, if (on) android.graphics.Typeface.BOLD else android.graphics.Typeface.NORMAL)
+        chip.setTextColor(if (on) Color.WHITE else getColor(R.color.text_primary))
+        chip.setPadding(dp(14), dp(8), dp(14), dp(8))
+        val shape = android.graphics.drawable.GradientDrawable()
+        shape.cornerRadius = dp(18).toFloat()
+        if (on) {
+            shape.setColor(colour)
+        } else {
+            shape.setColor((colour and 0x00FFFFFF) or 0x26000000)
+            shape.setStroke(dp(1), (colour and 0x00FFFFFF) or 0x66000000)
+        }
+        chip.background = shape
+        chip.layoutParams = LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).also { it.marginEnd = dp(8) }
+        return chip
+    }
+
+    /** Into another space: its last-seen tab, or a blank one if it has none. */
+    private fun goToSpace(id: String) {
+        if (id == space && currentTab()?.space == id) {
+            refreshTabsSheet()
+            return
+        }
+        space = id
+        Spaces.current = id
+        val inIt = tabs.indices.filter { tabs[it].space == id }
+        val pick = inIt.maxByOrNull { tabs[it].lastSeen }
+        if (pick != null) selectTab(pick) else newTab(null, inSpace = id)
+        if (tabsScreenShowing()) fillTabsSheet() else toast("Space: " + Spaces.find(id).name)
+    }
+
+    private fun askNewSpace(then: ((Spaces.Space) -> Unit)? = null) {
+        val sheet = Panel.sheet(this)
+        sheet.title("New space")
+        var separate = false
+        val separateRow = if (SpaceProfiles.supported()) {
+            Grouped.switchRow(
+                this,
+                R.drawable.ic_key,
+                "Its own sign-ins",
+                "Cookies and logins apart from your other spaces",
+                false
+            ) { on -> separate = on }
+        } else null
+        val name = sheet.input("Name, like Work or Films", "") { typed ->
+            val made = Spaces.add(typed, separate)
+            if (then != null) then(made) else goToSpace(made.id)
+        }
+        separateRow?.let { sheet.add(it) }
+        sheet.row("Make it") {
+            val made = Spaces.add(name.text.toString(), separate)
+            if (then != null) then(made) else goToSpace(made.id)
+        }
+        sheet.show()
+        name.requestFocus()
+        name.postDelayed({
+            (getSystemService(Context.INPUT_METHOD_SERVICE) as? android.view.inputmethod.InputMethodManager)
+                ?.showSoftInput(name, 0)
+        }, 150)
+    }
+
+    /** A hold on a space's chip: rename, colour, remove. */
+    private fun editSpace(item: Spaces.Space) {
+        val sheet = Panel.sheet(this)
+        sheet.title(item.name + if (item.isolated) "  ·  own sign-ins" else "")
+        if (item.isMain) {
+            sheet.row("Main is always here", sub = "Its tabs are the ones you had before spaces") {}
+            sheet.show()
+            return
+        }
+        sheet.row("Rename") {
+            val ask = Panel.sheet(this)
+            ask.title("Rename " + item.name)
+            ask.input("Name", item.name) { typed ->
+                Spaces.rename(item.id, typed)
+                refreshAfterSpaces()
+            }
+            ask.show()
+        }
+        sheet.row("Change colour") {
+            val pick = Panel.sheet(this)
+            pick.title("Colour")
+            Spaces.COLOURS.forEachIndexed { i, colour ->
+                pick.add(spaceChip("Colour " + (i + 1), colour, colour == item.colour).also { chip ->
+                    chip.setOnClickListener {
+                        Spaces.recolour(item.id, colour)
+                        pick.dismiss()
+                        refreshAfterSpaces()
+                    }
+                })
+            }
+            pick.show()
+        }
+        val count = tabs.count { it.space == item.id }
+        sheet.row("Remove this space", sub = if (count == 0) "It has no tabs" else "Its " + count + " tabs move to Main") {
+            removeSpace(item)
+        }
+        sheet.show()
+    }
+
+    private fun removeSpace(item: Spaces.Space) {
+        val moving = tabs.filter { it.space == item.id }
+        sheetBatching++
+        try {
+            moving.forEach { tab -> moveTabToSpace(tab, Spaces.MAIN, quiet = true) }
+        } finally {
+            sheetBatching--
+        }
+        Spaces.remove(item.id)
+        if (space == item.id) goToSpace(Spaces.MAIN)
+        // Its sign-ins are forgotten once nothing uses them any more.
+        if (moving.isEmpty()) SpaceProfiles.delete(item.profile)
+        refreshAfterSpaces()
+        toast("Removed " + item.name)
+    }
+
+    /**
+     * Moves a tab into another space. Between spaces that share sign-ins the
+     * page simply changes group; into or out of one with its own, the page is
+     * opened again there, because a WebView cannot change its profile.
+     */
+    private fun moveTabToSpace(tab: Tab, to: String, quiet: Boolean = false) {
+        if (tab.space == to) return
+        val fromProfile = Spaces.find(tab.space).profile
+        val toProfile = Spaces.find(to).profile
+        if (fromProfile == toProfile) {
+            tab.space = to
+        } else {
+            val url = tab.address()?.takeIf { !Tabs.isBlank(it) }
+            val wasCurrent = currentTab() === tab
+            val made = newTab(url, select = false, sleeping = url != null, inSpace = to)
+            val at = tabs.indexOf(tab)
+            if (at >= 0) closeTab(at)
+            // He moved the page he was reading: he goes with it.
+            if (wasCurrent && !quiet) tabs.indexOf(made).takeIf { it >= 0 }?.let { selectTab(it) }
+        }
+        if (!quiet) {
+            refreshAfterSpaces()
+            toast("Moved to " + Spaces.find(to).name)
+        }
+    }
+
+    private fun refreshAfterSpaces() {
+        updateChrome()
+        if (tabsScreenShowing()) fillTabsSheet() else refreshTabsSheet()
+    }
+
+    /** The Spaces tile: go to one, move this tab, or make a new one. */
+    private fun showSpaces() {
+        val sheet = Panel.sheet(this)
+        sheet.title("Spaces")
+        Spaces.all().forEach { item ->
+            val count = tabs.count { it.space == item.id }
+            sheet.row(
+                (if (item.id == space) "● " else "") + item.name,
+                sub = count.toString() + (if (count == 1) " tab" else " tabs") + if (item.isolated) " · own sign-ins" else ""
+            ) { goToSpace(item.id) }
+        }
+        val tab = currentTab()
+        if (tab != null && Spaces.all().size > 1) {
+            sheet.row("Move this tab to…") {
+                val pick = Panel.sheet(this)
+                pick.title("Move this tab to")
+                Spaces.all().filter { it.id != tab.space }.forEach { item ->
+                    pick.row(item.name) { moveTabToSpace(tab, item.id) }
+                }
+                pick.show()
+            }
+        }
+        sheet.row("New space") { askNewSpace() }
+        sheet.row("Edit a space", sub = "Or hold its chip on the tabs screen") {
+            val pick = Panel.sheet(this)
+            pick.title("Edit")
+            Spaces.all().forEach { item -> pick.row(item.name) { editSpace(item) } }
+            pick.show()
+        }
+        sheet.show()
     }
 
     /** Undo for the session: the pages come back, newest first. */
@@ -2541,10 +3185,14 @@ class MainActivity : AppCompatActivity() {
     private fun fillTabsSheet(animate: Boolean = false) {
         val cards = tabsCards ?: return
         val gen = ++stackGen
-        tabsCountLine?.text = tabs.size.toString() + " open   ·   tap one to open it, pull down to spread them out"
+        val here = spaceTabs()
+        val spaceName = if (Spaces.all().size > 1) Spaces.find(space).name + "   ·   " else ""
+        tabsCountLine?.text = spaceName + here.size.toString() + " open   ·   tap one to open it, pull down to spread them out"
+        fillSpacesRow()
         fillTabActions()
         val wanted = ArrayList<Pair<Int, View>>()
         tabs.forEachIndexed { index, tab ->
+            if (tab.space != space) return@forEachIndexed
             val host = Urls.host(tab.address())
             val raw = tab.title.ifBlank { host.ifEmpty { "New tab" } }
             val label = Urls.displayName(raw, host).ifEmpty { "New tab" }
@@ -3261,7 +3909,7 @@ class MainActivity : AppCompatActivity() {
         }
         toast("Checking ${candidates.size} links")
         val agent = tab.web.settings.userAgentString
-        val cookies = android.webkit.CookieManager.getInstance().getCookie(tab.web.url ?: "")
+        val cookies = SpaceProfiles.cookies(Spaces.find(tab.space).profile).getCookie(tab.web.url ?: "")
         Thread {
             val offers = ArrayList<Offer>()
             var rejected = 0
@@ -3664,7 +4312,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun pageCookie(url: String): String? = try {
-        val manager = CookieManager.getInstance()
+        val manager = SpaceProfiles.cookies(currentTab()?.let { Spaces.find(it.space).profile })
         val page = currentTab()?.web?.url
         val parts = ArrayList<String>()
         if (!page.isNullOrBlank()) manager.getCookie(page)?.let { parts.add(it) }
@@ -4153,6 +4801,10 @@ class MainActivity : AppCompatActivity() {
             popupToldHere = false
             if (view === currentTab()?.web) dismissBlankCard()
             pageHost = Urls.host(url)
+            pageBackground(view, url)
+            // A site he gave its own text size opens at it; every other at the usual one.
+            val zoom = SiteText.zoomFor(Urls.host(url))
+            if (view.settings.textZoom != zoom) view.settings.textZoom = zoom
             if (url != null && !restoringTabs && !Prefs.googleInside && GoogleSignIn.isSignIn(url)) {
                 // A redirect, a meta refresh or a script can land here without a
                 // navigation Bab ever sees as a link. Google will not serve this
@@ -4477,7 +5129,16 @@ class MainActivity : AppCompatActivity() {
         override fun onPermissionRequest(request: PermissionRequest) {
             try {
                 val wanted = ArrayList<String>()
-                request.resources?.forEach { resource ->
+                val site = Urls.host(request.origin?.toString())
+                // What he blocked for this site in Settings is refused without a question.
+                val asked = request.resources?.filter { resource ->
+                    when (resource) {
+                        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> !SitePerms.isBlocked(site, SitePerms.CAMERA)
+                        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> !SitePerms.isBlocked(site, SitePerms.MIC)
+                        else -> true
+                    }
+                }.orEmpty()
+                asked.forEach { resource ->
                     when (resource) {
                         PermissionRequest.RESOURCE_VIDEO_CAPTURE -> wanted.add(android.Manifest.permission.CAMERA)
                         PermissionRequest.RESOURCE_AUDIO_CAPTURE -> wanted.add(android.Manifest.permission.RECORD_AUDIO)
@@ -4489,7 +5150,17 @@ class MainActivity : AppCompatActivity() {
                 }
                 askFor(wanted) { allowed ->
                     try {
-                        if (allowed) request.grant(request.resources) else request.deny()
+                        if (allowed) {
+                            request.grant(asked.toTypedArray())
+                            asked.forEach { resource ->
+                                when (resource) {
+                                    PermissionRequest.RESOURCE_VIDEO_CAPTURE -> SitePerms.noteAllowed(site, SitePerms.CAMERA)
+                                    PermissionRequest.RESOURCE_AUDIO_CAPTURE -> SitePerms.noteAllowed(site, SitePerms.MIC)
+                                }
+                            }
+                        } else {
+                            request.deny()
+                        }
                     } catch (e: Throwable) {
                         CrashLog.record(this@MainActivity, "answering a page's permission request", e)
                     }
@@ -4509,13 +5180,21 @@ class MainActivity : AppCompatActivity() {
             origin: String,
             callback: GeolocationPermissions.Callback
         ) {
+            val site = Urls.host(origin)
+            if (SitePerms.isBlocked(site, SitePerms.LOCATION)) {
+                callback.invoke(origin, false, false)
+                return
+            }
             val wanted = arrayListOf(
                 android.Manifest.permission.ACCESS_FINE_LOCATION,
                 android.Manifest.permission.ACCESS_COARSE_LOCATION
             )
             askFor(wanted) { allowed ->
                 try {
-                    callback.invoke(origin, allowed, allowed)
+                    if (allowed) SitePerms.noteAllowed(site, SitePerms.LOCATION)
+                    // Remembered only while he lets it be: a site blocked later
+                    // must not keep a yes the engine held on to.
+                    callback.invoke(origin, allowed, false)
                 } catch (e: Throwable) {
                     CrashLog.record(this@MainActivity, "answering a page's location request", e)
                 }
@@ -4733,13 +5412,15 @@ class MainActivity : AppCompatActivity() {
         tabs.forEach { tab ->
             if (tab.web.settings.mixedContentMode != mode) tab.web.settings.mixedContentMode = mode
             // The page text size is chosen in Settings now, and holds for open tabs too.
-            if (tab.web.settings.textZoom != Prefs.textZoom) tab.web.settings.textZoom = Prefs.textZoom
+            val zoom = SiteText.zoomFor(Urls.host(tab.address()))
+            if (tab.web.settings.textZoom != zoom) tab.web.settings.textZoom = zoom
             refreshStartScript(tab)
             refreshShield(tab)
             refreshDark(tab)
             refreshCookies(tab)
         }
         if (currentTab() != null) updateChrome()
+        introIfDue()
         webContainer.removeCallbacks(sleepTick)
         webContainer.postDelayed(sleepTick, 60_000L)
         if (!updateAsked && Updater.due(Prefs.updateCheckedAt, System.currentTimeMillis())) {
@@ -4837,6 +5518,7 @@ class MainActivity : AppCompatActivity() {
         webContainer.removeCallbacks(sleepTick)
         dismissPrompt()
         Prefs.lastTabs = tabs.joinToString("\n") { it.web.url ?: it.url }.trim()
+        Spaces.lastTabs = Spaces.formatTabs(tabs.map { it.space to (it.web.url ?: it.url) })
         // The running total is written down here rather than on every stopped
         // request: a preference write per ad would be a write per ad.
         Prefs.adsBlockedTotal = Ads.blockedSoFar()
@@ -4846,6 +5528,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putStringArrayList("tabs", ArrayList(tabs.map { it.web.url ?: it.url }))
+        outState.putString("tab_spaces", Spaces.formatTabs(tabs.map { it.space to (it.web.url ?: it.url) }))
     }
 
     override fun onStop() {
@@ -4853,7 +5536,80 @@ class MainActivity : AppCompatActivity() {
         dismissPrompt()
     }
 
+    private var tourRunning = false
+
+    /** "What's new" after an update, or the gesture guide when it is due. */
+    private fun introIfDue() {
+        if (tourRunning) return
+        if (WhatsNew.due()) {
+            // The list has its own way into the guide, so the guide waits for it.
+            Prefs.tourSeen = GestureTour.VERSION
+            webContainer.postDelayed({
+                if (!isFinishing) WhatsNew.show(this) { startTour() }
+            }, 700)
+        } else if (Prefs.tourSeen < GestureTour.VERSION) {
+            webContainer.postDelayed({ if (!isFinishing) startTour() }, 600)
+        }
+    }
+
+    private fun startTour() {
+        if (tourRunning) return
+        tourRunning = true
+        Prefs.tourSeen = GestureTour.VERSION
+        closeAddress()
+        if (tabsScreenShowing()) closeTabsSheet()
+        val steps = listOf(
+            GestureTour.Step(null, "The bar at the bottom", "Everything in Bab is a tap, a hold or a swipe on this bar. Here is what each part does."),
+            GestureTour.Step(pillTitle, "The site's name", "Tap: type an address or search.\nHold: all your tabs.\nSwipe left or right: the next or previous tab."),
+            GestureTour.Step(findViewById(R.id.searchButton), "The magnifier", "Tap: search.\nHold: the panel with every tool: Spaces, Add to Home, Save offline, Screenshot, Listen and more."),
+            GestureTour.Step(tabCount, "Your tabs", "Tap, or pull it up: the tabs screen. Spaces are along its top; hold one to rename or remove it."),
+            GestureTour.Step(findViewById(R.id.newTabButton), "New tab", "Tap: a new tab in this space.\nHold: a private tab."),
+            GestureTour.Step(backButton, "Back", "Tap: back.\nHold: forward."),
+            GestureTour.Step(linkBadge, "Downloads", "Tap: the download list.\nHold: the videos and files on this page."),
+            GestureTour.Step(null, "That's it", "Settings › About plays this guide again whenever you want.")
+        )
+        try {
+            GestureTour.show(this, findViewById(R.id.root), steps) { tourRunning = false }
+        } catch (e: Throwable) {
+            tourRunning = false
+            CrashLog.record(this, "showing the gesture guide", e)
+        }
+    }
+
+    /** Cookies, site storage, cache and history, minus the sites he keeps. */
+    private fun clearOnExitNow() {
+        try {
+            val keep = ExitClean.keepList(Prefs.clearOnExitKeep)
+            ExitClean.clearCookies(CookieManager.getInstance(), keep) {}
+            ExitClean.clearStorage(android.webkit.WebStorage.getInstance(), keep)
+            // Spaces with their own sign-ins are cleared the same way.
+            if (SpaceProfiles.supported()) {
+                Spaces.all().mapNotNull { it.profile }.forEach { name ->
+                    try {
+                        val profile = androidx.webkit.ProfileStore.getInstance().getOrCreateProfile(name)
+                        ExitClean.clearCookies(profile.cookieManager, keep) {}
+                        ExitClean.clearStorage(profile.webStorage, keep)
+                    } catch (e: Throwable) {
+                        // One space that will not clear must not stop the rest.
+                    }
+                }
+            }
+            db.clearHistory()
+            tabs.firstOrNull()?.web?.clearCache(true) ?: WebView(this).apply {
+                clearCache(true)
+                destroy()
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "clearing on close", e)
+        }
+    }
+
     override fun onDestroy() {
+        // Leaving with Back is a close: what he asked to be cleared goes now.
+        if (isFinishing && Prefs.clearOnExit && !isChangingConfigurations) {
+            clearOnExitNow()
+        }
+        if (isFinishing) PageTools.shutdown()
         super.onDestroy()
         dismissPrompt()
         Night.unwatch(nightWatcher)
@@ -4886,7 +5642,7 @@ class MainActivity : AppCompatActivity() {
             goBack()
             return
         }
-        if (tabs.size > 1) {
+        if (spaceTabs().size > 1) {
             if (currentTab()?.pinned == true) {
                 toast("This tab is pinned. Unpin it in the panel to close it.")
                 return

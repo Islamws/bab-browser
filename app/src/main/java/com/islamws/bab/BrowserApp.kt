@@ -19,6 +19,9 @@ class BrowserApp : Application() {
             }
         }
         Prefs.init(this)
+        Spaces.init(this)
+        SiteText.init(this)
+        SitePerms.init(this)
         Net.init(this)
         // A download question from an older build must not greet him at launch.
         Prefs.clearStoredPrompt(this)

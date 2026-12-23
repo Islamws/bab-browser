@@ -53,6 +53,14 @@ object QuickPanel {
     const val SCAN_QR = "scan_qr"
     const val SAVE_LATER = "save_later"
     const val READ_LIST = "read_list"
+    const val SPACES = "spaces"
+    const val ADD_HOME = "add_home"
+    const val SAVE_OFFLINE = "save_offline"
+    const val OFFLINE_LIST = "offline_list"
+    const val SCREENSHOT = "screenshot"
+    const val LISTEN = "listen"
+    const val SITE_TEXT = "site_text"
+    const val VOICE = "voice"
 
     /** The text size Settings offers, in percent, from one end to the other. */
     const val TEXT_MIN = 50
@@ -66,7 +74,11 @@ object QuickPanel {
         val desktop: Boolean,
         val reader: Boolean,
         /** The app a link is sent to, when he has picked one. */
-        val sendTo: String? = null
+        val sendTo: String? = null,
+        /** The page is being read out loud. */
+        val listening: Boolean = false,
+        /** This site has a text size of its own. */
+        val siteText: Boolean = false
     )
 
     /** One shortcut: what it says, its icon, and whether it is switched on. */
@@ -104,7 +116,15 @@ object QuickPanel {
         Item(SEND_APP, sendLabel(state), R.drawable.ic_send, false),
         Item(SCAN_QR, "Scan QR", R.drawable.ic_qr, false),
         Item(SAVE_LATER, "Read later", R.drawable.ic_later, false),
-        Item(READ_LIST, "Saved pages", R.drawable.ic_reader, false)
+        Item(READ_LIST, "Saved pages", R.drawable.ic_reader, false),
+        Item(SPACES, "Spaces", R.drawable.ic_spaces, false),
+        Item(ADD_HOME, "Add to Home", R.drawable.ic_home_add, false),
+        Item(SAVE_OFFLINE, "Save offline", R.drawable.ic_offline, false),
+        Item(OFFLINE_LIST, "Offline pages", R.drawable.ic_folder, false),
+        Item(SCREENSHOT, "Screenshot", R.drawable.ic_screenshot, false),
+        Item(LISTEN, if (state.listening) "Stop reading" else "Listen", R.drawable.ic_speaker, state.listening),
+        Item(SITE_TEXT, "Text here", R.drawable.ic_text_size, state.siteText),
+        Item(VOICE, "Voice search", R.drawable.ic_mic, false)
     )
 
     /**

@@ -65,4 +65,10 @@ object PdfReader {
     /** "3 / 20" for the counter. */
     fun counter(firstVisible: Int, count: Int): String =
         if (count <= 0) "" else (firstVisible.coerceIn(0, count - 1) + 1).toString() + " / " + count
+
+    /** The page a typed number means, counted from 0, or null when there is none. */
+    fun pageFor(typed: String, count: Int): Int? {
+        val n = typed.trim().toIntOrNull() ?: return null
+        return if (n in 1..count) n - 1 else null
+    }
 }

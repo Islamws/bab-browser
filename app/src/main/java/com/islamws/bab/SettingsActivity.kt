@@ -253,7 +253,37 @@ class SettingsActivity : AppCompatActivity() {
             build()
         }
 
+        section("Privacy")
+        switchRow(
+            "Lock private tabs",
+            "Your fingerprint, face or PIN before a private tab opens",
+            Prefs.lockPrivate
+        ) { on -> Prefs.lockPrivate = on }
+        switchRow(
+            "Lock saved passwords",
+            "Your fingerprint, face or PIN before they show",
+            Prefs.lockPasswords
+        ) { on -> Prefs.lockPasswords = on }
+        switchRow(
+            "Clear when Bab closes",
+            "Cookies, site data, cache and history; tabs and bookmarks stay",
+            Prefs.clearOnExit
+        ) { on -> Prefs.clearOnExit = on }
+        row("Sites kept signed in", keptSummary()) { editKept() }
+        row("Site permissions", sitePermsSummary()) { showSitePerms() }
+        row("Text size by site", siteTextSummary()) { showSiteText() }
+
+        section("Spaces and apps")
+        row("Spaces", spacesSummary()) { showSpacesList() }
+        row("Web apps on the Home screen", webAppsSummary()) { showWebApps() }
+
         section("About")
+        row("What's new", "What this version of Bab added") { WhatsNew.show(this) }
+        row("Gesture guide", "How the bar at the bottom works") {
+            toast("Open a page: the guide plays over it")
+            Prefs.tourSeen = 0
+            finish()
+        }
         row(
             "Last crash",
             crashLine(crash)
@@ -279,6 +309,15 @@ class SettingsActivity : AppCompatActivity() {
     private fun iconFor(title: String): Int {
         val t = title.lowercase()
         return when {
+            t.startsWith("lock ") -> R.drawable.ic_fingerprint
+            t.startsWith("clear when") -> R.drawable.ic_delete
+            t.startsWith("sites kept") -> R.drawable.ic_globe
+            t.startsWith("site permissions") -> R.drawable.ic_shield
+            t.startsWith("text size by site") -> R.drawable.ic_text_size
+            t == "spaces" -> R.drawable.ic_spaces
+            t.startsWith("web apps") -> R.drawable.ic_home_add
+            t.startsWith("what's new") -> R.drawable.ic_info
+            t.startsWith("gesture") -> R.drawable.ic_bolt
             t.startsWith("night") -> R.drawable.ic_moon
             t.startsWith("search") -> R.drawable.ic_search
             t.startsWith("home") -> R.drawable.ic_globe
@@ -455,6 +494,14 @@ class SettingsActivity : AppCompatActivity() {
 
     /** What is saved, with the site and user name, and a way to delete each one. */
     private fun showPasswords() {
+        if (Prefs.lockPasswords) {
+            BabLock.ask(this, "Show saved passwords", ok = { showPasswordsNow() }, no = {})
+            return
+        }
+        showPasswordsNow()
+    }
+
+    private fun showPasswordsNow() {
         val sheet = Panel.sheet(this).title("Saved passwords")
         val saved = Passwords.list(this)
         if (saved.isEmpty()) {
@@ -901,6 +948,127 @@ class SettingsActivity : AppCompatActivity() {
                 } else {
                     sheet.row(line) {}
                 }
+            }
+        }
+        sheet.show()
+    }
+
+    private fun keptSummary(): String {
+        val keep = ExitClean.keepList(Prefs.clearOnExitKeep)
+        return if (keep.isEmpty()) "None: every site is cleared" else keep.joinToString(", ")
+    }
+
+    private fun editKept() {
+        val sheet = Panel.sheet(this)
+        sheet.title("Sites kept signed in when Bab clears, separated by spaces")
+        val field = sheet.input("gmail.com facebook.com", ExitClean.keepList(Prefs.clearOnExitKeep).joinToString(" ")) { typed ->
+            Prefs.clearOnExitKeep = ExitClean.keepList(typed).joinToString("\n")
+            build()
+        }
+        sheet.row("Save") {
+            Prefs.clearOnExitKeep = ExitClean.keepList(field.text.toString()).joinToString("\n")
+            build()
+        }
+        sheet.show()
+    }
+
+    private fun sitePermsSummary(): String {
+        val n = SitePerms.all().size
+        return if (n == 0) "No site has asked yet" else n.toString() + if (n == 1) " site" else " sites"
+    }
+
+    /** Every site that asked for the camera, the microphone or his location. */
+    private fun showSitePerms() {
+        val all = SitePerms.all()
+        val sheet = Panel.sheet(this)
+        sheet.title("Site permissions")
+        if (all.isEmpty()) {
+            sheet.row("No site has asked yet", sub = "A site that asks for the camera, microphone or location shows here") {}
+        }
+        all.forEach { (site, perms) ->
+            val line = perms.entries.joinToString("  ·  ") { (what, state) ->
+                SitePerms.label(what) + (if (state == SitePerms.BLOCKED) " blocked" else " allowed")
+            }
+            sheet.row(site, sub = line) {
+                val one = Panel.sheet(this)
+                one.title(site)
+                perms.forEach { (what, state) ->
+                    val blocked = state == SitePerms.BLOCKED
+                    one.row(
+                        (if (blocked) "Allow " else "Block ") + SitePerms.label(what).lowercase(),
+                        sub = if (blocked) "Now blocked" else "Now allowed"
+                    ) {
+                        SitePerms.set(site, what, if (blocked) SitePerms.ALLOWED else SitePerms.BLOCKED)
+                        build()
+                    }
+                }
+                one.row("Forget this site", sub = "It asks again next time") {
+                    SitePerms.forget(site)
+                    build()
+                }
+                one.show()
+            }
+        }
+        sheet.show()
+    }
+
+    private fun siteTextSummary(): String {
+        val n = SiteText.all().size
+        return if (n == 0) "Every site at " + Prefs.textZoom + "%" else n.toString() + if (n == 1) " site has its own" else " sites have their own"
+    }
+
+    private fun showSiteText() {
+        val all = SiteText.all()
+        val sheet = Panel.sheet(this)
+        sheet.title("Text size by site")
+        if (all.isEmpty()) {
+            sheet.row("None yet", sub = "\"Text here\" in the panel sets a size for the site you are on") {}
+        }
+        all.toSortedMap().forEach { (site, percent) ->
+            sheet.row(site, sub = percent.toString() + "%  ·  tap to use the usual size") {
+                SiteText.set(site, null)
+                build()
+            }
+        }
+        sheet.show()
+    }
+
+    private fun spacesSummary(): String {
+        val n = Spaces.all().size
+        return if (n <= 1) "Only Main. Make one from the tabs screen" else n.toString() + " spaces"
+    }
+
+    private fun showSpacesList() {
+        val sheet = Panel.sheet(this)
+        sheet.title("Spaces  ·  hold a space on the tabs screen to rename or remove it")
+        Spaces.all().forEach { item ->
+            sheet.row(item.name, sub = if (item.isMain) "Always here" else if (item.isolated) "Its own sign-ins" else "Shares sign-ins with Main") {}
+        }
+        sheet.show()
+    }
+
+    private fun webAppsSummary(): String {
+        val n = WebApps.all(this).size
+        return if (n == 0) "\"Add to Home\" in the panel makes one" else n.toString() + if (n == 1) " app" else " apps"
+    }
+
+    private fun showWebApps() {
+        val apps = WebApps.all(this)
+        val sheet = Panel.sheet(this)
+        sheet.title("Web apps on the Home screen")
+        if (apps.isEmpty()) {
+            sheet.row("None yet", sub = "Open a site, then \"Add to Home\" in the panel") {}
+        }
+        apps.forEach { app ->
+            sheet.row(app.name, sub = Urls.prettyReadable(app.start)) {
+                val one = Panel.sheet(this)
+                one.title(app.name)
+                one.row("Open") { startActivity(WebApps.launchIntent(this, app)) }
+                one.row("Remove", sub = "Its Home screen icon stops working; remove it there too") {
+                    WebApps.remove(this, app.id)
+                    build()
+                }
+                one.show()
             }
         }
         sheet.show()
