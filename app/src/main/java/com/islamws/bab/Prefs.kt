@@ -407,4 +407,48 @@ object Prefs {
     var quickHidden: Set<String>
         get() = (sp.getString("quick_hidden", "") ?: "").split(',').filter { it.isNotBlank() }.toSet()
         set(value) = sp.edit().putString("quick_hidden", value.joinToString(",")).apply()
+
+    /** The clock's look, by name (see ClockLook.THEMES): hours over minutes first. */
+    var clockTheme: String
+        get() = sp.getString("clock_theme", "stacked") ?: "stacked"
+        set(value) = sp.edit().putString("clock_theme", value).apply()
+
+    /** The clock's face, by name (see ClockLook.FACES). */
+    var clockFace: String
+        get() = sp.getString("clock_face", "round") ?: "round"
+        set(value) = sp.edit().putString("clock_face", value).apply()
+
+    /** The clock's colours, by name (see ClockLook.PALETTES). */
+    var clockPalette: String
+        get() = sp.getString("clock_palette", "ocean") ?: "ocean"
+        set(value) = sp.edit().putString("clock_palette", value).apply()
+
+    /** "04" rather than "4". */
+    var clockLeadingZero: Boolean
+        get() = sp.getBoolean("clock_zero", true)
+        set(value) = sp.edit().putBoolean("clock_zero", value).apply()
+
+    /** AM or PM beside a 12 hour clock. */
+    var clockAmPm: Boolean
+        get() = sp.getBoolean("clock_ampm", true)
+        set(value) = sp.edit().putBoolean("clock_ampm", value).apply()
+
+    /** The day and the date under the clock. */
+    var clockDate: Boolean
+        get() = sp.getBoolean("clock_date", true)
+        set(value) = sp.edit().putBoolean("clock_date", value).apply()
+
+    /** The clock in the middle (0) or at the start of the line (1). */
+    var clockAlign: Int
+        get() = sp.getInt("clock_align", ClockLook.CENTRE)
+        set(value) = sp.edit().putInt("clock_align", value).apply()
+
+    /**
+     * He asked for a 12 hour clock. A phone that once switched to 24 hours is
+     * put back once; after that the 12h / 24h choice is his again.
+     */
+    fun twelveHoursOnce() {
+        if (sp.getBoolean("clock_12_once", false)) return
+        sp.edit().putBoolean("clock_24", false).putBoolean("clock_12_once", true).apply()
+    }
 }
