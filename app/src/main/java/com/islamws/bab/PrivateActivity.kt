@@ -48,6 +48,7 @@ class PrivateActivity : AppCompatActivity() {
         PrivateSession.wipe(this)
         setContentView(buildScreen())
         Night.applyBars(this)
+        lockIfAsked()
 
         val settings = web.settings
         settings.javaScriptEnabled = true
@@ -292,6 +293,38 @@ class PrivateActivity : AppCompatActivity() {
      * cache. The data directory belongs to the private process alone, so the
      * normal browser is untouched by this.
      */
+    /** Hidden while it waits for the phone's lock, when he asked for that. */
+    private var unlocking = false
+    private var wentAway = false
+
+    private fun lockIfAsked() {
+        if (!Prefs.lockPrivate || unlocking) return
+        val content = findViewById<View>(android.R.id.content) ?: return
+        unlocking = true
+        content.visibility = View.INVISIBLE
+        BabLock.ask(this, "Unlock private tab", ok = {
+            unlocking = false
+            content.visibility = View.VISIBLE
+        }, no = {
+            unlocking = false
+            finish()
+        })
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Gone from the screen (not just turned): it asks again on the way back.
+        if (!isChangingConfigurations) wentAway = true
+    }
+
+    override fun onRestart() {
+        super.onRestart()
+        if (wentAway) {
+            wentAway = false
+            lockIfAsked()
+        }
+    }
+
     override fun onDestroy() {
         try {
             PrivateSession.wipe(this, web)

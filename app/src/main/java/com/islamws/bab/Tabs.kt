@@ -25,4 +25,20 @@ object Tabs {
         }
         return left
     }
+
+    /**
+     * Two addresses for the same page: http or https, with or without "www."
+     * or a closing slash, and without the #part that only moves down the page.
+     */
+    fun sameAddress(a: String?, b: String?): Boolean {
+        if (isBlank(a) || isBlank(b)) return false
+        return plain(a!!) == plain(b!!)
+    }
+
+    private fun plain(url: String): String =
+        url.trim().substringBefore('#')
+            .replace(Regex("^https?://", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("^www\\.", RegexOption.IGNORE_CASE), "")
+            .trimEnd('/')
+            .lowercase()
 }

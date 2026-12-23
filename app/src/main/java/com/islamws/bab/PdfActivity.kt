@@ -163,6 +163,8 @@ class PdfActivity : AppCompatActivity() {
         counter.setTextColor(getColor(R.color.text_secondary))
         counter.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         words.addView(counter)
+        // A tap on the title or the counter goes to a page by its number.
+        words.setOnClickListener { askPage() }
         bar.addView(words, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
 
         downloadButton = TextView(this)
@@ -174,6 +176,14 @@ class PdfActivity : AppCompatActivity() {
         downloadButton.visibility = if (url != null) View.VISIBLE else View.GONE
         downloadButton.setOnClickListener { saveToDownloads() }
         bar.addView(downloadButton)
+
+        val find = ImageView(this)
+        find.setImageResource(R.drawable.ic_find)
+        find.setColorFilter(getColor(R.color.text_primary))
+        find.setPadding(dp(11), dp(11), dp(11), dp(11))
+        find.contentDescription = "Search in the document"
+        find.setOnClickListener { askSearch() }
+        bar.addView(find, LinearLayout.LayoutParams(dp(44), dp(44)))
 
         val other = ImageView(this)
         other.setImageResource(R.drawable.ic_external)
@@ -433,6 +443,90 @@ class PdfActivity : AppCompatActivity() {
                     val view = list.getChildAt(i) as? ImageView ?: continue
                     if (view.tag == index) view.setImageBitmap(done)
                 }
+            }
+        }
+    }
+
+    /** Go to a page by its number. */
+    private fun askPage() {
+        if (sizes.isEmpty()) return
+        val sheet = Panel.sheet(this)
+        sheet.title("Go to page (1 to " + sizes.size + ")")
+        val field = sheet.input("Page number", "") { typed -> goToPage(typed) }
+        field.inputType = android.text.InputType.TYPE_CLASS_NUMBER
+        sheet.row("Go") { goToPage(field.text.toString()) }
+        sheet.show()
+        field.requestFocus()
+    }
+
+    private fun goToPage(typed: String) {
+        val n = PdfReader.pageFor(typed, sizes.size)
+        if (n == null) {
+            Toast.makeText(this, "There is no page " + typed.trim(), Toast.LENGTH_SHORT).show()
+            return
+        }
+        list.setSelection(n)
+        counter.text = PdfReader.counter(n, sizes.size)
+    }
+
+    /**
+     * Searches the words of every page. Android reads the text of a PDF from
+     * Android 15 on; before that there is nothing to search with, and he is
+     * told so rather than shown nothing.
+     */
+    private fun askSearch() {
+        if (sizes.isEmpty()) return
+        if (android.os.Build.VERSION.SDK_INT < 35) {
+            Toast.makeText(this, "Searching a PDF's words needs Android 15 or later", Toast.LENGTH_LONG).show()
+            askPage()
+            return
+        }
+        val sheet = Panel.sheet(this)
+        sheet.title("Search in this document")
+        val field = sheet.input("Words to find", lastSearch) { typed -> search(typed) }
+        sheet.row("Search") { search(field.text.toString()) }
+        sheet.show()
+        field.requestFocus()
+    }
+
+    private var lastSearch = ""
+
+    private fun search(typed: String) {
+        val query = typed.trim()
+        if (query.isEmpty()) return
+        lastSearch = query
+        Toast.makeText(this, "Searching…", Toast.LENGTH_SHORT).show()
+        worker.execute {
+            val found = ArrayList<Pair<Int, Int>>()
+            val r = renderer
+            if (r != null && !closed && android.os.Build.VERSION.SDK_INT >= 35) {
+                for (i in 0 until r.pageCount) {
+                    if (closed) break
+                    try {
+                        val page = r.openPage(i)
+                        val hits = page.searchText(query).size
+                        page.close()
+                        if (hits > 0) found.add(i to hits)
+                    } catch (e: Throwable) {
+                        // A page that will not be read is skipped.
+                    }
+                }
+            }
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                if (found.isEmpty()) {
+                    Toast.makeText(this, "\"" + query + "\" is not in this document", Toast.LENGTH_LONG).show()
+                    return@runOnUiThread
+                }
+                val sheet = Panel.sheet(this)
+                sheet.title("\"" + query + "\" on " + found.size + if (found.size == 1) " page" else " pages")
+                found.take(200).forEach { (page, hits) ->
+                    sheet.row("Page " + (page + 1), sub = hits.toString() + if (hits == 1) " time" else " times") {
+                        list.setSelection(page)
+                        counter.text = PdfReader.counter(page, sizes.size)
+                    }
+                }
+                sheet.show()
             }
         }
     }
