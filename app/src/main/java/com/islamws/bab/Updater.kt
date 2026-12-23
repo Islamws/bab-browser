@@ -105,7 +105,7 @@ object Updater {
     /** Downloads the build, checks it is really Bab, and hands it to Android's installer. */
     fun install(activity: Activity, release: Release) {
         if (Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
-            Toast.makeText(activity, "Allow Bab to install updates, then tap Update again", Toast.LENGTH_LONG).show()
+            Toast.makeText(activity, Lang.t("Allow Bab to install updates, then tap Update again"), Toast.LENGTH_LONG).show()
             try {
                 activity.startActivity(
                     Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + activity.packageName))
@@ -115,7 +115,7 @@ object Updater {
             }
             return
         }
-        Toast.makeText(activity, "Downloading Bab 1.0." + release.build + "…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(activity, Lang.t("Downloading Bab 1.0." + release.build + "…"), Toast.LENGTH_SHORT).show()
         Thread {
             val file = File(File(activity.cacheDir, "update").apply { mkdirs() }, "bab-" + release.build + ".apk")
             val problem = try {
@@ -128,7 +128,7 @@ object Updater {
             activity.runOnUiThread {
                 if (problem != null) {
                     file.delete()
-                    Toast.makeText(activity, "Update stopped: $problem", Toast.LENGTH_LONG).show()
+                    Toast.makeText(activity, Lang.t("Update stopped: $problem"), Toast.LENGTH_LONG).show()
                 } else {
                     openInstaller(activity, file)
                 }
@@ -197,7 +197,7 @@ object Updater {
             activity.startActivity(intent)
         } catch (e: Throwable) {
             CrashLog.record(activity, "opening the installer", e)
-            Toast.makeText(activity, "Android's installer would not open", Toast.LENGTH_LONG).show()
+            Toast.makeText(activity, Lang.t("Android's installer would not open"), Toast.LENGTH_LONG).show()
         }
     }
 }

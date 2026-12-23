@@ -462,7 +462,7 @@ class PdfActivity : AppCompatActivity() {
     private fun goToPage(typed: String) {
         val n = PdfReader.pageFor(typed, sizes.size)
         if (n == null) {
-            Toast.makeText(this, "There is no page " + typed.trim(), Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, Lang.t("There is no page " + typed.trim()), Toast.LENGTH_SHORT).show()
             return
         }
         list.setSelection(n)
@@ -477,7 +477,7 @@ class PdfActivity : AppCompatActivity() {
     private fun askSearch() {
         if (sizes.isEmpty()) return
         if (android.os.Build.VERSION.SDK_INT < 35) {
-            Toast.makeText(this, "Searching a PDF's words needs Android 15 or later", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, Lang.t("Searching a PDF's words needs Android 15 or later"), Toast.LENGTH_LONG).show()
             askPage()
             return
         }
@@ -495,7 +495,7 @@ class PdfActivity : AppCompatActivity() {
         val query = typed.trim()
         if (query.isEmpty()) return
         lastSearch = query
-        Toast.makeText(this, "Searching…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, Lang.t("Searching…"), Toast.LENGTH_SHORT).show()
         worker.execute {
             val found = ArrayList<Pair<Int, Int>>()
             val r = renderer
@@ -515,7 +515,7 @@ class PdfActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 if (found.isEmpty()) {
-                    Toast.makeText(this, "\"" + query + "\" is not in this document", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, Lang.t("\"" + query + "\" is not in this document"), Toast.LENGTH_LONG).show()
                     return@runOnUiThread
                 }
                 val sheet = Panel.sheet(this)
@@ -666,7 +666,7 @@ class PdfActivity : AppCompatActivity() {
             cookie = intent.getStringExtra(EXTRA_COOKIE),
             pageAgent = intent.getStringExtra(EXTRA_PAGE_AGENT)
         )
-        Toast.makeText(this, "Added to downloads", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, Lang.t("Added to downloads"), Toast.LENGTH_SHORT).show()
         downloadButton.visibility = View.GONE
     }
 
@@ -677,7 +677,7 @@ class PdfActivity : AppCompatActivity() {
     private fun saveCopy(source: File) {
         val target = if (name.lowercase().endsWith(".pdf")) name else "$name.pdf"
         downloadButton.visibility = View.GONE
-        Toast.makeText(this, "Saving…", Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, Lang.t("Saving…"), Toast.LENGTH_SHORT).show()
         worker.execute {
             var saved: String? = null
             try {
@@ -690,9 +690,9 @@ class PdfActivity : AppCompatActivity() {
             val landed = saved
             runOnUiThread {
                 if (landed != null) {
-                    Toast.makeText(this, "Saved to " + PublicStorage.whereNow(this), Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, Lang.t("Saved to " + PublicStorage.whereNow(this)), Toast.LENGTH_LONG).show()
                 } else {
-                    Toast.makeText(this, "Bab could not save this one. Open it in another app to keep it.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, Lang.t("Bab could not save this one. Open it in another app to keep it."), Toast.LENGTH_LONG).show()
                     downloadButton.visibility = View.VISIBLE
                 }
             }
@@ -714,7 +714,7 @@ class PdfActivity : AppCompatActivity() {
                 sourceUri != null && sourceUri?.scheme == "content" -> sourceUri!!
                 file != null && file.exists() -> Uri.fromFile(file)
                 else -> {
-                    Toast.makeText(this, "Wait until the PDF has opened", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this, Lang.t("Wait until the PDF has opened"), Toast.LENGTH_SHORT).show()
                     return
                 }
             }
@@ -723,7 +723,7 @@ class PdfActivity : AppCompatActivity() {
             intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             startActivity(Intent.createChooser(intent, "Open with"))
         } catch (e: Throwable) {
-            Toast.makeText(this, "No other app can open it", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, Lang.t("No other app can open it"), Toast.LENGTH_SHORT).show()
         }
     }
 

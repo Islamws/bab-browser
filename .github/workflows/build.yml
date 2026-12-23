@@ -40,6 +40,14 @@ jobs:
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          # A pull request GitHub gives no secrets to (Dependabot's, or one
+          # from a fork) is still built and tested, just not with the real
+          # key. Nothing from such a build is published: only main publishes,
+          # and main always needs the key.
+          if [ -z "$KEYSTORE_B64" ] && [ "${{ github.ref }}" != "refs/heads/main" ]; then
+            echo "::notice::No signing key for this pull request; building and testing without it."
+            exit 0
+          fi
           : "${KEYSTORE_B64:?Missing Android release keystore}"
           : "${STORE_PASS:?Missing Android keystore password}"
           : "${KEY_ALIAS:?Missing Android key alias}"

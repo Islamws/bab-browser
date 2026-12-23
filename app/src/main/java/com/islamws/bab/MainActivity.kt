@@ -5658,7 +5658,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun toast(text: String) {
-        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, Lang.t(text), Toast.LENGTH_SHORT).show()
     }
 
     /**

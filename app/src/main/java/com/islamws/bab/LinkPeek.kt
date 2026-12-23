@@ -58,6 +58,7 @@ class LinkPeek(
         build()
         web.loadUrl(url)
         dialog.show()
+            Lang.watch(dialog.window?.decorView)
     }
 
     private fun build() {

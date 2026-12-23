@@ -63,6 +63,11 @@ android {
         unitTests {
             includeAndroidResources = true
             returnDefaultValues = true
+            // Robolectric keeps a whole Android per test class; the tests that
+            // start the browser's own screen need more than the default heap.
+            all {
+                maxHeapSize = "2g"
+            }
         }
     }
 }

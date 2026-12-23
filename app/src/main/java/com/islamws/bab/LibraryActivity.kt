@@ -101,7 +101,7 @@ class LibraryActivity : AppCompatActivity() {
         sheet.row("Copy link") {
             val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
             manager.setPrimaryClip(ClipData.newPlainText("Bab", entry.url))
-            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, Lang.t("Copied"), Toast.LENGTH_SHORT).show()
         }
         if (mode == MODE_BOOKMARKS) {
             sheet.row("Remove bookmark") {

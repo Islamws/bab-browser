@@ -272,6 +272,7 @@ object Panel {
                 insets
             }
             dialog.show()
+            Lang.watch(dialog.window?.decorView)
             return this
         }
 

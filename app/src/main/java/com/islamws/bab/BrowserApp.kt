@@ -19,6 +19,23 @@ class BrowserApp : Application() {
             }
         }
         Prefs.init(this)
+        Lang.init(this)
+        Lang.applyAppLocale()
+        // Every screen of Bab's is kept in Arabic when he chose it.
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) = Unit
+            override fun onActivityStarted(a: android.app.Activity) = Unit
+            override fun onActivityResumed(a: android.app.Activity) {
+                try {
+                    Lang.watch(a.window?.decorView)
+                } catch (e: Throwable) {
+                }
+            }
+            override fun onActivityPaused(a: android.app.Activity) = Unit
+            override fun onActivityStopped(a: android.app.Activity) = Unit
+            override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) = Unit
+            override fun onActivityDestroyed(a: android.app.Activity) = Unit
+        })
         Spaces.init(this)
         SiteText.init(this)
         SitePerms.init(this)

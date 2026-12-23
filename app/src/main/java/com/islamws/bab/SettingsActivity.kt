@@ -103,6 +103,7 @@ class SettingsActivity : AppCompatActivity() {
         val crash = CrashLog.report(this)
 
         section(getString(R.string.settings_section_browsing))
+        row(R.drawable.ic_translate, if (Lang.arabic()) "اللغة" else "Language", Lang.name(Prefs.language)) { chooseLanguage() }
         switchRow(R.drawable.ic_moon, getString(R.string.settings_night_mode), getString(R.string.settings_night_mode_sub), Prefs.nightMode) { on ->
             Night.set(on)
         }
@@ -815,6 +816,21 @@ class SettingsActivity : AppCompatActivity() {
         sheet.show()
     }
 
+    /** Bab's own words in Arabic or English, or as the phone has them. */
+    private fun chooseLanguage() {
+        val sheet = Panel.sheet(this).title(if (Lang.arabic()) "اللغة" else "Language")
+        for (choice in listOf(Lang.PHONE, Lang.ARABIC, Lang.ENGLISH)) {
+            sheet.row(Lang.name(choice), trailing = if (Prefs.language == choice) "✓" else null) {
+                if (Prefs.language == choice) return@row
+                Prefs.language = choice
+                Lang.applyAppLocale()
+                // Every open screen is drawn again in the new words.
+                recreate()
+            }
+        }
+        sheet.show()
+    }
+
     /** How the screen of open tabs looks. */
     private fun chooseTabsLook() {
         val sheet = Panel.sheet(this).title("Tabs screen")
@@ -1124,7 +1140,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun toast(text: String) {
-        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, Lang.t(text), Toast.LENGTH_SHORT).show()
     }
 
     private companion object {

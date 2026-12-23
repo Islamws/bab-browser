@@ -83,7 +83,7 @@ object SendApp {
     }
 
     private fun toast(activity: Activity, text: String) {
-        android.widget.Toast.makeText(activity, text, android.widget.Toast.LENGTH_SHORT).show()
+        android.widget.Toast.makeText(activity, Lang.t(text), android.widget.Toast.LENGTH_SHORT).show()
     }
 
     /** The list of apps to send to. The one he taps is remembered. */

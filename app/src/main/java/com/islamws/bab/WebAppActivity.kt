@@ -58,7 +58,7 @@ class WebAppActivity : AppCompatActivity() {
         Prefs.init(this)
         val found = WebApps.find(this, intent?.getStringExtra(EXTRA_ID) ?: intent?.data?.host)
         if (found == null) {
-            Toast.makeText(this, "This app was removed from Bab", Toast.LENGTH_LONG).show()
+            Toast.makeText(this, Lang.t("This app was removed from Bab"), Toast.LENGTH_LONG).show()
             finish()
             return
         }
@@ -186,7 +186,7 @@ class WebAppActivity : AppCompatActivity() {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         } catch (e: Throwable) {
-            Toast.makeText(this, "Bab could not open that link", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, Lang.t("Bab could not open that link"), Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -214,7 +214,7 @@ class WebAppActivity : AppCompatActivity() {
         sheet.row("Copy link") {
             (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
                 .setPrimaryClip(ClipData.newPlainText("Bab", url))
-            Toast.makeText(this, "Copied", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, Lang.t("Copied"), Toast.LENGTH_SHORT).show()
         }
         sheet.row("Share") {
             startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null))

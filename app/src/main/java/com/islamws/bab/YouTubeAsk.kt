@@ -103,7 +103,7 @@ object YouTubeAsk {
     private fun say(activity: Activity, text: String) {
         Handler(Looper.getMainLooper()).post {
             try {
-                android.widget.Toast.makeText(activity, text, android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(activity, Lang.t(text), android.widget.Toast.LENGTH_LONG).show()
             } catch (e: Throwable) {
                 // The screen is gone; the words were for it anyway.
             }
