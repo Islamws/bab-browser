@@ -78,6 +78,10 @@ class NewTabPage(private val host: Activity) {
     private val column = LinearLayout(host)
     private val clock = GradientClock(host)
     private val date = TextView(host)
+    /** The day's name under a stacked clock, in the clock's own colours. */
+    private val weekday = GradientClock(host)
+    /** The day and the date: one over the other, or side by side. */
+    private val dateRow = LinearLayout(host)
     private val arrange = LinearLayout(host)
     private val selection = LinearLayout(host)
     private val grid = LinearLayout(host)
@@ -102,6 +106,7 @@ class NewTabPage(private val host: Activity) {
     }
 
     init {
+        Prefs.twelveHoursOnce()
         build()
     }
 
@@ -198,16 +203,34 @@ class NewTabPage(private val host: Activity) {
 
         clock.gravity = Gravity.CENTER
         clock.isClickable = true
+        clock.includeFontPadding = false
         clock.setOnClickListener { toggleArrange() }
+        // A hold goes straight to everything the clock can do.
+        clock.setOnLongClickListener {
+            openClockSettings()
+            true
+        }
         column.addView(clock, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+
+        weekday.gravity = Gravity.CENTER
+        weekday.includeFontPadding = false
+        weekday.setOnClickListener { toggleArrange() }
+        dateRow.gravity = Gravity.CENTER
+        dateRow.addView(weekday, LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
         ))
 
         date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         date.letterSpacing = 0.18f
         date.gravity = Gravity.CENTER
-        date.setPadding(0, dp(50), 0, 0)
-        column.addView(date)
+        dateRow.addView(date, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ))
+        column.addView(dateRow, LinearLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+        ).apply { topMargin = dp(22) })
 
         buildArrangeBar()
         column.addView(arrange)
@@ -277,26 +300,26 @@ class NewTabPage(private val host: Activity) {
         face.gravity = Gravity.CENTER
         face.setPadding(dp(8), 0, dp(8), 0)
         face.setOnClickListener {
-            Prefs.clockStyle = (Prefs.clockStyle + 1) % 4
-            clock.setFace(faceFor(Prefs.clockStyle))
+            Prefs.clockFace = ClockLook.next(ClockLook.FACES, Prefs.clockFace)
             showTime()
         }
         arrange.addView(face)
 
         // The clock's colours: the sky at this hour, or the sunset it always had.
         val sky = TextView(host)
-        sky.text = if (Prefs.clockSky) "Sky" else "Sunset"
+        sky.text = paletteName()
         sky.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
         sky.setTextColor(textPrimary())
         sky.gravity = Gravity.CENTER
         sky.setPadding(dp(8), 0, dp(8), 0)
         sky.contentDescription = "Clock colours"
         sky.setOnClickListener {
-            Prefs.clockSky = !Prefs.clockSky
-            sky.text = if (Prefs.clockSky) "Sky" else "Sunset"
+            Prefs.clockPalette = ClockLook.next(ClockLook.PALETTES, Prefs.clockPalette)
+            sky.text = paletteName()
             showTime()
         }
         arrange.addView(sky)
+        paletteChip = sky
 
         val slider = SeekBar(host)
         slider.max = SIZES.size - 1
@@ -342,6 +365,149 @@ class NewTabPage(private val host: Activity) {
             }
         })
         arrange.addView(handle)
+
+        // Everything else: the layout, the face, the colours and the rest.
+        val more = TextView(host)
+        more.text = "⋯"
+        more.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
+        more.setTextColor(textPrimary())
+        more.gravity = Gravity.CENTER
+        more.setPadding(dp(6), 0, dp(12), 0)
+        more.contentDescription = "Clock settings"
+        more.setOnClickListener { openClockSettings() }
+        arrange.addView(more)
+        hourChip = chip
+    }
+
+    private var paletteChip: TextView? = null
+    private var hourChip: TextView? = null
+
+    private fun paletteName(): String =
+        ClockLook.PALETTES.firstOrNull { it.first == Prefs.clockPalette }?.second ?: "Ocean"
+
+    /**
+     * Every choice the clock has, in one sheet that stays open while he
+     * tries them: the clock changes behind it as he taps.
+     */
+    private fun openClockSettings() {
+        val sheet = Panel.sheet(host)
+        sheet.title("Clock")
+        fun changed() {
+            showTime()
+            refresh()
+            paletteChip?.text = paletteName()
+            hourChip?.text = if (Prefs.clock24) "24h" else "12h"
+        }
+        sheet.add(choiceRow("Style", ClockLook.THEMES, Prefs.clockTheme) {
+            Prefs.clockTheme = it
+            changed()
+        })
+        sheet.add(choiceRow("Hours", listOf("12" to "12 hours", "24" to "24 hours"), if (Prefs.clock24) "24" else "12") {
+            Prefs.clock24 = it == "24"
+            changed()
+        })
+        sheet.add(note("Face and colours are for Stacked and One line"))
+        sheet.add(choiceRow("Face", ClockLook.FACES, Prefs.clockFace) {
+            Prefs.clockFace = it
+            changed()
+        })
+        sheet.add(choiceRow("Colours", ClockLook.PALETTES, Prefs.clockPalette) {
+            Prefs.clockPalette = it
+            changed()
+        })
+        sheet.add(choiceRow("Place", listOf("centre" to "Middle", "start" to "Side"),
+            if (Prefs.clockAlign == ClockLook.START) "start" else "centre") {
+            Prefs.clockAlign = if (it == "start") ClockLook.START else ClockLook.CENTRE
+            changed()
+        })
+        val sizes = SIZES.map { it.toString() to sizeName(it) }
+        sheet.add(choiceRow("Size", sizes, SIZES[sizeIndex(Prefs.clockSize)].toString()) {
+            Prefs.clockSize = it.toInt()
+            changed()
+        })
+        sheet.add(Grouped.switchRow(host, R.drawable.ic_text, "04 instead of 4", "A zero before a one-digit hour", Prefs.clockLeadingZero) {
+            Prefs.clockLeadingZero = it
+            changed()
+        })
+        sheet.add(Grouped.switchRow(host, R.drawable.ic_text, "AM and PM", "Beside a 12 hour clock", Prefs.clockAmPm) {
+            Prefs.clockAmPm = it
+            changed()
+        })
+        sheet.add(Grouped.switchRow(host, R.drawable.ic_text, "Day and date", "Under the clock", Prefs.clockDate) {
+            Prefs.clockDate = it
+            changed()
+        })
+        sheet.add(Grouped.switchRow(host, R.drawable.ic_text, "Show the clock", "Off leaves your sites and the search", Prefs.showClock) {
+            Prefs.showClock = it
+            changed()
+        })
+        sheet.row("Put it back where it started", sub = "Its place on the page") {
+            Prefs.clockOffset = 0
+            applyClockOffset()
+        }
+        sheet.show()
+    }
+
+    private fun sizeName(size: Int): String = when (SIZES.indexOf(size)) {
+        0 -> "XS"
+        1 -> "S"
+        2 -> "M"
+        3 -> "L"
+        4 -> "XL"
+        else -> "XXL"
+    }
+
+    private fun note(text: String): View {
+        val line = TextView(host)
+        line.text = text
+        line.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+        line.setTextColor(colour(R.color.text_secondary))
+        line.setPadding(dp(16), dp(10), dp(16), 0)
+        return line
+    }
+
+    /** A name, then its choices as chips in a row that scrolls sideways. */
+    private fun choiceRow(title: String, options: List<Pair<String, String>>, current: String, pick: (String) -> Unit): View {
+        val box = LinearLayout(host)
+        box.orientation = LinearLayout.VERTICAL
+        box.setPadding(dp(16), dp(8), dp(8), dp(4))
+        val label = TextView(host)
+        label.text = title
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        label.setTextColor(colour(R.color.text_secondary))
+        box.addView(label)
+        val scroller = android.widget.HorizontalScrollView(host)
+        scroller.isHorizontalScrollBarEnabled = false
+        val row = LinearLayout(host)
+        row.setPadding(0, dp(6), 0, dp(4))
+        scroller.addView(row)
+        box.addView(scroller)
+        var chosen = current
+        fun paint() {
+            for (i in 0 until row.childCount) {
+                val chip = row.getChildAt(i) as TextView
+                val on = chip.tag == chosen
+                chip.setTextColor(if (on) Color.WHITE else colour(R.color.text_primary))
+                chip.background = rounded(if (on) colour(R.color.accent) else 0x1F888888, dpf(16f))
+            }
+        }
+        options.forEach { (key, name) ->
+            val chip = TextView(host)
+            chip.tag = key
+            chip.text = name
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            chip.setPadding(dp(14), dp(7), dp(14), dp(7))
+            chip.setOnClickListener {
+                chosen = key
+                paint()
+                pick(key)
+            }
+            row.addView(chip, LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(8) })
+        }
+        paint()
+        return box
     }
 
     /** Edit, Resize, Remove: what a held tile offers, in the app's own dark bar. */
@@ -405,7 +571,6 @@ class NewTabPage(private val host: Activity) {
     fun refresh() {
         try {
             showTime()
-            date.setTextColor(textSecondary())
             date.background = scrimForText()
             date.setPadding(dp(12), dp(4), dp(12), dp(4))
             hint.background = scrimForText()
@@ -413,7 +578,24 @@ class NewTabPage(private val host: Activity) {
             hint.setTextColor(textSecondary())
             applyClockOffset()
             clock.visibility = if (Prefs.showClock) View.VISIBLE else View.GONE
-            date.visibility = clock.visibility
+            val dated = Prefs.showClock && Prefs.clockDate
+            dateRow.visibility = if (dated) View.VISIBLE else View.GONE
+            weekday.visibility = if (Prefs.clockTheme == "line") View.GONE else View.VISIBLE
+            // The clock in the middle, or at the side of the page.
+            val side = if (Prefs.clockAlign == ClockLook.START) Gravity.START else Gravity.CENTER_HORIZONTAL
+            dateRow.gravity = if (Prefs.clockAlign == ClockLook.START) Gravity.START or Gravity.CENTER_VERTICAL else Gravity.CENTER
+            listOf<View>(clock, dateRow).forEach { v ->
+                (v.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                    if (lp.gravity != side) {
+                        lp.gravity = side
+                        v.layoutParams = lp
+                    }
+                }
+            }
+            val textSide = if (Prefs.clockAlign == ClockLook.START) Gravity.START else Gravity.CENTER
+            clock.gravity = textSide
+            weekday.gravity = textSide
+            date.gravity = textSide
             renderTiles()
         } catch (e: Throwable) {
             CrashLog.record(host, "refreshing the new tab page", e)
@@ -802,39 +984,219 @@ class NewTabPage(private val host: Activity) {
     private fun showTime() {
         try {
             val now = Date()
-            clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, Prefs.clockSize.toFloat())
-            clock.setFace(faceFor(Prefs.clockStyle))
-            val hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY)
-            clock.setColours(if (Prefs.clockSky) SkyClock.colours(hour) else CLOCK_COLOURS)
-            val pattern = if (Prefs.clock24) "HH:mm" else "h:mm"
-            val time = SimpleDateFormat(pattern, Locale.getDefault()).format(now)
-            if (Prefs.clock24) {
-                clock.text = time
-            } else {
-                val suffix = " " + SimpleDateFormat("a", Locale.getDefault()).format(now)
-                val spanned = SpannableString(time + suffix)
-                spanned.setSpan(
-                    RelativeSizeSpan(0.22f),
-                    time.length,
-                    spanned.length,
-                    Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
-                )
-                clock.text = spanned
+            val cal = java.util.Calendar.getInstance()
+            val theme = Prefs.clockTheme
+            val stacked = ClockLook.stacked(theme)
+            val size = ClockLook.textSize(Prefs.clockSize, theme)
+            clock.setTextSize(TypedValue.COMPLEX_UNIT_SP, size)
+            val face = faceFor(themeFace(theme))
+            clock.setFace(face)
+            clock.stacked = stacked
+            // Hours over minutes sit close, as one block.
+            clock.setLineSpacing(0f, if (stacked) 0.8f else 1f)
+            val colours = ClockLook.colours(Prefs.clockPalette, cal.get(java.util.Calendar.HOUR_OF_DAY), onLight())
+            val t = ClockLook.time(cal, Prefs.clock24, Prefs.clockLeadingZero)
+            val half = if (Prefs.clockAmPm) t.half else null
+            val strong = textPrimary()
+            val soft = textSecondary()
+            val dayName = SimpleDateFormat("EEEE", Locale.getDefault()).format(now)
+            val monthDay = SimpleDateFormat("MMMM d", Locale.getDefault()).format(now)
+            val withHalf = { s: String -> if (half != null && stacked) "$s  ·  $half" else s }
+
+            clock.setTextColor(strong)
+            // Each look sets the clock, the day and the date its own way.
+            weekday.background = null
+            weekday.setPadding(0, 0, 0, 0)
+            weekday.letterSpacing = 0f
+            date.letterSpacing = 0f
+            date.typeface = Typeface.DEFAULT
+            var sideBySide = false
+            when (theme) {
+                "stacked" -> {
+                    clock.setColours(colours)
+                    clock.text = t.hours + "\n" + t.minutes
+                    weekday.setFace(face)
+                    weekday.setColours(colours)
+                    weekday.setTextSize(TypedValue.COMPLEX_UNIT_SP, (size * 0.2f).coerceIn(14f, 30f))
+                    weekday.letterSpacing = 0.28f
+                    weekday.text = dayName.uppercase(Locale.getDefault())
+                    date.text = withHalf(monthDay.uppercase(Locale.getDefault()))
+                    date.letterSpacing = 0.16f
+                    date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    date.setTextColor(soft)
+                }
+                "line" -> {
+                    clock.setColours(colours)
+                    clock.text = withSuffix(t.hours + ":" + t.minutes, half)
+                    // "FRIDAY · 18 DECEMBER", the way the one-line design sets it.
+                    val dm = SimpleDateFormat("d MMMM", Locale.getDefault()).format(now)
+                    date.text = (dayName + "  ·  " + dm).uppercase(Locale.getDefault())
+                    date.letterSpacing = 0.18f
+                    date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    date.setTextColor(soft)
+                }
+                "playful" -> {
+                    // Every digit its own colour, the colon quiet between them.
+                    clock.setColours(null)
+                    val text = withSuffix(t.hours + ":" + t.minutes, half)
+                    val spanned = SpannableString(text)
+                    var digit = 0
+                    for (i in 0 until (t.hours.length + 1 + t.minutes.length)) {
+                        val c = if (text[i] == ':') 0xFFB8B8C0.toInt() else ClockLook.PLAYFUL[digit++ % ClockLook.PLAYFUL.size]
+                        spanned.setSpan(android.text.style.ForegroundColorSpan(c), i, i + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                    clock.text = spanned
+                    weekday.setFace(faceFor("playful"))
+                    weekday.setColours(null)
+                    weekday.setTextColor(0xFF1D1B22.toInt())
+                    weekday.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    weekday.text = dayName
+                    weekday.background = rounded(0xFFF9C6D6.toInt(), dpf(14f))
+                    weekday.setPadding(dp(12), dp(4), dp(12), dp(4))
+                    date.text = SimpleDateFormat("MMM d", Locale.getDefault()).format(now)
+                    date.typeface = faceFor("playful")
+                    date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+                    date.setTextColor(strong)
+                    sideBySide = true
+                }
+                "split" -> {
+                    // Tall heavy hours beside thin blue minutes.
+                    clock.setColours(null)
+                    val text = withSuffix(t.hours + " " + t.minutes, half)
+                    val spanned = SpannableString(text)
+                    val h = t.hours.length
+                    spanned.setSpan(android.text.style.ForegroundColorSpan(strong), 0, h, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    spanned.setSpan(FaceSpan(faceFor("thin")), h, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    spanned.setSpan(android.text.style.ForegroundColorSpan(ClockLook.BLUE), h, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    clock.text = spanned
+                    weekday.setFace(face)
+                    weekday.setColours(null)
+                    weekday.setTextColor(strong)
+                    weekday.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                    weekday.text = dayName
+                    date.text = monthDay
+                    date.typeface = faceFor("thin")
+                    date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+                    date.setTextColor(ClockLook.BLUE)
+                    sideBySide = true
+                }
+                "lines" -> {
+                    clock.setColours(intArrayOf(0xFF8CCBFA.toInt(), 0xFF6EA8F5.toInt(), 0xFF5B8DF2.toInt()))
+                    clock.text = withSuffix(t.hours + ":" + t.minutes, half)
+                    weekday.setFace(faceFor("thin"))
+                    weekday.setColours(null)
+                    weekday.setTextColor(0xFF7FA6F2.toInt())
+                    weekday.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+                    weekday.letterSpacing = 0.3f
+                    weekday.text = dayName.uppercase(Locale.getDefault())
+                    date.text = monthDay.uppercase(Locale.getDefault())
+                    date.typeface = faceFor("thin")
+                    date.letterSpacing = 0.3f
+                    date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+                    date.setTextColor(soft)
+                }
+                "classic" -> {
+                    // Dark hours, a grey colon, blue minutes, in a book face.
+                    clock.setColours(null)
+                    val text = withSuffix(t.hours + ":" + t.minutes, half)
+                    val spanned = SpannableString(text)
+                    val h = t.hours.length
+                    spanned.setSpan(android.text.style.ForegroundColorSpan(strong), 0, h, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    spanned.setSpan(android.text.style.ForegroundColorSpan(0xFFA8A8B0.toInt()), h, h + 1, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    spanned.setSpan(android.text.style.ForegroundColorSpan(ClockLook.BLUE), h + 1, text.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    clock.text = spanned
+                    weekday.setFace(face)
+                    weekday.setColours(null)
+                    weekday.setTextColor(strong)
+                    weekday.setTextSize(TypedValue.COMPLEX_UNIT_SP, 22f)
+                    weekday.text = dayName
+                    date.text = monthDay
+                    date.typeface = face
+                    date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    date.setTextColor(soft)
+                }
+                else -> {
+                    // "italic": a slanted heavy clock in blues.
+                    val blues = intArrayOf(0xFF5AA9F7.toInt(), 0xFF3D7BF5.toInt(), 0xFF5B5FEF.toInt())
+                    clock.setColours(blues)
+                    clock.text = withSuffix(t.hours + ":" + t.minutes, half)
+                    weekday.setFace(face)
+                    weekday.setColours(blues)
+                    weekday.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f)
+                    weekday.text = dayName
+                    date.text = monthDay
+                    date.typeface = faceFor("serif")
+                    date.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    date.setTextColor(soft)
+                }
             }
-            // "FRIDAY · 18 DECEMBER", the way the design sets it.
-            val day = SimpleDateFormat("EEEE", Locale.getDefault()).format(now)
-            val dayOfMonth = SimpleDateFormat("d MMMM", Locale.getDefault()).format(now)
-            date.text = (day + "  ·  " + dayOfMonth).uppercase(Locale.getDefault())
+            dateRow.orientation = if (sideBySide) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            (date.layoutParams as? LinearLayout.LayoutParams)?.let { lp ->
+                val start = if (sideBySide) dp(8) else 0
+                val top = if (sideBySide) 0 else dp(2)
+                if (lp.marginStart != start || lp.topMargin != top) {
+                    lp.marginStart = start
+                    lp.topMargin = top
+                    lp.gravity = if (sideBySide) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
+                    date.layoutParams = lp
+                }
+            }
         } catch (e: Throwable) {
             // A clock that stops is better than a crash.
         }
     }
 
-    private fun faceFor(style: Int): Typeface = when (style) {
-        1 -> Typeface.create("sans-serif-thin", Typeface.NORMAL)
-        2 -> Typeface.create("monospace", Typeface.BOLD)
-        3 -> Typeface.create("serif", Typeface.BOLD)
-        else -> Typeface.create("sans-serif-medium", Typeface.BOLD)
+    /** "4:17" with a small AM or PM after it, or just the time. */
+    private fun withSuffix(time: String, half: String?): CharSequence {
+        if (half == null) return time
+        val spanned = SpannableString("$time $half")
+        spanned.setSpan(RelativeSizeSpan(0.22f), time.length, spanned.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        return spanned
+    }
+
+    /** The face a look writes its clock in; his own pick for the two that take one. */
+    private fun themeFace(theme: String): String = when (theme) {
+        "playful" -> "playful"
+        "split" -> "tall"
+        "lines" -> "lines"
+        "classic" -> "classic"
+        "italic" -> "italic"
+        else -> Prefs.clockFace
+    }
+
+    /** Part of the clock in another face, as the two-tone looks need. */
+    private class FaceSpan(private val face: Typeface) : android.text.style.MetricAffectingSpan() {
+        override fun updateDrawState(paint: android.text.TextPaint) {
+            paint.typeface = face
+        }
+
+        override fun updateMeasureState(paint: android.text.TextPaint) {
+            paint.typeface = face
+        }
+    }
+
+    private val faces = HashMap<String, Typeface>()
+
+    /** The face by name; the bundled ones are read once. */
+    private fun faceFor(name: String): Typeface = faces.getOrPut(name) {
+        try {
+            when (name) {
+                "wide" -> androidx.core.content.res.ResourcesCompat.getFont(host, R.font.clock_wide)
+                "round" -> androidx.core.content.res.ResourcesCompat.getFont(host, R.font.clock_round)
+                "heavy" -> androidx.core.content.res.ResourcesCompat.getFont(host, R.font.clock_heavy)
+                "playful" -> androidx.core.content.res.ResourcesCompat.getFont(host, R.font.clock_playful)
+                "tall" -> androidx.core.content.res.ResourcesCompat.getFont(host, R.font.clock_tall)
+                "lines" -> androidx.core.content.res.ResourcesCompat.getFont(host, R.font.clock_lines)
+                "classic" -> androidx.core.content.res.ResourcesCompat.getFont(host, R.font.clock_classic)
+                "italic" -> androidx.core.content.res.ResourcesCompat.getFont(host, R.font.clock_italic)
+                "thin" -> Typeface.create("sans-serif-thin", Typeface.NORMAL)
+                "mono" -> Typeface.create("monospace", Typeface.BOLD)
+                "serif" -> Typeface.create("serif", Typeface.BOLD)
+                else -> Typeface.create("sans-serif-medium", Typeface.BOLD)
+            } ?: Typeface.DEFAULT_BOLD
+        } catch (e: Throwable) {
+            Typeface.DEFAULT_BOLD
+        }
     }
 
     private fun sizeIndex(size: Int): Int {
@@ -863,10 +1225,34 @@ class NewTabPage(private val host: Activity) {
     private class GradientClock(context: android.content.Context) : TextView(context) {
         private var current: Typeface? = null
         private var measured = 0f
-        private var colours: IntArray = CLOCK_COLOURS
+        /** Null: no gradient, so the colours set on parts of the text show. */
+        private var colours: IntArray? = CLOCK_COLOURS
+        /** Hours over minutes: the colours run down the block, not along a line. */
+        var stacked = false
+            set(value) {
+                if (field != value) {
+                    field = value
+                    measured = 0f
+                    invalidate()
+                }
+            }
 
-        fun setColours(next: IntArray) {
-            if (next.contentEquals(colours)) return
+        /** The widest line, with any part in another face measured in it. */
+        private fun widest(): Float {
+            val all: CharSequence = text ?: return 0f
+            var best = 0f
+            var from = 0
+            while (from <= all.length) {
+                var to = all.indexOf('\n', from)
+                if (to < 0) to = all.length
+                best = maxOf(best, android.text.Layout.getDesiredWidth(all, from, to, paint))
+                from = to + 1
+            }
+            return best
+        }
+
+        fun setColours(next: IntArray?) {
+            if (next === colours || (next != null && colours != null && next.contentEquals(colours))) return
             colours = next
             measured = 0f
             invalidate()
@@ -892,7 +1278,7 @@ class NewTabPage(private val host: Activity) {
                 var guard = 0
                 while (guard < 40) {
                     setTextSize(TypedValue.COMPLEX_UNIT_PX, size)
-                    val width = paint.measureText(text.toString())
+                    val width = widest()
                     if (width <= available || size <= 12f) break
                     size = size * (available / width) * 0.98f
                     guard++
@@ -904,14 +1290,29 @@ class NewTabPage(private val host: Activity) {
 
         override fun onDraw(canvas: Canvas) {
             val brush = getPaint()
-            val width = brush.measureText(text.toString())
-            if (width > 0f && width != measured) {
-                measured = width
-                brush.shader = LinearGradient(
-                    0f, 0f, width, width * 0.30f,
-                    colours, floatArrayOf(0f, 0.5f, 1f),
-                    Shader.TileMode.CLAMP
-                )
+            val width = widest()
+            val key = width + height * 10000f
+            val palette = colours
+            if (palette == null) {
+                brush.shader = null
+                measured = 0f
+            } else if (width > 0f && key != measured) {
+                measured = key
+                brush.shader = if (stacked) {
+                    // Light at the top left to deep at the bottom right, across
+                    // the whole block of hours and minutes.
+                    LinearGradient(
+                        0f, 0f, width * 0.35f, height.toFloat(),
+                        palette, floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                } else {
+                    LinearGradient(
+                        0f, 0f, width, width * 0.30f,
+                        palette, floatArrayOf(0f, 0.5f, 1f),
+                        Shader.TileMode.CLAMP
+                    )
+                }
             }
             brush.alpha = 255
             super.onDraw(canvas)
