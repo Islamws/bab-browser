@@ -101,4 +101,42 @@ class QuickPanelTest {
         assertEquals(50, Prefs.textZoom)
         Prefs.textZoom = 100
     }
+
+    @Test
+    fun hisOrderAndHiddenTilesShapeThePanel() {
+        val all = QuickPanel.items(state())
+        val order = listOf(QuickPanel.SCAN_QR, QuickPanel.BOOKMARK, "gone_tile")
+        val hidden = setOf(QuickPanel.PIN, QuickPanel.EDIT)
+        val shown = QuickPanel.arrange(all, order, hidden).map { it.key }
+        assertEquals(QuickPanel.SCAN_QR, shown[0])
+        assertEquals(QuickPanel.BOOKMARK, shown[1])
+        assertFalse(shown.contains(QuickPanel.PIN))
+        // Edit can never be hidden: it is the way back.
+        assertTrue(shown.contains(QuickPanel.EDIT))
+        // Every other tile is still there, the ones his order did not name at the end.
+        assertEquals(all.size - 1, shown.size)
+        assertEquals(all.map { it.key }, QuickPanel.arrange(all, emptyList(), emptySet()).map { it.key })
+    }
+
+    @Test
+    fun aTileMovesOnePlaceAndStopsAtTheEnds() {
+        val keys = listOf("a", "b", "c")
+        assertEquals(listOf("b", "a", "c"), QuickPanel.move(keys, "b", -1))
+        assertEquals(listOf("a", "c", "b"), QuickPanel.move(keys, "b", 1))
+        assertEquals(keys, QuickPanel.move(keys, "a", -1))
+        assertEquals(keys, QuickPanel.move(keys, "c", 1))
+        assertEquals(keys, QuickPanel.move(keys, "x", 1))
+    }
+
+    @Test
+    fun theOrderIsKeptBetweenRuns() {
+        Prefs.init(app())
+        Prefs.quickOrder = listOf(QuickPanel.VOICE, QuickPanel.BOOKMARK)
+        Prefs.quickHidden = setOf(QuickPanel.SHIELD)
+        assertEquals(listOf(QuickPanel.VOICE, QuickPanel.BOOKMARK), Prefs.quickOrder)
+        assertEquals(setOf(QuickPanel.SHIELD), Prefs.quickHidden)
+        Prefs.quickOrder = emptyList()
+        Prefs.quickHidden = emptySet()
+        assertTrue(Prefs.quickOrder.isEmpty())
+    }
 }

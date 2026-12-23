@@ -397,4 +397,14 @@ object Prefs {
     var tourSeen: Int
         get() = sp.getInt("tour_seen", 0)
         set(value) = sp.edit().putInt("tour_seen", value).apply()
+
+    /** The panel's tiles in the order he set; empty is Bab's own order. */
+    var quickOrder: List<String>
+        get() = (sp.getString("quick_order", "") ?: "").split(',').filter { it.isNotBlank() }
+        set(value) = sp.edit().putString("quick_order", value.joinToString(",")).apply()
+
+    /** The panel's tiles he hid. */
+    var quickHidden: Set<String>
+        get() = (sp.getString("quick_hidden", "") ?: "").split(',').filter { it.isNotBlank() }.toSet()
+        set(value) = sp.edit().putString("quick_hidden", value.joinToString(",")).apply()
 }
