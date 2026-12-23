@@ -148,6 +148,7 @@ class SettingsActivity : AppCompatActivity() {
         row("Reader text size", Prefs.readerSize.toString() + "pt when reader mode is on") { chooseReaderSize() }
         row("Reader look", ReaderLook.name(Prefs.readerLook)) { chooseReaderLook() }
         row("Tab appearance", TabStyles.name(Prefs.tabStyle)) { chooseTabStyle() }
+        row("Tabs screen", TabScreens.name(Prefs.tabsLook)) { chooseTabsLook() }
         row("Send to app", SendApp.pickedName(this) ?: "Ask the first time") {
             SendApp.pick(this, onChange = { build() })
         }
@@ -778,6 +779,19 @@ class SettingsActivity : AppCompatActivity() {
                 toast("Tabs: " + name)
             }
             sheet.add(row)
+        }
+        sheet.show()
+    }
+
+    /** How the screen of open tabs looks. */
+    private fun chooseTabsLook() {
+        val sheet = Panel.sheet(this).title("Tabs screen")
+        TabScreens.names.forEachIndexed { index, name ->
+            sheet.row(name, sub = TabScreens.descriptions[index], trailing = if (Prefs.tabsLook == index) "Used" else null) {
+                Prefs.tabsLook = index
+                build()
+                toast("Tabs screen: " + name)
+            }
         }
         sheet.show()
     }
