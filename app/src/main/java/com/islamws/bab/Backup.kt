@@ -7,6 +7,12 @@ import org.json.JSONObject
  * His bookmarks and history as one readable file, so they are not trapped on
  * one phone. The file is plain JSON on purpose: another browser or a script can
  * read it, and it can be imported again on any phone.
+ *
+ * Importing also takes the bookmark file Chrome and Firefox export (see
+ * BookmarkImport), because the day he moves to Bab is the day that file
+ * matters most. Either way only http and https addresses are taken: a backup
+ * file is something he may be handed, and a javascript: or file: address
+ * saved as a bookmark is a trap, not a bookmark.
  */
 object Backup {
 
@@ -46,6 +52,18 @@ object Backup {
 
     /** Returns how many bookmarks and how many history entries were added. */
     fun import(db: Db, text: String): Pair<Int, Int> {
+        val trimmed = text.trim()
+        if (!trimmed.startsWith("{")) {
+            // Not Bab's JSON: a Chrome or Firefox bookmark file, or nothing
+            // Bab should touch. An empty result is refused out loud, so a
+            // wrong file never looks like a successful import of nothing.
+            val bookmarks = BookmarkImport.parse(text)
+            if (bookmarks.isEmpty()) {
+                throw IllegalArgumentException("not a Bab backup or a bookmark file")
+            }
+            bookmarks.forEach { entry -> db.addBookmark(entry.url, entry.title) }
+            return bookmarks.size to 0
+        }
         val root = JSONObject(text)
         var bookmarkCount = 0
         var historyCount = 0
@@ -53,7 +71,7 @@ object Backup {
         for (index in 0 until bookmarks.length()) {
             val entry = bookmarks.optJSONObject(index) ?: continue
             val url = entry.optString("url")
-            if (url.isEmpty()) continue
+            if (!isWebAddress(url)) continue
             db.addBookmark(url, entry.optString("title"))
             bookmarkCount++
         }
@@ -61,11 +79,16 @@ object Backup {
         for (index in 0 until history.length()) {
             val entry = history.optJSONObject(index) ?: continue
             val url = entry.optString("url")
-            if (url.isEmpty()) continue
+            if (!isWebAddress(url)) continue
             db.addHistory(url, entry.optString("title"))
             historyCount++
         }
         return bookmarkCount to historyCount
+    }
+
+    private fun isWebAddress(url: String): Boolean {
+        val lower = url.trim().lowercase()
+        return lower.startsWith("http://") || lower.startsWith("https://")
     }
 
     fun fileName(): String {

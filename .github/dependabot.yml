@@ -1,0 +1,19 @@
+# Keep the few dependencies Bab has, and the CI actions, from going stale.
+# Updates arrive as pull requests; CI runs the tests on each one before
+# anything is merged, and only main publishes an APK.
+version: 2
+updates:
+  - package-ecosystem: "gradle"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "deps"
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "ci"

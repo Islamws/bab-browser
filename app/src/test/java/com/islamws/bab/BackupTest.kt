@@ -62,4 +62,38 @@ class BackupTest {
         assertTrue(!Passwords.matches("example.com", "other.com"))
         assertEquals("example.com", Passwords.site("www.Example.com:8080"))
     }
+
+    @Test
+    fun aChromeBookmarksFileImportsAsBookmarks() {
+        val db = Db.get(app())
+        val text = """
+            <!DOCTYPE NETSCAPE-Bookmark-file-1>
+            <DL><p>
+                <DT><H3>Bar</H3>
+                <DL><p>
+                    <DT><A HREF="https://imported.example/page" ADD_DATE="1700000000">Imported</A>
+                    <DT><A HREF="javascript:alert(1)">Never</A>
+                </DL><p>
+            </DL>
+        """.trimIndent()
+        val (bookmarks, history) = Backup.import(db, text)
+        assertEquals(1, bookmarks)
+        assertEquals(0, history)
+        assertTrue(db.bookmarks().any { it.url == "https://imported.example/page" })
+        assertTrue(db.bookmarks().none { it.url.startsWith("javascript:") })
+    }
+
+    @Test
+    fun aBackupCannotSmuggleInAScriptBookmark() {
+        val db = Db.get(app())
+        val text = """{"app":"bab","version":1,"bookmarks":[
+            {"url":"https://safe.example/","title":"Safe"},
+            {"url":"javascript:alert(1)","title":"Trap"},
+            {"url":"file:///etc/passwd","title":"Trap"}
+        ],"history":[{"url":"https://safe.example/seen","title":"Seen"}]}"""
+        val (bookmarks, history) = Backup.import(db, text)
+        assertEquals(1, bookmarks)
+        assertEquals(1, history)
+        assertTrue(db.bookmarks().none { it.title == "Trap" })
+    }
 }
