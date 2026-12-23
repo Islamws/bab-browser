@@ -712,11 +712,14 @@ class DownloadService : Service() {
         var failed = false
         var noRanges = false
         var refused = false
-        val latch = CountDownLatch(pieces.size)
+        // One count per worker thread: each counts down as it ends, so the
+        // wait below is over only when every connection is.
+        val workers = wanted.coerceAtLeast(1)
+        val latch = CountDownLatch(workers)
         saveOffsets(job.id) { db.saveParts(job.id, all.map { it.toPart() }) }
         val monitor = startMonitor(job, done, total, activity)
 
-        repeat(wanted.coerceAtLeast(1)) { _ ->
+        repeat(workers) { _ ->
             Thread {
                 try {
                     while (!paused(job.id) && !cancelled(job.id) && !stopAll.get()) {
@@ -910,9 +913,15 @@ class DownloadService : Service() {
         // hanging past its timeouts - must not keep this worker from the next
         // file: the queue would stall behind it. The pieces are told to stop
         // and this job is left to the monitor's own account of it.
-        if (!latch.await(150, java.util.concurrent.TimeUnit.SECONDS)) {
-            stopAll.set(true)
-            dropConnections(job.id)
+        // The wait is counted from the last byte, not from the start.
+        var hung = false
+        while (!latch.await(2, java.util.concurrent.TimeUnit.SECONDS)) {
+            if (Pieces.hung(activity.get(), System.currentTimeMillis())) {
+                hung = true
+                stopAll.set(true)
+                dropConnections(job.id)
+                break
+            }
         }
         monitor.interrupt()
         saveOffsets(job.id, null)
@@ -988,8 +997,17 @@ class DownloadService : Service() {
             db.setJobStatus(job.id, Jobs.FAILED, "Nothing arrived, so there was nothing to save")
             return false
         }
-        if (total > 0 && temp.length() < total * 95 / 100) {
-            db.setJobStatus(job.id, Jobs.FAILED, "The connection stopped before the end")
+        // The file is as long as the whole from the start, so its length
+        // proves nothing: only pieces that cover every byte do. Anything short
+        // is kept, offsets and all, so Retry carries on from where it stopped.
+        val arrived = synchronized(all) { Pieces.allArrived(ArrayList(all), total) }
+        if (!arrived) {
+            db.setJobStatus(
+                job.id, Jobs.FAILED,
+                if (hung) "The connection went quiet before the end. Retry carries on from " +
+                    Progress.percent(done.get(), total) + "%"
+                else "The connection stopped before the end. Retry carries on from where it stopped"
+            )
             return false
         }
         return true
