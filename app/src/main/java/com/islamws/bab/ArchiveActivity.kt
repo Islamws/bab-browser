@@ -276,6 +276,6 @@ class ArchiveActivity : AppCompatActivity() {
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
     private fun toast(text: String) {
-        Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+        Toast.makeText(this, Lang.t(text), Toast.LENGTH_SHORT).show()
     }
 }

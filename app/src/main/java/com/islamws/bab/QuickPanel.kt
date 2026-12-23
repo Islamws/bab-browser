@@ -266,6 +266,7 @@ object QuickPanel {
         }
         dialog.setCanceledOnTouchOutside(true)
         dialog.show()
+            Lang.watch(dialog.window?.decorView)
         val tallest = (activity.resources.displayMetrics.heightPixels * 0.62f).toInt()
         scroll.post {
             if (scroll.height > tallest) {
@@ -407,6 +408,7 @@ object QuickPanel {
         dialog.setOnDismissListener { behind() }
         dialog.setCanceledOnTouchOutside(true)
         dialog.show()
+            Lang.watch(dialog.window?.decorView)
 
         // On a short phone the card gives way to scrolling instead of running off the top.
         val tallest = (activity.resources.displayMetrics.heightPixels * 0.72f).toInt()

@@ -71,7 +71,7 @@ class MarkdownActivity : AppCompatActivity() {
             runOnUiThread {
                 if (isFinishing) return@runOnUiThread
                 if (text == null) {
-                    Toast.makeText(this, "Bab could not read this file", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, Lang.t("Bab could not read this file"), Toast.LENGTH_LONG).show()
                     finish()
                     return@runOnUiThread
                 }

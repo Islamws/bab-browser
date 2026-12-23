@@ -461,4 +461,9 @@ object Prefs {
     var tabsLook: Int
         get() = TabScreens.clamp(sp.getInt("tabs_look", TabScreens.GRID))
         set(value) = sp.edit().putInt("tabs_look", TabScreens.clamp(value)).apply()
+
+    /** Bab's own words: the phone's language (0), English (1) or Arabic (2). */
+    var language: Int
+        get() = sp.getInt("language", Lang.PHONE).coerceIn(0, 2)
+        set(value) = sp.edit().putInt("language", value.coerceIn(0, 2)).apply()
 }

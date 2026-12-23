@@ -172,6 +172,6 @@ object ExtensionPrompt {
     }
 
     private fun toast(activity: Activity, text: String) {
-        Toast.makeText(activity, text, Toast.LENGTH_SHORT).show()
+        Toast.makeText(activity, Lang.t(text), Toast.LENGTH_SHORT).show()
     }
 }

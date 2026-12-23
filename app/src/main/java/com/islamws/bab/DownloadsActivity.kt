@@ -1421,7 +1421,7 @@ class DownloadsActivity : AppCompatActivity() {
 
     private fun toast(text: String) {
         try {
-            Toast.makeText(this, text, Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, Lang.t(text), Toast.LENGTH_SHORT).show()
         } catch (ignored: Throwable) {
             // A toast is never worth a crash.
         }

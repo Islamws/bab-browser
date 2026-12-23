@@ -57,7 +57,7 @@ object SavedFile {
             } else {
                 val file = File(target)
                 if (!file.exists()) {
-                    Toast.makeText(activity, "The file is not there any more", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, Lang.t("The file is not there any more"), Toast.LENGTH_SHORT).show()
                     return false
                 }
                 intent.setDataAndType(Uri.fromFile(file), job.mime ?: "*/*")
@@ -67,7 +67,7 @@ object SavedFile {
             true
         } catch (e: Throwable) {
             CrashLog.record(activity, "opening a saved file", e)
-            Toast.makeText(activity, "No app can open that file", Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, Lang.t("No app can open that file"), Toast.LENGTH_SHORT).show()
             false
         }
     }

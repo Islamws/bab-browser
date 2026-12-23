@@ -158,6 +158,7 @@ object DownloadPrompt {
             }
             dialog.setCanceledOnTouchOutside(true)
             dialog.show()
+            Lang.watch(dialog.window?.decorView)
             return dialog
         } catch (e: Throwable) {
             CrashLog.record(activity, "showing the download prompt", e)
