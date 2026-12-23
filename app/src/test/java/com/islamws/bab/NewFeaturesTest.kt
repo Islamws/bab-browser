@@ -259,6 +259,10 @@ class NewFeaturesTest {
 
     @Test
     fun whatsNewShowsOnceAndTheGuideCanBePlayedAgain() {
+        // Settings live in one store for the whole run, so this starts from a
+        // phone that has seen neither.
+        Prefs.whatsNewSeen = 0
+        Prefs.tourSeen = 0
         assertTrue(WhatsNew.due())
         Prefs.whatsNewSeen = WhatsNew.VERSION
         assertFalse(WhatsNew.due())

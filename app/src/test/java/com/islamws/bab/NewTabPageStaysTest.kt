@@ -50,5 +50,7 @@ class NewTabPageStaysTest {
         call(activity, "updateChrome")
         assertTrue(pageShowing())
         assertEquals(2, (MainActivity::class.java.getDeclaredField("tabs").apply { isAccessible = true }.get(activity) as List<*>).size)
+        Prefs.whatsNewSeen = 0
+        Prefs.tourSeen = 0
     }
 }
