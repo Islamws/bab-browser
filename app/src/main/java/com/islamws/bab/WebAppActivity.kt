@@ -111,7 +111,22 @@ class WebAppActivity : AppCompatActivity() {
         CookieManager.getInstance().setAcceptCookie(true)
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true)
 
+        WebEngine.enablePasskeys(web)
         web.webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: android.webkit.RenderProcessGoneDetail?
+            ): Boolean {
+                // The engine died under the app: it restarts on its own
+                // address instead of taking Bab down with it.
+                WebEngine.rendererGone(view, detail)
+                val again = Intent(this@WebAppActivity, WebAppActivity::class.java)
+                again.putExtra(EXTRA_ID, app?.id)
+                startActivity(again)
+                finish()
+                return true
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
                 val scheme = request.url.scheme?.lowercase()

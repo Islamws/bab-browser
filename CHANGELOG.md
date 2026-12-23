@@ -9,6 +9,21 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Passkeys.** Where the engine supports WebAuthn, a site can sign him in
+  with a passkey through Android's credential manager, answered for the
+  site's own origin (`WebEngine.kt`, `CREDENTIAL_MANAGER_SET_ORIGIN`).
+- **Renderer-crash recovery.** If the engine process behind a tab, a
+  private tab, a web app or a link preview dies, Bab rebuilds the view and
+  reloads the page instead of being killed with it (`onRenderProcessGone`).
+- **Back-bounce protection.** A redirect page that throws him forward to
+  the page he just left is skipped on the next Back (`BackBounce.kt`).
+- **Address-bar commands.** Typing `>` in the address bar offers commands
+  for Bab's own places — settings, downloads, history, bookmarks, private
+  tab, reader, desktop site, new tab, Spaces, find, read later, reload —
+  named in English or Arabic (`Commands.kt`).
+- `docs/FEATURES.md`: the living feature list, updated with every
+  user-visible change.
+
 - **Download safety warning.** A file that can run code — an APK or other
   Android package, a program, an installer or a script — now always asks
   before it is saved, with a warning in English and Arabic on the download

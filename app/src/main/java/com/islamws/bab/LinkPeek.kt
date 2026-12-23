@@ -175,6 +175,17 @@ class LinkPeek(
         if (!agent.isNullOrEmpty()) s.userAgentString = agent
         web.setBackgroundColor(colour(R.color.panel_fill))
         web.webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: android.webkit.RenderProcessGoneDetail?
+            ): Boolean {
+                // A preview whose engine died is just a card to close; the
+                // page behind it was never touched.
+                WebEngine.rendererGone(view, detail)
+                dialog.dismiss()
+                return true
+            }
+
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val url = request.url.toString()
                 // Only pages stay in the card; anything else is the browser's job.

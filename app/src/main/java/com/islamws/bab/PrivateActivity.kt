@@ -65,7 +65,25 @@ class PrivateActivity : AppCompatActivity() {
         settings.textZoom = Prefs.textZoom
         web.setBackgroundColor(Color.parseColor("#121216"))
 
+        WebEngine.enablePasskeys(web)
         web.webViewClient = object : WebViewClient() {
+            override fun onRenderProcessGone(
+                view: WebView,
+                detail: android.webkit.RenderProcessGoneDetail?
+            ): Boolean {
+                // The engine died, not the private tab: it comes back on the
+                // same address, still in its own process, nothing recorded.
+                val address = view.url
+                WebEngine.rendererGone(view, detail)
+                val again = android.content.Intent(this@PrivateActivity, PrivateActivity::class.java)
+                if (!address.isNullOrBlank() && address != "about:blank") {
+                    again.putExtra("url", address)
+                }
+                startActivity(again)
+                finish()
+                return true
+            }
+
             override fun onPageFinished(view: WebView, url: String?) {
                 super.onPageFinished(view, url)
                 progress.visibility = View.GONE

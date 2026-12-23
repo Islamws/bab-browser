@@ -309,6 +309,9 @@ class MainActivity : AppCompatActivity() {
         /** Whether his last tap on this page was on a real link, and when. */
         @Volatile var tapOnLink: Boolean = false
         @Volatile var tapAt: Long = 0L
+        /** The page his last Back left, and when: how a redirect trap is noticed. */
+        var lastBackFrom: String? = null
+        var lastBackAt: Long = 0L
     }
 
     private var fileCallback: ValueCallback<Array<Uri>>? = null
@@ -563,6 +566,21 @@ class MainActivity : AppCompatActivity() {
             val query = typed.trim()
             if (query.isEmpty()) {
                 suggestions.visibility = View.GONE
+                return
+            }
+            if (Commands.isCommand(query)) {
+                for (command in Commands.matching(query).take(8)) {
+                    val row = suggestionRow(command.label, ">" + command.word, "")
+                    row.setOnClickListener {
+                        suggestions.visibility = View.GONE
+                        addressInput.setText("")
+                        closeAddress()
+                        runCommand(command)
+                    }
+                    suggestions.addView(row)
+                }
+                suggestions.visibility =
+                    if (suggestions.childCount > 0) View.VISIBLE else View.GONE
                 return
             }
             // What the search engine suggests comes first, the way Google's own
@@ -1100,6 +1118,7 @@ class MainActivity : AppCompatActivity() {
         }
         web.webViewClient = BrowserClient()
         web.webChromeClient = BrowserChrome()
+        WebEngine.enablePasskeys(web)
         // The page itself reports a long press on a link, because the app
         // cannot see one from outside on every phone. The WebView listeners
         // below stay as the second route for pages that skip the script.
@@ -1550,7 +1569,19 @@ class MainActivity : AppCompatActivity() {
                 return
             }
         }
-        if (tab.web.canGoBack()) tab.web.goBack()
+        if (!tab.web.canGoBack()) return
+        val now = System.currentTimeMillis()
+        val steps = BackBounce.steps(
+            tab.web.url, tab.lastBackFrom, tab.lastBackAt, now,
+            tab.web.copyBackForwardList().currentIndex
+        )
+        tab.lastBackFrom = tab.web.url
+        tab.lastBackAt = now
+        if (steps > 1 && tab.web.canGoBackOrForward(-steps)) {
+            tab.web.goBackOrForward(-steps)
+        } else {
+            tab.web.goBack()
+        }
     }
 
     private fun goForward() {
@@ -1615,6 +1646,12 @@ class MainActivity : AppCompatActivity() {
         val text = addressInput.text.toString().trim()
         closeAddress()
         if (text.isEmpty()) return
+        if (Commands.isCommand(text)) {
+            val command = Commands.parse(text)
+            if (command != null) runCommand(command)
+            else toast("No command with that name. Type > to see them all.")
+            return
+        }
         val address = Urls.normalize(text, Prefs.engine)
         // Pasting a link to a file here must do what tapping it would do.
         when (FileNav.route(address)) {
@@ -1642,6 +1679,28 @@ class MainActivity : AppCompatActivity() {
                     load(address)
                 }
             }
+        }
+    }
+
+    /** A ">" command from the address bar, run against the page in front of him. */
+    private fun runCommand(command: Commands.Command) {
+        val tab = currentTab()
+        val url = tab?.web?.url ?: ""
+        when (command) {
+            Commands.Command.SETTINGS ->
+                startActivity(Intent(this, SettingsActivity::class.java))
+            Commands.Command.DOWNLOADS ->
+                startActivity(Intent(this, DownloadsActivity::class.java))
+            Commands.Command.HISTORY -> openLibrary(LibraryActivity.MODE_HISTORY)
+            Commands.Command.BOOKMARKS -> openLibrary(LibraryActivity.MODE_BOOKMARKS)
+            Commands.Command.PRIVATE -> openPrivate()
+            Commands.Command.READER -> toggleReader()
+            Commands.Command.DESKTOP -> toggleDesktop(Urls.host(url))
+            Commands.Command.NEW_TAB -> newTab(null)
+            Commands.Command.SPACES -> showSpaces()
+            Commands.Command.FIND -> openFind()
+            Commands.Command.LATER -> saveForLater()
+            Commands.Command.RELOAD -> tab?.web?.reload()
         }
     }
 
@@ -5324,6 +5383,39 @@ class MainActivity : AppCompatActivity() {
                 // The refusal below stands.
             }
             toast("The certificate for this site is not valid, so Bab did not open it.")
+        }
+
+        override fun onRenderProcessGone(
+            view: WebView,
+            detail: android.webkit.RenderProcessGoneDetail?
+        ): Boolean {
+            // The engine behind this tab died. The tab itself lives: a fresh
+            // WebView takes its place and the page he was on loads again,
+            // instead of Android taking the whole app down with the page.
+            val tab = tabOf(view)
+            val address = tab?.address() ?: view.url
+            WebEngine.rendererGone(view, detail)
+            if (tab == null) return true
+            tab.startScript = null
+            tab.shieldScript = null
+            tab.youTubeAdsScript = null
+            tab.darkScript = null
+            tab.desktopScript = null
+            tab.cookieScript = null
+            tab.shieldKey = null
+            tab.asleep = false
+            tab.sleepState = null
+            buildWeb(tab)
+            val index = tabs.indexOf(tab)
+            if (index >= 0 && index == current) selectTab(index)
+            if (!address.isNullOrBlank() && address != "about:blank") {
+                applyUserAgent(tab.web, address)
+                tab.web.loadUrl(address)
+            }
+            if (index == current) {
+                toast("The page crashed, so Bab loaded it again.")
+            }
+            return true
         }
     }
 
