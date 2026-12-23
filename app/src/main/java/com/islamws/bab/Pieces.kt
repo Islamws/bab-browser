@@ -94,6 +94,33 @@ object Pieces {
     const val SILENCE_MS = 600_000L
 
     /**
+     * How long the job waits on its connections after the last byte from any
+     * of them, before it stops waiting. Counted from the last byte, never from
+     * the start: a 1.7 GB file takes far longer than this to come in, and a
+     * wait counted from the start ended it halfway and called it finished.
+     */
+    const val HUNG_MS = 150_000L
+
+    /** True once nothing has arrived for [HUNG_MS]. */
+    fun hung(lastByteAt: Long, now: Long): Boolean = now - lastByteAt > HUNG_MS
+
+    /**
+     * Every byte of [total] is in: the pieces cover the file from the first
+     * byte to the last with no gap, and each is finished. The file's length
+     * says nothing, since it is set to the full size before the first byte.
+     */
+    fun allArrived(pieces: List<Piece>, total: Long): Boolean {
+        if (total <= 0 || pieces.isEmpty()) return false
+        var next = 0L
+        for (p in pieces.sortedBy { it.start }) {
+            if (p.start > next) return false
+            if (!p.finished) return false
+            next = maxOf(next, p.end + 1)
+        }
+        return next >= total
+    }
+
+    /**
      * The piece cut in two at the middle of what is left of it: the first half
      * keeps the bytes already written, the tail starts where the first ends. Null
      * when it is already as small as a piece may be.
