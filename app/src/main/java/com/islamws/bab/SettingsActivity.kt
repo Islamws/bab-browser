@@ -107,6 +107,9 @@ class SettingsActivity : AppCompatActivity() {
             Night.set(on)
         }
         row("Search engine", engineName(Prefs.engine)) { chooseEngine() }
+        switchRow("Search suggestions", "Suggestions from the search engine as you type", Prefs.searchSuggestions) { on ->
+            Prefs.searchSuggestions = on
+        }
         row(
             "Home page",
             if (Prefs.homeUrl.isBlank()) "New tab" else Urls.pretty(Prefs.homeUrl)

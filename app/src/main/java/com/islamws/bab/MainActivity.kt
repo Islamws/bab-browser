@@ -424,7 +424,7 @@ class MainActivity : AppCompatActivity() {
                     // and a panel opening under it would move the field twice.
                     return
                 }
-                suggestions.postDelayed(askForSuggestions.apply { this.typed = typed }, 120)
+                suggestions.postDelayed(askForSuggestions.apply { this.typed = typed }, 60)
             }
         })
         addressInput.setOnEditorActionListener { _, actionId, _ ->
@@ -556,9 +556,29 @@ class MainActivity : AppCompatActivity() {
         try {
             suggestions.removeAllViews()
             val query = typed.trim()
-            if (query.length < 2) {
+            if (query.isEmpty()) {
                 suggestions.visibility = View.GONE
                 return
+            }
+            // What the search engine suggests comes first, the way Google's own
+            // box shows it; it fills in as soon as the answer arrives.
+            val live = LinearLayout(this)
+            live.orientation = LinearLayout.VERTICAL
+            suggestions.addView(live)
+            if (Prefs.searchSuggestions && !Urls.looksLikeUrl(query)) {
+                val engine = Prefs.engine
+                val fill = { words: List<String> -> fillLiveSuggestions(live, query, words) }
+                val known = SearchSuggest.cached(query, engine)
+                if (known != null) {
+                    fill(known)
+                } else {
+                    SearchSuggest.ask(query, engine) { words ->
+                        runOnUiThread {
+                            // He has typed on since: this answer is for an older word.
+                            if (typedForSuggestions.trim() == query && live.parent === suggestions) fill(words)
+                        }
+                    }
+                }
             }
             // A page that is already open in another tab comes first, as a way
             // back to it instead of a second copy.
@@ -566,7 +586,7 @@ class MainActivity : AppCompatActivity() {
             tabs.filterIndexed { i, tab ->
                 i != current && !Tabs.isBlank(tab.address()) &&
                     (tab.title.lowercase().contains(lower) || tab.address().orEmpty().lowercase().contains(lower))
-            }.take(3).forEach { tab ->
+            }.take(2).forEach { tab ->
                 val host = Urls.host(tab.address())
                 val title = Urls.displayName(tab.title, host).ifEmpty { Urls.prettyReadable(tab.address()) }
                 val where = if (tab.space != space) "  ·  in " + Spaces.find(tab.space).name else ""
@@ -580,7 +600,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 suggestions.addView(row)
             }
-            val found = db.suggest(query, 6)
+            val found = if (query.length < 2) emptyList() else db.suggest(query, 3)
             found.forEach { entry ->
                 val host = Urls.host(entry.url)
                 val title = Urls.displayName(entry.title, host).ifEmpty { Urls.prettyReadable(entry.url) }
@@ -598,6 +618,61 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Throwable) {
             CrashLog.record(this, "suggesting addresses", e)
             suggestions.visibility = View.GONE
+        }
+    }
+
+    /**
+     * The engine's suggestions: the part he typed plain and the rest in bold,
+     * as Google sets it, with an arrow that puts the words in the bar so he
+     * can carry on typing.
+     */
+    private fun fillLiveSuggestions(box: LinearLayout, typed: String, words: List<String>) {
+        try {
+            box.removeAllViews()
+            for (word in words) {
+                val row = LinearLayout(this)
+                row.orientation = LinearLayout.HORIZONTAL
+                row.gravity = Gravity.CENTER_VERTICAL
+                row.setPadding(dp(16), 0, dp(4), 0)
+                row.minimumHeight = dp(44)
+                val icon = ImageView(this)
+                icon.setImageResource(R.drawable.ic_search)
+                icon.imageTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.text_secondary))
+                row.addView(icon, LinearLayout.LayoutParams(dp(18), dp(18)))
+                val text = TextView(this)
+                val shown = android.text.SpannableString(word)
+                val start = if (word.lowercase().startsWith(typed.lowercase())) typed.length else 0
+                if (start < word.length) {
+                    shown.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), start, word.length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
+                text.text = shown
+                text.setTextColor(getColor(R.color.text_primary))
+                text.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
+                text.maxLines = 1
+                text.ellipsize = android.text.TextUtils.TruncateAt.END
+                text.textDirection = View.TEXT_DIRECTION_FIRST_STRONG_LTR
+                row.addView(text, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply { marginStart = dp(14) })
+                val fillIn = TextView(this)
+                fillIn.text = "↖"
+                fillIn.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 18f)
+                fillIn.setTextColor(getColor(R.color.text_secondary))
+                fillIn.gravity = Gravity.CENTER
+                fillIn.contentDescription = "Put in the search bar"
+                fillIn.setOnClickListener {
+                    addressInput.setText(word + " ")
+                    addressInput.setSelection(addressInput.text?.length ?: 0)
+                }
+                row.addView(fillIn, LinearLayout.LayoutParams(dp(44), dp(44)))
+                row.setOnClickListener {
+                    suggestions.visibility = View.GONE
+                    addressInput.setText("")
+                    closeAddress()
+                    load(Urls.searchUrl(word, Prefs.engine))
+                }
+                box.addView(row)
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "showing search suggestions", e)
         }
     }
 

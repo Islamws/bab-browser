@@ -451,4 +451,9 @@ object Prefs {
         if (sp.getBoolean("clock_12_once", false)) return
         sp.edit().putBoolean("clock_24", false).putBoolean("clock_12_once", true).apply()
     }
+
+    /** Ask the search engine for suggestions while he types, as Google's own box does. */
+    var searchSuggestions: Boolean
+        get() = sp.getBoolean("search_suggestions", true)
+        set(value) = sp.edit().putBoolean("search_suggestions", value).apply()
 }
