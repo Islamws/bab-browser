@@ -1632,7 +1632,7 @@ class MainActivity : AppCompatActivity() {
                 listening = PageTools.speaking,
                 siteText = SiteText.own(host) != null
             )
-            QuickPanel.show(this, state) { action -> quickAction(action) }
+            QuickPanel.show(this, state, Prefs.quickOrder, Prefs.quickHidden) { action -> quickAction(action) }
         } catch (e: Throwable) {
             CrashLog.record(this, "opening the quick panel", e)
             toast("The panel could not open")
@@ -1688,7 +1688,9 @@ class MainActivity : AppCompatActivity() {
             QuickPanel.HISTORY -> openLibrary(LibraryActivity.MODE_HISTORY)
             QuickPanel.DOWNLOADS -> startActivity(Intent(this, DownloadsActivity::class.java))
             QuickPanel.PASSWORDS -> openSettingsSection("passwords")
-            QuickPanel.EDIT -> openAddress()
+            // Edit is for the panel itself: which tiles show and in what order.
+            // The address is edited by tapping the bar, as before.
+            QuickPanel.EDIT -> editQuickPanel()
             QuickPanel.OPEN_APP -> if (url.isEmpty()) toast("Nothing to open yet.") else openExternal(url)
             QuickPanel.EXTENSIONS -> showPageExtensions()
             QuickPanel.SCAN_QR -> scanQr()
@@ -1705,6 +1707,33 @@ class MainActivity : AppCompatActivity() {
             QuickPanel.SITE_TEXT -> chooseSiteText(host)
             QuickPanel.VOICE -> startVoiceSearch()
         }
+    }
+
+    private fun editQuickPanel() {
+        val tab = currentTab() ?: return
+        val url = tab.web.url ?: ""
+        val host = Urls.host(url)
+        val state = QuickPanel.State(
+            host = host,
+            bookmarked = false,
+            pinned = tab.pinned,
+            desktop = false,
+            reader = inReader,
+            sendTo = SendApp.pickedName(this),
+            listening = PageTools.speaking
+        )
+        QuickPanel.showEditor(
+            this,
+            state,
+            Prefs.quickOrder,
+            Prefs.quickHidden,
+            save = { order, hidden ->
+                Prefs.quickOrder = order
+                Prefs.quickHidden = hidden
+            },
+            // Done brings the panel back, so he sees what he made.
+            done = { showQuickPanel() }
+        )
     }
 
     private fun startVoiceSearch() {
