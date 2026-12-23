@@ -3,7 +3,7 @@ package com.islamws.bab
 import android.view.ViewGroup
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
-import androidx.webkit.WebViewCompat
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewFeature
 
 /**
@@ -22,9 +22,9 @@ object WebEngine {
     fun enablePasskeys(web: WebView) {
         try {
             if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_AUTHENTICATION)) {
-                WebViewCompat.setWebAuthenticationSupport(
-                    web,
-                    WebViewCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER
+                WebSettingsCompat.setWebAuthenticationSupport(
+                    web.settings,
+                    WebSettingsCompat.WEB_AUTHENTICATION_SUPPORT_FOR_BROWSER
                 )
             }
         } catch (e: Throwable) {
