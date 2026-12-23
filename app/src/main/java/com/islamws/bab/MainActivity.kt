@@ -126,6 +126,11 @@ class MainActivity : AppCompatActivity() {
 
     /** The two ways out of a full switcher: empty tabs, or every tab. */
     private var tabsActions: LinearLayout? = null
+    /** The search over his tabs, shown in the list look. */
+    private var tabsFilterInput: EditText? = null
+    private var tabsFilter = ""
+    /** Close all, a new tab and done, along the bottom of the newer looks. */
+    private var tabsBottomBar: LinearLayout? = null
     /** The spaces, as chips along the top of the tabs screen. */
     private var spacesRow: LinearLayout? = null
 
@@ -2529,6 +2534,34 @@ class MainActivity : AppCompatActivity() {
                 }
                 column.addView(tabsActions)
 
+                tabsFilterInput = EditText(this).apply {
+                    hint = "Search your tabs"
+                    setSingleLine(true)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    setTextColor(getColor(R.color.text_primary))
+                    setHintTextColor(getColor(R.color.text_secondary))
+                    background = android.graphics.drawable.GradientDrawable().apply {
+                        setColor(0x14000000)
+                        cornerRadius = dp(14).toFloat()
+                    }
+                    setPadding(dp(14), dp(10), dp(14), dp(10))
+                    visibility = View.GONE
+                    addTextChangedListener(object : android.text.TextWatcher {
+                        override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                        override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) = Unit
+                        override fun afterTextChanged(t: android.text.Editable?) {
+                            val next = t?.toString().orEmpty()
+                            if (next != tabsFilter) {
+                                tabsFilter = next
+                                fillTabsSheet()
+                            }
+                        }
+                    })
+                }
+                column.addView(tabsFilterInput, LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT
+                ).apply { bottomMargin = dp(10) })
+
                 val scroll = ScrollView(this)
                 tabsCards = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
                 scroll.addView(tabsCards)
@@ -2548,6 +2581,11 @@ class MainActivity : AppCompatActivity() {
                     overlay,
                     ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
                 )
+                tabsBottomBar = buildTabsBottomBar()
+                overlay.addView(tabsBottomBar, FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+                ).apply { bottomMargin = dp(22) })
                 overlay.setOnTouchListener(sheetDrag)
                 tabsOverlay = overlay
             }
@@ -2637,6 +2675,16 @@ class MainActivity : AppCompatActivity() {
     /** Cards spread apart as the sheet rises, so the stack fans out. */
     private fun fanCards(progress: Float) {
         val cards = tabsCards ?: return
+        if (Prefs.tabsLook != TabScreens.CLASSIC) {
+            // The newer looks hold their own shapes: nothing fans out of them.
+            for (index in 0 until cards.childCount) {
+                val child = cards.getChildAt(index)
+                child.translationY = 0f
+                child.scaleX = 1f
+                child.alpha = 1f
+            }
+            return
+        }
         val spread = dp(10) * progress.coerceIn(0f, 1f)
         for (index in 0 until cards.childCount) {
             val card = cards.getChildAt(index)
@@ -2740,6 +2788,11 @@ class MainActivity : AppCompatActivity() {
                 LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
             )
         }
+        // The look of this screen, changed from the screen itself.
+        row.addView(
+            tabAction("Look ▾", true) { chooseTabsLook() },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        )
     }
 
     /**
@@ -3309,6 +3362,12 @@ class MainActivity : AppCompatActivity() {
         tabsCountLine?.text = spaceName + here.size.toString() + " open   ·   tap one to open it, pull down to spread them out"
         fillSpacesRow()
         fillTabActions()
+        val look = Prefs.tabsLook
+        dressTabsScreen(look)
+        if (look != TabScreens.CLASSIC) {
+            fillTabsLook(cards, look)
+            return
+        }
         val wanted = ArrayList<Pair<Int, View>>()
         tabs.forEachIndexed { index, tab ->
             if (tab.space != space) return@forEachIndexed
@@ -3571,6 +3630,138 @@ class MainActivity : AppCompatActivity() {
         foot.addView(body)
         card.addView(foot)
         return card
+    }
+
+    /** The open tabs of this space in the look he chose. */
+    private fun fillTabsLook(cards: LinearLayout, look: Int) {
+        try {
+            val infos = ArrayList<TabScreens.Info>()
+            tabs.forEachIndexed { index, tab ->
+                if (tab.space != space) return@forEachIndexed
+                val host = Urls.host(tab.address())
+                val raw = tab.title.ifBlank { host.ifEmpty { "New tab" } }
+                val label = Urls.displayName(raw, host).ifEmpty { "New tab" }
+                val sub = Urls.prettyReadable(tab.address()).ifEmpty { "Empty tab" }
+                val icon = tab.icon ?: Favicons.cached(this, host) ?: Favicons.letter(host, 48)
+                infos.add(TabScreens.Info(tab.id, label, sub, host, icon, tab.preview, index == current, tab.pinned))
+            }
+            val builder = TabScreens.Builder(
+                this,
+                open = { id ->
+                    val at = tabs.indexOfFirst { it.id == id }
+                    if (at >= 0) {
+                        selectTab(at)
+                        closeTabsSheet()
+                    }
+                },
+                close = { id ->
+                    val at = tabs.indexOfFirst { it.id == id }
+                    if (at >= 0) {
+                        tabs[at].web.url?.takeIf { !Tabs.isBlank(it) }?.let { closedTabs.add(it) }
+                        closeTab(at)
+                    }
+                },
+                decorate = { view, id -> swipeToClose(view, id) }
+            )
+            builder.build(look, infos, cards, if (look == TabScreens.LIST) tabsFilter else "")
+            // Room under the last card for the bar along the bottom.
+            cards.addView(View(this), LinearLayout.LayoutParams(1, dp(96)))
+        } catch (e: Throwable) {
+            CrashLog.record(this, "drawing the tabs screen", e)
+        }
+    }
+
+    /** The screen behind the tabs, the bar along the bottom and the search, for this look. */
+    private fun dressTabsScreen(look: Int) {
+        val overlay = tabsOverlay ?: return
+        val dark = TabScreens.dark(look)
+        overlay.background = when (look) {
+            TabScreens.STACK -> android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xFF141623.toInt(), 0xFF0B0C12.toInt())
+            )
+            TabScreens.GLASS -> android.graphics.drawable.GradientDrawable().apply {
+                gradientType = android.graphics.drawable.GradientDrawable.RADIAL_GRADIENT
+                colors = intArrayOf(0xFF3B2A7A.toInt(), 0xFF0E0F1A.toInt())
+                gradientRadius = resources.displayMetrics.widthPixels * 1.1f
+                setGradientCenter(0.2f, 0.08f)
+            }
+            TabScreens.CLASSIC -> android.graphics.drawable.ColorDrawable(getColor(R.color.panel_solid))
+            else -> android.graphics.drawable.ColorDrawable(getColor(R.color.bg_default))
+        }
+        if (dark) {
+            tintTexts(tabsCountLine, 0xCCFFFFFF.toInt())
+            tintTexts(spacesRow, Color.WHITE)
+            tintTexts(tabsActions, Color.WHITE)
+        } else {
+            tabsCountLine?.setTextColor(getColor(R.color.text_secondary))
+        }
+        tabsFilterInput?.visibility = if (look == TabScreens.LIST) View.VISIBLE else View.GONE
+        tabsBottomBar?.let { bar ->
+            bar.visibility = if (look == TabScreens.CLASSIC) View.GONE else View.VISIBLE
+            bar.background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(if (dark) 0x26FFFFFF else getColor(R.color.surface))
+                cornerRadius = dp(28).toFloat()
+                if (dark) setStroke(dp(1), 0x33FFFFFF)
+            }
+            bar.elevation = if (dark) 0f else dp(6).toFloat()
+            for (i in 0 until bar.childCount) {
+                val item = bar.getChildAt(i) as? TextView ?: continue
+                if (item.tag == "plus") continue
+                item.setTextColor(if (dark) Color.WHITE else getColor(R.color.text_primary))
+            }
+        }
+    }
+
+    private fun tintTexts(view: View?, colour: Int) {
+        when (view) {
+            is TextView -> view.setTextColor(colour)
+            is ViewGroup -> for (i in 0 until view.childCount) tintTexts(view.getChildAt(i), colour)
+        }
+    }
+
+    private fun buildTabsBottomBar(): LinearLayout {
+        val bar = LinearLayout(this)
+        bar.gravity = Gravity.CENTER_VERTICAL
+        bar.setPadding(dp(8), dp(6), dp(8), dp(6))
+        fun item(text: String, onClick: () -> Unit): TextView = TextView(this).apply {
+            this.text = text
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(18), dp(10), dp(18), dp(10))
+            setOnClickListener { onClick() }
+        }
+        bar.addView(item("Close all") { askCloseAll() })
+        val plus = item("+") {
+            newTab(null)
+            closeTabsSheet()
+        }
+        plus.tag = "plus"
+        plus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+        plus.setTextColor(Color.WHITE)
+        plus.setPadding(0, 0, 0, dp(2))
+        plus.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(getColor(R.color.accent))
+        }
+        plus.contentDescription = "New tab"
+        bar.addView(plus, LinearLayout.LayoutParams(dp(48), dp(48)).apply { marginStart = dp(6); marginEnd = dp(6) })
+        bar.addView(item("Done") { closeTabsSheet() })
+        return bar
+    }
+
+    /** The looks the tabs screen can take, to pick from right where he sees them. */
+    private fun chooseTabsLook() {
+        val sheet = Panel.sheet(this).title("Tabs screen")
+        TabScreens.names.forEachIndexed { index, name ->
+            sheet.row(name, sub = TabScreens.descriptions[index], trailing = if (Prefs.tabsLook == index) "Used" else null) {
+                Prefs.tabsLook = index
+                fillTabsSheet()
+                if (tabsOpen) settleCards()
+            }
+        }
+        sheet.show()
     }
 
     /** The card at the bottom of the stack that starts a new tab. */

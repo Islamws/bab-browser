@@ -456,4 +456,9 @@ object Prefs {
     var searchSuggestions: Boolean
         get() = sp.getBoolean("search_suggestions", true)
         set(value) = sp.edit().putBoolean("search_suggestions", value).apply()
+
+    /** How the tabs screen looks, one of TabScreens; the grid unless he picks another. */
+    var tabsLook: Int
+        get() = TabScreens.clamp(sp.getInt("tabs_look", TabScreens.GRID))
+        set(value) = sp.edit().putInt("tabs_look", TabScreens.clamp(value)).apply()
 }
