@@ -2313,7 +2313,22 @@ class MainActivity : AppCompatActivity() {
                 )
                 newTabPage = built
             }
-            page.view().visibility = View.VISIBLE
+            // Changing tabs empties the page area and puts the tab's WebView
+            // back alone, which took the new-tab page with it: the page was
+            // made visible again but was no longer on the screen, so the
+            // clock never came back. It is put back on top whenever it is
+            // not where it belongs.
+            val view = page.view()
+            if (view.parent !== webContainer) {
+                (view.parent as? ViewGroup)?.removeView(view)
+                webContainer.addView(
+                    view,
+                    FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+                )
+            } else if (webContainer.indexOfChild(view) != webContainer.childCount - 1) {
+                view.bringToFront()
+            }
+            view.visibility = View.VISIBLE
             page.start()
         } catch (e: Throwable) {
             CrashLog.record(this, "showing the new tab page", e)
