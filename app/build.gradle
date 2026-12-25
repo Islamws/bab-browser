@@ -81,7 +81,7 @@ dependencies {
     // Scan QR: ZXing's scanner (Apache 2.0), camera and decoding on the phone only.
     implementation 'com.journeyapps:zxing-android-embedded:4.3.0'
     // Google refuses sign-in inside an embedded view, so sign-in opens in a real browser tab.
-    implementation 'androidx.browser:browser:1.8.0'
+    implementation 'androidx.browser:browser:1.10.0'
     // The shade's play/pause needs a media session.
     implementation 'androidx.media:media:1.7.0'
     // RAR reading: public domain (Unlicense), no GPL anywhere in Bab.
