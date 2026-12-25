@@ -373,6 +373,21 @@ object Prefs {
         get() = sp.getBoolean("cloud_backup_passwords", true)
         set(value) = sp.edit().putBoolean("cloud_backup_passwords", value).apply()
 
+    /** Copied and shared links lose their tracking tags (see LinkCleaner). Off unless he turns it on. */
+    var cleanLinks: Boolean
+        get() = sp.getBoolean("clean_links", false)
+        set(value) = sp.edit().putBoolean("clean_links", value).apply()
+
+    /** Tabs not opened for this many days close by themselves; 0 is off (see TabAutoClose). */
+    var autoCloseTabsDays: Int
+        get() = sp.getInt("auto_close_tabs_days", 0)
+        set(value) = sp.edit().putInt("auto_close_tabs_days", value).apply()
+
+    /** When each remembered tab was last opened, in the order of lastTabs. */
+    var lastTabsSeen: String
+        get() = sp.getString("last_tabs_seen", "") ?: ""
+        set(value) = sp.edit().putString("last_tabs_seen", value).apply()
+
     /** Open tabs are remembered as a newline separated list of URLs. */
     var lastTabs: String
         get() = sp.getString("last_tabs", "") ?: ""

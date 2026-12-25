@@ -134,4 +134,9 @@
     <string name="downloads_all">All</string>
     <string name="downloads_none">None</string>
     <string name="downloads_selected_count">%1$d selected</string>
+    <string name="settings_auto_close_tabs">Close old tabs</string>
+    <string name="settings_auto_close_off">Off</string>
+    <string name="settings_auto_close_days">After %1$d days without opening</string>
+    <string name="settings_clean_links">Clean copied links</string>
+    <string name="settings_clean_links_sub">Copy and Share leave out tracking tags like utm_source and fbclid</string>
 </resources>

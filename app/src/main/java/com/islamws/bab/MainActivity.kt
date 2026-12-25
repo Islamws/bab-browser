@@ -485,10 +485,18 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             restoringTabs = false
+            // When each tab was last opened survives a restart, so Close old
+            // tabs can count days rather than starting over at every launch.
+            if (savedInstanceState == null) {
+                TabAutoClose.parse(Prefs.lastTabsSeen, tabs.size)?.forEachIndexed { i, at ->
+                    if (at > 0L) tabs[i].lastSeen = at
+                }
+            }
             // He comes back to the space he was in, at its first tab.
             val wanted = Spaces.current
             val first = tabs.indexOfFirst { it.space == wanted }.takeIf { it >= 0 } ?: 0
             if (tabs.isNotEmpty()) selectTab(first) else newTab(null)
+            closeOldTabs()
         }
         handleIntent(intent)
         Night.watch(nightWatcher)
@@ -1129,6 +1137,7 @@ class MainActivity : AppCompatActivity() {
             CrashLog.record(this, "wiring the page bridges", e)
         }
         wirePasswords(web)
+        wirePull(web)
         tab.web = web
         refreshStartScript(tab)
         refreshShield(tab)
@@ -1301,8 +1310,30 @@ class MainActivity : AppCompatActivity() {
         tabs.filter { it.id in ids }.forEach { sleepTab(it) }
     }
 
+    /** Settings › Close old tabs: the tabs he has not opened for that many days go. */
+    private fun closeOldTabs() {
+        val days = Prefs.autoCloseTabsDays
+        if (days <= 0 || tabs.size < 2) return
+        try {
+            val here = currentTab()
+            val ids = TabAutoClose.toClose(tabs.map {
+                // A tab asleep since launch has lastSeen 0 until its saved time is put back.
+                TabAutoClose.Candidate(it.id, it === here, it.pinned, it.hasSound(), it.lastSeen)
+            }, System.currentTimeMillis(), days)
+            if (ids.isEmpty()) return
+            ids.forEach { id ->
+                val index = tabs.indexOfFirst { it.id == id }
+                if (index >= 0) closeTab(index)
+            }
+            toast("Closed ${ids.size} old ${if (ids.size == 1) "tab" else "tabs"} not opened for $days days")
+        } catch (e: Throwable) {
+            CrashLog.record(this, "closing old tabs", e)
+        }
+    }
+
     private val sleepTick = object : Runnable {
         override fun run() {
+            closeOldTabs()
             sleepIdleTabs()
             webContainer.postDelayed(this, 60_000L)
         }
@@ -1710,7 +1741,7 @@ class MainActivity : AppCompatActivity() {
      * a tick in the hand and a flash of the accent where he tapped.
      */
     private fun copyAddress() {
-        val text = addressInput.text?.toString().orEmpty()
+        val text = LinkCleaner.forSharing(addressInput.text?.toString().orEmpty())
         if (text.isBlank()) {
             toast("Nothing to copy")
             return
@@ -1815,7 +1846,7 @@ class MainActivity : AppCompatActivity() {
             QuickPanel.SHIELD -> showShield(host)
             QuickPanel.NEW_TAB -> newTab(null)
             QuickPanel.SHARE -> if (url.isEmpty()) toast("Nothing to share yet.") else share(url)
-            QuickPanel.COPY -> if (url.isEmpty()) toast("Nothing to copy yet.") else copy(url)
+            QuickPanel.COPY -> if (url.isEmpty()) toast("Nothing to copy yet.") else copy(LinkCleaner.forSharing(url))
             QuickPanel.FIND -> openFind()
             QuickPanel.TRANSLATE -> translatePage(url)
             QuickPanel.SAVE_LATER -> saveForLater()
@@ -2247,7 +2278,7 @@ class MainActivity : AppCompatActivity() {
                     toast("Bab could not open the Play Store")
                 }
             }
-            sheet.row("Copy the address", sub = url) { copy(url) }
+            sheet.row("Copy the address", sub = url) { copy(LinkCleaner.forSharing(url)) }
             sheet.show()
         } catch (e: Throwable) {
             toast("Google sign-in needs a browser, and this phone has none Bab can use")
@@ -4745,6 +4776,26 @@ class MainActivity : AppCompatActivity() {
      * never read the login saved for the page around it, and nothing is ever
      * filled into a page that travels unencrypted.
      */
+    /**
+     * Pull to reload, only from the page itself. A touch that starts inside a
+     * list or drawer that is scrolled down (Google's account menu, a chat, a
+     * frame) is that list's to scroll back up; reaching its top in the same
+     * pull used to reload the whole page. The page says so on touchstart, in
+     * every frame; the message carries nothing but that one fact.
+     */
+    private fun wirePull(web: WebView) {
+        try {
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+            WebViewCompat.addWebMessageListener(web, "BabPull", setOf("*")) { view, message, _, _, _ ->
+                if (message.data == "1") (view as? BabWebView)?.innerScrolled = true
+            }
+            WebViewCompat.addDocumentStartJavaScript(web, WebScripts.PULL_GUARD_JS, setOf("*"))
+        } catch (e: Throwable) {
+            CrashLog.record(this, "wiring the pull guard", e)
+        }
+    }
+
     private fun wirePasswords(web: WebView) {
         try {
             if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return
@@ -5676,7 +5727,7 @@ class MainActivity : AppCompatActivity() {
         }
         sheet.rowIcon("Open in this tab", null, R.drawable.ic_forward) { load(url) }
         sheet.rowIcon("Open in a new tab", null, R.drawable.ic_open_tab) { newTab(url) }
-        sheet.rowIcon("Copy link address", null, R.drawable.ic_copy) { copy(url) }
+        sheet.rowIcon("Copy link address", null, R.drawable.ic_copy) { copy(LinkCleaner.forSharing(url)) }
         sheet.rowIcon("Download link", null, R.drawable.ic_download) {
             askDownload(
                 url, currentTab()?.web?.settings?.userAgentString, null, null, -1,
@@ -5731,7 +5782,7 @@ class MainActivity : AppCompatActivity() {
     private fun share(url: String) {
         val intent = Intent(Intent.ACTION_SEND)
         intent.type = "text/plain"
-        intent.putExtra(Intent.EXTRA_TEXT, url)
+        intent.putExtra(Intent.EXTRA_TEXT, LinkCleaner.forSharing(url))
         startActivity(Intent.createChooser(intent, "Share"))
     }
 
@@ -5929,6 +5980,10 @@ class MainActivity : AppCompatActivity() {
         webContainer.removeCallbacks(sleepTick)
         dismissPrompt()
         Prefs.lastTabs = tabs.joinToString("\n") { it.web.url ?: it.url }.trim()
+        val here = currentTab()
+        Prefs.lastTabsSeen = TabAutoClose.format(tabs.map {
+            if (it === here) System.currentTimeMillis() else it.lastSeen
+        })
         Spaces.lastTabs = Spaces.formatTabs(tabs.map { it.space to (it.web.url ?: it.url) })
         // The running total is written down here rather than on every stopped
         // request: a preference write per ad would be a write per ad.

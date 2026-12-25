@@ -128,6 +128,10 @@ class SettingsActivity : AppCompatActivity() {
         switchRow(R.drawable.ic_moon, getString(R.string.settings_sleep_tabs), getString(R.string.settings_sleep_tabs_sub), Prefs.sleepTabs) { on ->
             Prefs.sleepTabs = on
         }
+        row(R.drawable.ic_layers, getString(R.string.settings_auto_close_tabs), autoCloseLabel(Prefs.autoCloseTabsDays)) { chooseAutoClose() }
+        switchRow(R.drawable.ic_copy, getString(R.string.settings_clean_links), getString(R.string.settings_clean_links_sub), Prefs.cleanLinks) { on ->
+            Prefs.cleanLinks = on
+        }
         switchRow(R.drawable.ic_shield, getString(R.string.settings_https_first), getString(R.string.settings_https_first_sub), Prefs.httpsFirst) { on ->
             Prefs.httpsFirst = on
             if (!on) Prefs.clearHttpOnly()
@@ -760,6 +764,21 @@ class SettingsActivity : AppCompatActivity() {
 
     private fun switchRow(icon: Int, title: String, sub: String, checked: Boolean, onChange: (Boolean) -> Unit) {
         currentCard().add(Grouped.switchRow(this, icon, title, sub, checked, onChange))
+    }
+
+    private fun autoCloseLabel(days: Int): String =
+        if (days <= 0) getString(R.string.settings_auto_close_off) else getString(R.string.settings_auto_close_days, days)
+
+    /** Off, or the days a tab may go unopened before it closes by itself. */
+    private fun chooseAutoClose() {
+        val sheet = Panel.sheet(this).title(getString(R.string.settings_auto_close_tabs))
+        TabAutoClose.CHOICES.forEach { days ->
+            sheet.row(autoCloseLabel(days), trailing = if (Prefs.autoCloseTabsDays == days) "Used" else null) {
+                Prefs.autoCloseTabsDays = days
+                build()
+            }
+        }
+        sheet.show()
     }
 
     private fun chooseEngine() {

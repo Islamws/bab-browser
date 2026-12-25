@@ -30,6 +30,8 @@ object Lang {
     /** Lines with a number or a name in them, English pattern to Arabic. */
     private val patterns: List<Pair<Regex, String>> = listOf(
         Regex("^Close all (\\d+)$") to "اقفل الكل $1",
+        Regex("^Closed (\\d+) old tabs? not opened for (\\d+) days$") to "اتقفل $1 من التبويبات اللي ما اتفتحتش من $2 يوم",
+        Regex("^(\\d+) pages$") to "$1 صفحة",
         Regex("^Reopen (\\d+)$") to "رجّع $1",
         Regex("^Close (\\d+) empty$") to "اقفل $1 فاضيين",
         Regex("^(.*?)(\\d+) open   ·   tap one to open it, pull down to spread them out$") to

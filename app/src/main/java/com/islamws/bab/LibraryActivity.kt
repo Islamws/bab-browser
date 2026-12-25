@@ -32,6 +32,10 @@ class LibraryActivity : AppCompatActivity() {
     private lateinit var filter: EditText
     private lateinit var adapter: EntryAdapter
     private var mode = MODE_HISTORY
+    private lateinit var action: TextView
+    /** The history pages loaded so far, and whether there are older ones. */
+    private var loaded = 0
+    private var hasMore = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,13 +50,10 @@ class LibraryActivity : AppCompatActivity() {
         findViewById<ImageView>(R.id.back).setOnClickListener { finish() }
 
         findViewById<TextView>(R.id.title).text = if (mode == MODE_BOOKMARKS) "Bookmarks" else "History"
-        val action = findViewById<TextView>(R.id.action)
-        action.text = if (mode == MODE_BOOKMARKS) "" else "Clear"
+        action = findViewById(R.id.action)
+        action.text = if (mode == MODE_BOOKMARKS) "" else Lang.t("Clear")
         action.setOnClickListener {
-            if (mode == MODE_HISTORY) {
-                db.clearHistory()
-                reload()
-            }
+            if (mode == MODE_HISTORY) askClear()
         }
 
         adapter = EntryAdapter(ArrayList())
@@ -64,6 +65,15 @@ class LibraryActivity : AppCompatActivity() {
             showRowMenu(adapter.getItem(position))
             true
         }
+        // Older history comes in as he nears the end of what is loaded.
+        list.setOnScrollListener(object : android.widget.AbsListView.OnScrollListener {
+            override fun onScrollStateChanged(view: android.widget.AbsListView?, state: Int) {}
+            override fun onScroll(view: android.widget.AbsListView?, first: Int, visible: Int, total: Int) {
+                if (mode == MODE_HISTORY && hasMore && total > 0 && first + visible >= total - HistoryPaging.AHEAD) {
+                    loadMore()
+                }
+            }
+        })
         filter.addTextChangedListener(object : TextWatcher {
             override fun afterTextChanged(s: Editable?) = reload()
             override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
@@ -79,12 +89,61 @@ class LibraryActivity : AppCompatActivity() {
             mode == MODE_BOOKMARKS -> db.bookmarks().filter {
                 it.url.contains(query, true) || it.title.contains(query, true)
             }
-            query.isEmpty() -> db.history()
-            else -> db.searchHistory(query)
+            else -> historyPage(query, 0)
+        }
+        if (mode == MODE_HISTORY) {
+            loaded = rows.size
+            hasMore = rows.size >= HistoryPaging.PAGE
+            // With a search in the box, Clear removes only what it found.
+            action.text = Lang.t(if (query.isEmpty()) "Clear" else "Clear these")
         }
         adapter.setItems(rows)
         empty.visibility = if (rows.isEmpty()) View.VISIBLE else View.GONE
-        empty.text = if (mode == MODE_BOOKMARKS) "No bookmarks yet" else "Nothing in history yet"
+        empty.text = Lang.t(
+            when {
+                mode == MODE_BOOKMARKS -> "No bookmarks yet"
+                query.isNotEmpty() -> "Nothing in history matches"
+                else -> "Nothing in history yet"
+            }
+        )
+    }
+
+    private fun historyPage(query: String, offset: Int): List<Entry> =
+        if (query.isEmpty()) db.history(HistoryPaging.PAGE, offset)
+        else db.searchHistory(query, HistoryPaging.PAGE, offset)
+
+    private fun loadMore() {
+        hasMore = false
+        val more = historyPage(filter.text.toString().trim(), loaded)
+        loaded += more.size
+        hasMore = more.size >= HistoryPaging.PAGE
+        if (more.isNotEmpty()) adapter.addItems(more)
+    }
+
+    /** Asks first, and says how much goes: everything, or only what the search found. */
+    private fun askClear() {
+        val query = filter.text.toString().trim()
+        val count = db.countHistory(query)
+        if (count == 0) {
+            Toast.makeText(this, Lang.t("Nothing to clear"), Toast.LENGTH_SHORT).show()
+            return
+        }
+        val sheet = Panel.sheet(this)
+        if (query.isEmpty()) {
+            sheet.title(Lang.t("Clear all history?"))
+            sheet.row(Lang.t("Clear all"), sub = HistoryPaging.pages(count)) {
+                db.clearHistory()
+                reload()
+            }
+        } else {
+            sheet.title(Lang.t("Clear only these?"))
+            sheet.row(Lang.t("Clear these"), sub = HistoryPaging.pages(count) + " · “" + query + "”") {
+                db.deleteHistoryMatching(query)
+                reload()
+            }
+        }
+        sheet.row(Lang.t("Keep")) {}
+        sheet.show()
     }
 
     private fun open(entry: Entry) {
@@ -100,7 +159,7 @@ class LibraryActivity : AppCompatActivity() {
         sheet.row("Open") { open(entry) }
         sheet.row("Copy link") {
             val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            manager.setPrimaryClip(ClipData.newPlainText("Bab", entry.url))
+            manager.setPrimaryClip(ClipData.newPlainText("Bab", LinkCleaner.forSharing(entry.url)))
             Toast.makeText(this, Lang.t("Copied"), Toast.LENGTH_SHORT).show()
         }
         if (mode == MODE_BOOKMARKS) {
@@ -122,6 +181,12 @@ class LibraryActivity : AppCompatActivity() {
         fun setItems(newItems: List<Entry>) {
             items.clear()
             items.addAll(newItems)
+            notifyDataSetChanged()
+        }
+
+        fun addItems(more: List<Entry>) {
+            val seen = items.mapTo(HashSet()) { it.url }
+            items.addAll(more.filter { seen.add(it.url) })
             notifyDataSetChanged()
         }
 

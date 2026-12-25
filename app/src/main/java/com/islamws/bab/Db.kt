@@ -82,36 +82,69 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         )
     }
 
-    fun addHistory(url: String, title: String) {
+    private var visitsSinceTrim = 0
+
+        fun addHistory(url: String, title: String) {
         if (url.isEmpty() || url == "about:blank" || url.startsWith("data:")) return
         try {
             val cv = ContentValues()
             cv.put("url", url)
             cv.put("title", title)
             cv.put("visited", System.currentTimeMillis())
-            writableDatabase.insert("history", null, cv)
-            writableDatabase.execSQL("DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY visited DESC LIMIT 2000)")
+            val db = writableDatabase
+            db.insert("history", null, cv)
+            // Kept far longer than before now that history loads a page at a
+            // time; trimmed once in a while rather than on every visit.
+            if (++visitsSinceTrim >= 50) {
+                visitsSinceTrim = 0
+                db.execSQL("DELETE FROM history WHERE id NOT IN (SELECT id FROM history ORDER BY visited DESC LIMIT $HISTORY_KEPT)")
+            }
         } catch (e: Exception) {
             // History is not worth crashing a page load over.
         }
     }
 
-    fun history(limit: Int = 500): List<Entry> = query(
-        "SELECT url, title, visited FROM history GROUP BY url ORDER BY visited DESC LIMIT $limit"
+    /** History, newest first, a page at a time: offset rows are skipped. */
+    fun history(limit: Int = 500, offset: Int = 0): List<Entry> = query(
+        "SELECT url, title, MAX(visited) AS visited FROM history GROUP BY url ORDER BY visited DESC " +
+            "LIMIT ${limit.coerceAtLeast(1)} OFFSET ${offset.coerceAtLeast(0)}"
     )
 
-    fun searchHistory(text: String, limit: Int = 200): List<Entry> {
-        val q = text.replace("'", "''")
+    fun searchHistory(text: String, limit: Int = 200, offset: Int = 0): List<Entry> {
+        val like = "%" + text + "%"
         return query(
-            "SELECT url, title, MAX(visited) AS visited FROM history WHERE url LIKE '%$q%' OR title LIKE '%$q%' " +
-                "GROUP BY url ORDER BY visited DESC LIMIT $limit"
+            "SELECT url, title, MAX(visited) AS visited FROM history WHERE url LIKE ? OR title LIKE ? " +
+                "GROUP BY url ORDER BY visited DESC LIMIT ${limit.coerceAtLeast(1)} OFFSET ${offset.coerceAtLeast(0)}",
+            arrayOf(like, like)
         )
     }
 
-    private fun query(sql: String): List<Entry> {
+    /** How many different pages the search finds, as the history list shows them. */
+    fun countHistory(text: String = ""): Int = try {
+        val like = "%" + text + "%"
+        val sql = if (text.isEmpty()) "SELECT COUNT(DISTINCT url) FROM history"
+        else "SELECT COUNT(DISTINCT url) FROM history WHERE url LIKE ? OR title LIKE ?"
+        readableDatabase.rawQuery(sql, if (text.isEmpty()) null else arrayOf(like, like)).use { c ->
+            if (c.moveToFirst()) c.getInt(0) else 0
+        }
+    } catch (e: Exception) {
+        0
+    }
+
+    /** Removes only what the search finds, every visit of it; the rest of history stays. */
+    fun deleteHistoryMatching(text: String): Int = try {
+        if (text.isEmpty()) 0 else {
+            val like = "%" + text + "%"
+            writableDatabase.delete("history", "url LIKE ? OR title LIKE ?", arrayOf(like, like))
+        }
+    } catch (e: Exception) {
+        0
+    }
+
+    private fun query(sql: String, args: Array<String>? = null): List<Entry> {
         val out = ArrayList<Entry>()
         try {
-            readableDatabase.rawQuery(sql, null).use { c ->
+            readableDatabase.rawQuery(sql, args).use { c ->
                 while (c.moveToNext()) {
                     out.add(Entry(c.getString(0), c.getString(1) ?: "", c.getLong(2)))
                 }
@@ -667,6 +700,9 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
     }
 
     companion object {
+        /** Visits kept in history (was 2000); older ones go. */
+        const val HISTORY_KEPT = 20000
+
         @Volatile
         private var instance: Db? = null
 

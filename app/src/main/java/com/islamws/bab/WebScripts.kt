@@ -7,6 +7,40 @@ package com.islamws.bab
  */
 object WebScripts {
 
+    /**
+     * Tells Bab, on touchstart, that the finger landed inside something
+     * scrolled down that is not the page itself: a drawer, a list, a shadow
+     * DOM panel, or a frame scrolled within. Bab then lets that pull scroll it
+     * back up instead of reloading (see wirePull). Runs in every frame.
+     */
+    val PULL_GUARD_JS: String = """
+        (function () {
+          if (window.__babPullGuard) return;
+          window.__babPullGuard = true;
+          var top = window === window.top;
+          function scrolledInside(el) {
+            if (!(el instanceof Element)) return false;
+            if (top && (el === document.documentElement || el === document.body)) return false;
+            if (el.scrollTop <= 0 || el.scrollHeight <= el.clientHeight + 1) return false;
+            var o = getComputedStyle(el).overflowY;
+            return o === 'auto' || o === 'scroll' || o === 'overlay';
+          }
+          addEventListener('touchstart', function (e) {
+            try {
+              if (typeof BabPull === 'undefined') return;
+              var path = e.composedPath ? e.composedPath() : [];
+              for (var i = 0; i < path.length; i++) {
+                if (scrolledInside(path[i])) { BabPull.postMessage('1'); return; }
+              }
+              if (!top) {
+                var s = document.scrollingElement;
+                if (s && s.scrollTop > 0) BabPull.postMessage('1');
+              }
+            } catch (x) {}
+          }, { capture: true, passive: true });
+        })();
+    """.trimIndent()
+
     /** Returns a JSON string: {"title": "...", "html": "..."} or null. */
     val READER_JS: String = """
         (function () {
