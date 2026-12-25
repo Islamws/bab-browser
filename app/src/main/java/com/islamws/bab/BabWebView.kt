@@ -17,13 +17,24 @@ class BabWebView(context: Context) : WebView(context) {
     var pulledPastTop: Boolean = false
         private set
 
+    /**
+     * True when this touch began inside something on the page that is
+     * scrolled down (a drawer, a list, a frame): the page says so on
+     * touchstart. A pull there scrolls that back up and never reloads.
+     */
+    var innerScrolled: Boolean = false
+
     override fun onTouchEvent(event: MotionEvent): Boolean {
         if (event.actionMasked == MotionEvent.ACTION_DOWN) pulledPastTop = false
+        // innerScrolled is reset only in dispatchTouchEvent, before the page sees the touch.
         return super.onTouchEvent(event)
     }
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (event.actionMasked == MotionEvent.ACTION_DOWN) pulledPastTop = false
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+            pulledPastTop = false
+            innerScrolled = false
+        }
         return super.dispatchTouchEvent(event)
     }
 
@@ -33,7 +44,7 @@ class BabWebView(context: Context) : WebView(context) {
     }
 
     /** Whether a pull here should reload: at the very top, and the page let the pull through. */
-    fun readyToReload(): Boolean = scrollY <= 0 && pulledPastTop
+    fun readyToReload(): Boolean = PullGuard.ready(scrollY, pulledPastTop, innerScrolled)
 
     /** How far down the page he has read, for the line on the pill. */
     fun readFraction(): Float = ReadProgress.of(

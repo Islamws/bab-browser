@@ -134,4 +134,9 @@
     <string name="downloads_all">الكل</string>
     <string name="downloads_none">ولا واحد</string>
     <string name="downloads_selected_count">اتختار %1$d</string>
+    <string name="settings_auto_close_tabs">اقفل التبويبات القديمة</string>
+    <string name="settings_auto_close_off">مقفول</string>
+    <string name="settings_auto_close_days">بعد %1$d يوم من غير ما يتفتح</string>
+    <string name="settings_clean_links">نضّف اللينكات المنسوخة</string>
+    <string name="settings_clean_links_sub">النسخ والمشاركة بيشيلوا أكواد التتبع زي utm_source و fbclid</string>
 </resources>

@@ -228,11 +228,11 @@ class WebAppActivity : AppCompatActivity() {
         sheet.row("Open in Bab", sub = "With the address bar and your tabs") { openInBab(url) }
         sheet.row("Copy link") {
             (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager)
-                .setPrimaryClip(ClipData.newPlainText("Bab", url))
+                .setPrimaryClip(ClipData.newPlainText("Bab", LinkCleaner.forSharing(url)))
             Toast.makeText(this, Lang.t("Copied"), Toast.LENGTH_SHORT).show()
         }
         sheet.row("Share") {
-            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null))
+            startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, LinkCleaner.forSharing(url)), null))
         }
         sheet.show()
     }
