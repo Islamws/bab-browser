@@ -267,6 +267,35 @@ class SettingsActivity : AppCompatActivity() {
         row(R.drawable.ic_download, getString(R.string.settings_import_backup), getString(R.string.settings_import_backup_sub)) {
             pickBackup.launch(arrayOf("application/json", "text/html", "text/plain", "*/*"))
         }
+        // The phone's own Google backup: off until he turns it on.
+        switchRow(
+            R.drawable.ic_refresh,
+            "Back up to Google",
+            "Bookmarks, history, open tabs and settings come back on a new phone with the same Google account",
+            Prefs.cloudBackup
+        ) { on ->
+            Prefs.cloudBackup = on
+            if (on) {
+                requestCloudBackup()
+                Panel.sheet(this).title("Back up to Google").row(
+                    "Android backs Bab up once a day while the phone charges on Wi-Fi. " +
+                        "Check that the phone's own backup is on: Settings › Google › Backup. " +
+                        "Cookies, site logins and downloads stay on this phone."
+                ).show()
+            }
+            build()
+        }
+        if (Prefs.cloudBackup) {
+            switchRow(
+                R.drawable.ic_key,
+                "Include saved passwords",
+                "Only when Google encrypts the backup with your screen lock",
+                Prefs.cloudBackupPasswords
+            ) { on ->
+                Prefs.cloudBackupPasswords = on
+                requestCloudBackup()
+            }
+        }
         row(R.drawable.ic_history, getString(R.string.settings_clear_history), getString(R.string.settings_clear_history_sub)) {
             db.clearHistory()
             toast(getString(R.string.settings_history_cleared))
@@ -557,6 +586,15 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     /** Writes the file to the cache and hands it to whatever he picks. */
+    /** Tells Android Bab has something new for its next backup. */
+    private fun requestCloudBackup() {
+        try {
+            android.app.backup.BackupManager(this).dataChanged()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "asking for a Google backup", e)
+        }
+    }
+
     private fun exportBackup() {
         try {
             val folder = File(cacheDir, "backups")

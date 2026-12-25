@@ -1,24 +1,33 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  Bab keeps its data on the phone: no cloud backup and no device-to-device
-  transfer of history, cookies, passwords or download jobs. The way to move
-  to a new phone is the manual export in Settings. This matches
-  android:allowBackup="false" in the manifest; the rules are here so the
-  answer stays "nothing leaves" even if backup is ever re-enabled.
+  What may come back from Bab's Google backup or a move to a new phone. The
+  backup itself is built by BabBackupAgent, and only when "Back up to Google"
+  is on; these lists name the same files (see CloudBackup) so that Android
+  accepts them again on restore. Anything not listed, such as cookies, site
+  data, the database with the download queue and bab_passwords (sealed with
+  this phone's key), never comes back.
 -->
 <data-extraction-rules>
     <cloud-backup>
-        <exclude domain="root" path="." />
-        <exclude domain="file" path="." />
-        <exclude domain="database" path="." />
-        <exclude domain="sharedpref" path="." />
-        <exclude domain="external" path="." />
+        <include domain="file" path="cloud_backup/" />
+        <include domain="file" path="read_later.json" />
+        <include domain="file" path="extensions.json" />
+        <include domain="file" path="webapps/" />
+        <include domain="sharedpref" path="bab.xml" />
+        <include domain="sharedpref" path="bab_spaces.xml" />
+        <include domain="sharedpref" path="bab_site_perms.xml" />
+        <include domain="sharedpref" path="bab_site_text.xml" />
+        <include domain="sharedpref" path="bab_webapps.xml" />
     </cloud-backup>
     <device-transfer>
-        <exclude domain="root" path="." />
-        <exclude domain="file" path="." />
-        <exclude domain="database" path="." />
-        <exclude domain="sharedpref" path="." />
-        <exclude domain="external" path="." />
+        <include domain="file" path="cloud_backup/" />
+        <include domain="file" path="read_later.json" />
+        <include domain="file" path="extensions.json" />
+        <include domain="file" path="webapps/" />
+        <include domain="sharedpref" path="bab.xml" />
+        <include domain="sharedpref" path="bab_spaces.xml" />
+        <include domain="sharedpref" path="bab_site_perms.xml" />
+        <include domain="sharedpref" path="bab_site_text.xml" />
+        <include domain="sharedpref" path="bab_webapps.xml" />
     </device-transfer>
 </data-extraction-rules>

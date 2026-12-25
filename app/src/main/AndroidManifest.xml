@@ -49,14 +49,16 @@
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
     <uses-feature android:name="android.hardware.location" android:required="false" />
 
-    <!-- No Android cloud/device backup of Bab's own data: history, cookies in
-         download jobs and site data stay on this phone. Moving to a new phone
-         is the manual export in Settings, which he controls. The rules files
-         below say the same thing for every Android version if backup is ever
-         turned back on. -->
+    <!-- Bab is in the phone's Google backup only when he turns "Back up to
+         Google" on in Settings: BabBackupAgent hands over nothing otherwise.
+         What it hands over is listed in CloudBackup; the rules files below
+         name the same files, because Android checks them again on restore.
+         Cookies, site data and the download queue never leave this phone. -->
     <application
         android:name=".BrowserApp"
-        android:allowBackup="false"
+        android:allowBackup="true"
+        android:backupAgent=".BabBackupAgent"
+        android:fullBackupOnly="true"
         android:dataExtractionRules="@xml/data_extraction_rules"
         tools:targetApi="31"
         android:fullBackupContent="@xml/full_backup_content"
