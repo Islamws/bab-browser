@@ -9,6 +9,9 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 data class Entry(val url: String, val title: String, val time: Long)
 
+/** A bookmark with the folder it is in; "" is no folder. */
+data class Bookmark(val url: String, val title: String, val created: Long, val folder: String)
+
 data class DownloadRow(
     val dmId: Long,
     val url: String,
@@ -22,7 +25,7 @@ data class DownloadRow(
  * History, bookmarks, per-site settings and the download list. One small
  * SQLite file, created on first run and never rebuilt.
  */
-class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", null, 2) {
+class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", null, 3) {
     /**
      * The one-time move of old desktop choices off the main thread. The flag is
      * atomic because two pages can ask at the same moment on two threads, and a
@@ -37,7 +40,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("CREATE TABLE history (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, title TEXT, visited INTEGER NOT NULL)")
         db.execSQL("CREATE INDEX idx_history_visited ON history (visited DESC)")
-        db.execSQL("CREATE TABLE bookmarks (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE, title TEXT, created INTEGER NOT NULL)")
+        db.execSQL("CREATE TABLE bookmarks (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL UNIQUE, title TEXT, created INTEGER NOT NULL, folder TEXT NOT NULL DEFAULT '')")
         db.execSQL("CREATE TABLE sites (host TEXT PRIMARY KEY, desktop INTEGER NOT NULL DEFAULT 0)")
         db.execSQL("CREATE TABLE downloads (id INTEGER PRIMARY KEY AUTOINCREMENT, dm_id INTEGER NOT NULL, url TEXT, name TEXT, mime TEXT, size INTEGER, created INTEGER NOT NULL)")
         createJobs(db)
@@ -47,6 +50,12 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         // Adding the download manager's own tables leaves everything he already
         // has - history, bookmarks, site settings - exactly as it was.
         createJobs(db)
+        // Bookmark folders (version 3): every bookmark he has starts in no folder.
+        try {
+            db.execSQL("ALTER TABLE bookmarks ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
+        } catch (e: Exception) {
+            // It is already there.
+        }
     }
 
     private fun createJobs(db: SQLiteDatabase) {
@@ -179,16 +188,111 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         }
     }
 
-    fun addBookmark(url: String, title: String) {
+    /**
+     * Saves a bookmark, or brings one he has back to the top with the new
+     * title. The folder it is in stays unless one is given.
+     */
+    fun addBookmark(url: String, title: String, folder: String? = null) {
         try {
+            val db = writableDatabase
             val cv = ContentValues()
-            cv.put("url", url)
             cv.put("title", title)
             cv.put("created", System.currentTimeMillis())
-            writableDatabase.insertWithOnConflict("bookmarks", null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+            if (folder != null) cv.put("folder", folder.trim())
+            if (db.update("bookmarks", cv, "url = ?", arrayOf(url)) == 0) {
+                cv.put("url", url)
+                db.insertWithOnConflict("bookmarks", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
+            }
         } catch (e: Exception) {
             // ignore
         }
+    }
+
+    /** Bookmarks newest first; with a folder, only that folder's. */
+    fun bookmarksIn(folder: String? = null): List<Bookmark> {
+        val out = ArrayList<Bookmark>()
+        try {
+            val sql = "SELECT url, title, created, folder FROM bookmarks" +
+                (if (folder == null) "" else " WHERE folder = ?") + " ORDER BY created DESC"
+            readableDatabase.rawQuery(sql, if (folder == null) null else arrayOf(folder)).use { c ->
+                while (c.moveToNext()) {
+                    out.add(Bookmark(c.getString(0), c.getString(1) ?: "", c.getLong(2), c.getString(3) ?: ""))
+                }
+            }
+        } catch (e: Exception) {
+            // ignore
+        }
+        return out
+    }
+
+    /** The folders that hold at least one bookmark, by name. */
+    fun bookmarkFolders(): List<String> {
+        val out = ArrayList<String>()
+        try {
+            readableDatabase.rawQuery(
+                "SELECT DISTINCT folder FROM bookmarks WHERE folder != '' ORDER BY folder COLLATE NOCASE", null
+            ).use { c -> while (c.moveToNext()) out.add(c.getString(0)) }
+        } catch (e: Exception) {
+            // ignore
+        }
+        return out
+    }
+
+    fun renameBookmark(url: String, title: String) {
+        try {
+            val cv = ContentValues()
+            cv.put("title", title)
+            writableDatabase.update("bookmarks", cv, "url = ?", arrayOf(url))
+        } catch (e: Exception) {
+            // ignore
+        }
+    }
+
+    fun setBookmarkFolder(url: String, folder: String) {
+        try {
+            val cv = ContentValues()
+            cv.put("folder", folder.trim())
+            writableDatabase.update("bookmarks", cv, "url = ?", arrayOf(url))
+        } catch (e: Exception) {
+            // ignore
+        }
+    }
+
+    /** Renames a folder; "" as the new name takes its bookmarks out of any folder. */
+    fun renameBookmarkFolder(from: String, to: String) {
+        try {
+            val cv = ContentValues()
+            cv.put("folder", to.trim())
+            writableDatabase.update("bookmarks", cv, "folder = ?", arrayOf(from))
+        } catch (e: Exception) {
+            // ignore
+        }
+    }
+
+    /**
+     * The bookmarks he opens most, by how many times history has them; the
+     * newest ones fill in when history has too few.
+     */
+    fun mostOpenedBookmarks(limit: Int = 8): List<Bookmark> {
+        val out = ArrayList<Bookmark>()
+        try {
+            readableDatabase.rawQuery(
+                "SELECT b.url, b.title, b.created, b.folder, COUNT(h.id) AS n FROM bookmarks b " +
+                    "JOIN history h ON h.url = b.url GROUP BY b.url ORDER BY n DESC, b.created DESC LIMIT $limit",
+                null
+            ).use { c ->
+                while (c.moveToNext()) {
+                    out.add(Bookmark(c.getString(0), c.getString(1) ?: "", c.getLong(2), c.getString(3) ?: ""))
+                }
+            }
+        } catch (e: Exception) {
+            // ignore
+        }
+        if (out.size < limit) {
+            val have = out.mapTo(HashSet()) { it.url }
+            out.addAll(bookmarksIn().filter { have.add(it.url) }.take(limit - out.size))
+        }
+        return out
     }
 
     fun removeBookmark(url: String) {

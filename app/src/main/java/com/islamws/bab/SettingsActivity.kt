@@ -509,8 +509,8 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun openLibrary(mode: String) {
-        val intent = Intent(this, LibraryActivity::class.java)
-        intent.putExtra("mode", mode)
+        val intent = if (mode == LibraryActivity.MODE_BOOKMARKS) Intent(this, BookmarksActivity::class.java)
+        else Intent(this, LibraryActivity::class.java).putExtra("mode", mode)
         startActivity(intent)
     }
 

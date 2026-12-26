@@ -5795,8 +5795,15 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun openLibrary(mode: String) {
-        val intent = Intent(this, LibraryActivity::class.java)
-        intent.putExtra("mode", mode)
+        val intent = if (mode == LibraryActivity.MODE_BOOKMARKS) {
+            // The page he is on goes along, for "Bookmark this page" in a folder.
+            val tab = currentTab()
+            Intent(this, BookmarksActivity::class.java)
+                .putExtra(BookmarksActivity.EXTRA_PAGE_URL, tab?.let { it.web.url ?: it.url }.orEmpty())
+                .putExtra(BookmarksActivity.EXTRA_PAGE_TITLE, tab?.title.orEmpty())
+        } else {
+            Intent(this, LibraryActivity::class.java).putExtra("mode", mode)
+        }
         libraryResult.launch(intent)
     }
 
