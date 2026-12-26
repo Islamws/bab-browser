@@ -25,4 +25,18 @@ object HttpsFirst {
     fun hostOf(url: String): String =
         url.substringAfter("://").substringBefore('/').substringBefore('?').substringBefore('#')
             .substringBefore(':').lowercase().trimEnd('.')
+
+    /** True when strict HTTPS-Only should ask before opening an unencrypted public http:// address. */
+    fun needsHttpWarning(url: String, strictHttps: Boolean, allowedHosts: Set<String>): Boolean {
+        if (!strictHttps) return false
+        if (!url.startsWith("http://", ignoreCase = true)) return false
+        val host = hostOf(url)
+        if (host.isEmpty() || !host.contains('.') || host == "localhost" ||
+            host.endsWith(".local") || host.endsWith(".lan")
+        ) {
+            return false
+        }
+        if (Regex("^[0-9.]+$").matches(host)) return false
+        return host !in allowedHosts
+    }
 }
