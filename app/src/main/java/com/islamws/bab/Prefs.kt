@@ -270,6 +270,11 @@ object Prefs {
         get() = sp.getBoolean("https_first", true)
         set(value) = sp.edit().putBoolean("https_first", value).apply()
 
+    /** Warn before falling back to plain http:// on public sites (off by default). */
+    var strictHttps: Boolean
+        get() = sp.getBoolean("strict_https", false)
+        set(value) = sp.edit().putBoolean("strict_https", value).apply()
+
     /** Sites found to have no working https. */
     val httpOnlyHosts: Set<String>
         get() = sp.getStringSet("http_only_hosts", emptySet())?.toSet() ?: emptySet()

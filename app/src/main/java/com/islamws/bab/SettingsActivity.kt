@@ -137,6 +137,9 @@ class SettingsActivity : AppCompatActivity() {
             Prefs.httpsFirst = on
             if (!on) Prefs.clearHttpOnly()
         }
+        switchRow(R.drawable.ic_shield, getString(R.string.settings_strict_https), getString(R.string.settings_strict_https_sub), Prefs.strictHttps) { on ->
+            Prefs.strictHttps = on
+        }
         switchRow(R.drawable.ic_shield, getString(R.string.settings_hide_cookies), getString(R.string.settings_hide_cookies_sub), Prefs.hideCookieBanners) { on ->
             Prefs.hideCookieBanners = on
         }

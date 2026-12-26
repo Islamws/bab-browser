@@ -139,4 +139,9 @@
     <string name="settings_auto_close_days">After %1$d days without opening</string>
     <string name="settings_clean_links">Clean copied links</string>
     <string name="settings_clean_links_sub">Copy and Share leave out tracking tags like utm_source and fbclid</string>
+    <string name="settings_strict_https">Ask before opening HTTP</string>
+    <string name="settings_strict_https_sub">HTTPS-Only mode: warn before falling back to an unencrypted public site</string>
+    <string name="strict_https_title">This site has no HTTPS</string>
+    <string name="strict_https_open">Open over HTTP anyway</string>
+    <string name="strict_https_cancel">Go back</string>
 </resources>

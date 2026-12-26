@@ -86,12 +86,13 @@ jobs:
           cp out/bab.apk "out/bab-$NAME.apk"
           (cd out && zip -q "bab-$NAME.zip" "bab-$NAME.apk")
           (cd out && zip -q bab-apk.zip bab.apk)
+          (cd out && sha256sum bab.apk bab-apk.zip "bab-$NAME.apk" "bab-$NAME.zip" > SHA256SUMS.txt)
           gh release view apk >/dev/null 2>&1 || gh release create apk \
             --title "Bab" --notes "Latest Bab build. Download the zip named with the version you want."
           # The stable names stay for old links; the versioned ones have never
           # been cached anywhere, so they always deliver the build they name.
-          gh release upload apk out/bab.apk out/bab-apk.zip "out/bab-$NAME.apk" "out/bab-$NAME.zip" --clobber
-          echo "Published bab-$NAME.zip and bab-$NAME.apk"
+          gh release upload apk out/bab.apk out/bab-apk.zip "out/bab-$NAME.apk" "out/bab-$NAME.zip" out/SHA256SUMS.txt --clobber
+          echo "Published bab-$NAME.zip, bab-$NAME.apk and SHA256SUMS.txt"
 
       - name: Prune old release builds (keep latest 10)
         if: github.ref == 'refs/heads/main'

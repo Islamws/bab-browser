@@ -1368,6 +1368,27 @@ class MainActivity : AppCompatActivity() {
         val from = tab.upgradedFrom ?: return false
         if (HttpsFirst.hostOf(failedUrl) != tab.upgradedHost) return false
         tab.upgradedFrom = null
+        if (HttpsFirst.needsHttpWarning(from, Prefs.strictHttps, Prefs.httpOnlyHosts)) {
+            NavLog.record(from, "blocked", "strict https asked before http fallback")
+            val host = tab.upgradedHost
+            runOnUiThread {
+                val sheet = Panel.sheet(this).title(getString(R.string.strict_https_title))
+                sheet.row(getString(R.string.strict_https_open), sub = host) {
+                    Prefs.addHttpOnly(host)
+                    NavLog.record(from, "allowed", "user accepted http fallback")
+                    try {
+                        view.loadUrl(from)
+                    } catch (e: Throwable) {
+                        CrashLog.record(this, "opening a site over http", e)
+                    }
+                }
+                sheet.row(getString(R.string.strict_https_cancel)) {
+                    if (view.canGoBack()) view.goBack()
+                }
+                sheet.show()
+            }
+            return true
+        }
         Prefs.addHttpOnly(tab.upgradedHost)
         NavLog.record(from, "allowed", "the site has no working https")
         view.post {
@@ -1857,6 +1878,12 @@ class MainActivity : AppCompatActivity() {
             QuickPanel.BOOKMARKS -> openLibrary(LibraryActivity.MODE_BOOKMARKS)
             QuickPanel.HISTORY -> openLibrary(LibraryActivity.MODE_HISTORY)
             QuickPanel.DOWNLOADS -> startActivity(Intent(this, DownloadsActivity::class.java))
+            QuickPanel.GRAB_MEDIA -> {
+                val cookie = try {
+                    android.webkit.CookieManager.getInstance().getCookie(url)
+                } catch (_: Throwable) { null }
+                MediaGrabber.open(this, tab.web, url, agentFor(url), cookie) { toast(it) }
+            }
             QuickPanel.PASSWORDS -> openSettingsSection("passwords")
             // Edit is for the panel itself: which tiles show and in what order.
             // The address is edited by tapping the bar, as before.
