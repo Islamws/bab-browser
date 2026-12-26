@@ -54,6 +54,7 @@ object Ads {
         if (host.isNotEmpty()) {
             blockedOnHost.computeIfAbsent(host) { java.util.concurrent.atomic.AtomicInteger(0) }.incrementAndGet()
         }
+        AdStats.note(host)
     }
 
     /** What was stopped on this site since Bab started. */
@@ -389,6 +390,62 @@ object Ads {
         )
     )
 
+    /** Lists he can add; none is used until he turns it on. */
+    val extraSources = listOf(
+        Source(
+            "Cookie notices",
+            "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
+            "https://easylist.to/",
+            "Hides the \"we use cookies\" banners. From the EasyList authors."
+        ),
+        Source(
+            "Annoyances",
+            "https://secure.fanboy.co.nz/fanboy-annoyance.txt",
+            "https://easylist.to/",
+            "Social buttons, newsletter boxes and chat bubbles. From the EasyList authors."
+        )
+    )
+
+    /** The lists in use: the four, and the extras he turned on. */
+    fun activeSources(extra: Set<String> = Prefs.adsExtraLists): List<Source> =
+        sources + extraSources.filter { it.name in extra }
+
+    /** True while a fetch is running, so two never run at once. */
+    private val updating = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    /**
+     * Whether the lists should be fetched by themselves now: blocking on,
+     * the lists older than he chose (or missing), the last try at least six
+     * hours ago (a failed fetch is not tried again on every visit), and
+     * Wi-Fi when he asked for Wi-Fi only.
+     */
+    fun dueForUpdate(
+        now: Long, updatedAt: Long, triedAt: Long, everyDays: Int,
+        haveRules: Boolean, enabled: Boolean, wifiOnly: Boolean, onWifi: Boolean
+    ): Boolean {
+        if (!enabled) return false
+        if (now - triedAt < 6L * 60 * 60 * 1000 && haveRules) return false
+        if (wifiOnly && !onWifi) return false
+        if (!haveRules) return true
+        if (everyDays <= 0) return false
+        return now - updatedAt > everyDays * 24L * 60 * 60 * 1000
+    }
+
+    fun onWifi(ctx: android.content.Context): Boolean = try {
+        val cm = ctx.getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        caps != null && (caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) ||
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET))
+    } catch (e: Exception) {
+        false
+    }
+
+    fun due(ctx: android.content.Context): Boolean = dueForUpdate(
+        System.currentTimeMillis(), Prefs.adsUpdatedAt, Prefs.adsTriedAt, Prefs.adsUpdateDays,
+        rulesFile(ctx).exists(), Prefs.adsEnabled, Prefs.adsUpdateWifiOnly,
+        !Prefs.adsUpdateWifiOnly || onWifi(ctx)
+    )
+
     private fun folder(ctx: android.content.Context): File {
         val dir = File(ctx.filesDir, "ads")
         if (!dir.exists()) dir.mkdirs()
@@ -441,8 +498,11 @@ object Ads {
     fun cosmeticIfLoaded(): Cosmetic? = sharedCosmetic
 
         /** True when the lists have never been fetched or are more than a week old. */
-    fun stale(): Boolean =
-        System.currentTimeMillis() - Prefs.adsUpdatedAt > 7L * 24 * 60 * 60 * 1000
+    fun stale(): Boolean {
+        val days = Prefs.adsUpdateDays
+        if (days <= 0) return Prefs.adsUpdatedAt == 0L
+        return System.currentTimeMillis() - Prefs.adsUpdatedAt > days * 24L * 60 * 60 * 1000
+    }
 
     /** What the app shows about the lists it is using. */
     fun notes(ctx: android.content.Context): List<String> {
@@ -460,6 +520,17 @@ object Ads {
      * terms, and compiles the rules into one file. Returns the rule count.
      */
     fun update(ctx: android.content.Context): Pair<Int, String> {
+        if (!updating.compareAndSet(false, true)) return engine(ctx).size to "The lists are being fetched"
+        try {
+            Prefs.adsTriedAt = System.currentTimeMillis()
+            return fetchAll(ctx)
+        } finally {
+            updating.set(false)
+        }
+    }
+
+    private fun fetchAll(ctx: android.content.Context): Pair<Int, String> {
+        val sources = activeSources()
         val engine = Engine()
         val cosmetic = Cosmetic()
         val notes = ArrayList<String>()
