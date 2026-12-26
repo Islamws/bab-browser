@@ -29,6 +29,20 @@ object Lang {
 
     /** Lines with a number or a name in them, English pattern to Arabic. */
     private val patterns: List<Pair<Regex, String>> = listOf(
+        Regex("^Download failed: (.+)$") to "التحميل فشل: $1",
+        Regex("^Download finished: (.+)$") to "التحميل خلص: $1",
+        Regex("^Extracting (.+)$") to "بيفك ضغط $1",
+        Regex("^Closed the tabs in (.+)$") to "اتقفلت التبويبات في $1",
+        Regex("^Trying again, attempt (\\d+)(.*)$") to "بيحاول تاني، محاولة $1$2",
+        Regex("^Saved without sound: (.+)$") to "اتحفظ من غير صوت: $1",
+        Regex("^Download all (\\d+)$") to "حمّل الكل $1",
+        Regex("^Downloading (\\d+) files$") to "بيحمّل $1 ملف",
+        Regex("^Removed (.+)$") to "اتشال $1",
+        Regex("^Reopened (\\d+) tabs$") to "اترجّع $1 تبويب",
+        Regex("^Cleared (.+) - trying again$") to "اتمسح $1 - بيحاول تاني",
+        Regex("^Page (\\d+) of (\\d+)$") to "صفحة $1 من $2",
+        Regex("^Nothing downloaded yet\\. Files Bab saves go to (.+)$") to "لسه مفيش تحميلات. الملفات اللي باب بيحفظها بتروح لـ $1",
+        Regex("^Opening the PDF… (.+)$") to "بيفتح الـ PDF… $1",
         Regex("^Close all (\\d+)$") to "اقفل الكل $1",
         Regex("^(\\d+) requests$") to "$1 طلب",
         Regex("^(\\d+) since Bab started$") to "$1 من ساعة ما باب اشتغل",
