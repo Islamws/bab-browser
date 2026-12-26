@@ -30,6 +30,11 @@ object Lang {
     /** Lines with a number or a name in them, English pattern to Arabic. */
     private val patterns: List<Pair<Regex, String>> = listOf(
         Regex("^Close all (\\d+)$") to "اقفل الكل $1",
+        Regex("^(\\d+) requests$") to "$1 طلب",
+        Regex("^(\\d+) since Bab started$") to "$1 من ساعة ما باب اشتغل",
+        Regex("^about ([\\d.]+) (KB|MB|GB) \\(an estimate\\)$") to "حوالي $1 $2 (تقدير)",
+        Regex("^Every (\\d+) days$") to "كل $1 أيام",
+        Regex("^Could not fetch: (.+)$") to "مقدرتش أجيب: $1",
         Regex("^Closed (\\d+) old tabs? not opened for (\\d+) days$") to "اتقفل $1 من التبويبات اللي ما اتفتحتش من $2 يوم",
         Regex("^(\\d+) pages$") to "$1 صفحة",
         Regex("^Saved in (.*)$") to "اتحفظت في $1",

@@ -2177,6 +2177,15 @@ class MainActivity : AppCompatActivity() {
                 "Stopped on this site",
                 sub = Ads.blockedOn(host).toString() + " since Bab started"
             ) {}
+            val days = AdStats.days()
+            val today = AdStats.lastDays(days, AdStats.dayKey(), 1)
+            sheet.row(
+                "Stopped today",
+                sub = if (today == 0) "Nothing yet" else today.toString() + " requests"
+            ) {}
+            sheet.row("What the shield did", sub = "Days, sites and the data it saved") {
+                openSettingsSection("shieldStats")
+            }
         }
         if (Prefs.adsEnabled) {
             sheet.row(
@@ -4226,11 +4235,14 @@ class MainActivity : AppCompatActivity() {
      * Reads the lists on a background thread, fetches them when they are
      * missing or a week old, then brings every tab in step.
      */
+    private var shieldWarmed = false
+
     private fun warmShield(forceFetch: Boolean = false, then: (() -> Unit)? = null) {
+        shieldWarmed = true
         val app = applicationContext
         Thread {
             try {
-                if (forceFetch || (Prefs.adsEnabled && (Ads.stale() || !Ads.rulesFile(app).exists()))) {
+                if (forceFetch || Ads.due(app)) {
                     Ads.update(app)
                 }
                 Ads.engine(app)
@@ -5875,6 +5887,18 @@ class MainActivity : AppCompatActivity() {
         // here so the switch works the moment he comes back from Settings
         // instead of at the next launch.
         if (uaForGoogleInside != Prefs.googleInside) rebuildUserAgents()
+        // Lists that came due while Bab sat in the background are fetched on
+        // the way back, not only at the next cold start.
+        if (shieldWarmed && Prefs.adsEnabled) {
+            val app = applicationContext
+            Thread {
+                try {
+                    if (Ads.due(app)) runOnUiThread { if (!isFinishing) warmShield() }
+                } catch (e: Throwable) {
+                    CrashLog.record(app, "checking the ad lists", e)
+                }
+            }.start()
+        }
         // Settings and the extension list are their own screens; whatever
         // changed there reaches the open tabs here.
         val mode = mixedContentMode()
@@ -5995,6 +6019,7 @@ class MainActivity : AppCompatActivity() {
         // The running total is written down here rather than on every stopped
         // request: a preference write per ad would be a write per ad.
         Prefs.adsBlockedTotal = Ads.blockedSoFar()
+        AdStats.flush()
         CookieManager.getInstance().flush()
     }
 

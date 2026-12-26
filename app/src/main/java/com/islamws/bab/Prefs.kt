@@ -102,6 +102,36 @@ object Prefs {
         get() = sp.getLong("ads_updated", 0L)
         set(value) = sp.edit().putLong("ads_updated", value).apply()
 
+    /** The last time a fetch of the lists was tried, worked or not. */
+    var adsTriedAt: Long
+        get() = sp.getLong("ads_tried", 0L)
+        set(value) = sp.edit().putLong("ads_tried", value).apply()
+
+    /** Days between fetches of the lists; 0 is by hand only. A week, as it always was. */
+    var adsUpdateDays: Int
+        get() = sp.getInt("ads_update_days", 7)
+        set(value) = sp.edit().putInt("ads_update_days", value).apply()
+
+    /** Fetch the lists by themselves on Wi-Fi only. Off: any network, as before. */
+    var adsUpdateWifiOnly: Boolean
+        get() = sp.getBoolean("ads_update_wifi", false)
+        set(value) = sp.edit().putBoolean("ads_update_wifi", value).apply()
+
+    /** Extra lists he turned on (Ads.extraSources names). None at first. */
+    var adsExtraLists: Set<String>
+        get() = HashSet(sp.getStringSet("ads_extra_lists", emptySet()) ?: emptySet())
+        set(value) = sp.edit().putStringSet("ads_extra_lists", HashSet(value)).apply()
+
+    /** What the shield stopped each day, the last 30 days (AdStats). */
+    var adsByDay: String
+        get() = sp.getString("ads_by_day", "") ?: ""
+        set(value) = sp.edit().putString("ads_by_day", value).apply()
+
+    /** What the shield stopped on each site, the busiest 100 (AdStats). */
+    var adsBySite: String
+        get() = sp.getString("ads_by_site", "") ?: ""
+        set(value) = sp.edit().putString("ads_by_site", value).apply()
+
     /** Stop popups and jumps to other sites unless he tapped a real link. */
     /**
      * Google and YouTube are asked with Chrome's plain name, so his Google

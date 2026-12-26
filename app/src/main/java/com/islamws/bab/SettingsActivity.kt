@@ -83,6 +83,7 @@ class SettingsActivity : AppCompatActivity() {
         when (intent?.getStringExtra("open")) {
             "passwords" -> showPasswords()
             "lists" -> showLists()
+            "shieldStats" -> showShieldStats()
             "update" -> updateLists()
             "extensions" -> startActivity(Intent(this, ExtensionsActivity::class.java))
         }
@@ -204,7 +205,7 @@ class SettingsActivity : AppCompatActivity() {
             }
         }
         row(R.drawable.ic_globe, getString(R.string.settings_sites_shield_off), adsOffSummary()) { showAdsOffSites() }
-        row(R.drawable.ic_shield, getString(R.string.settings_blocked_so_far), getString(R.string.settings_blocked_count, Ads.blockedSoFar())) {}
+        row(R.drawable.ic_shield, getString(R.string.settings_blocked_so_far), getString(R.string.settings_blocked_count, Ads.blockedSoFar())) { showShieldStats() }
         switchRow(
             R.drawable.ic_open_tab,
             getString(R.string.settings_popup_guard),
@@ -212,6 +213,19 @@ class SettingsActivity : AppCompatActivity() {
             Prefs.popupGuard
         ) { on -> Prefs.popupGuard = on }
         row(R.drawable.ic_refresh, getString(R.string.settings_update_lists), listsUpdatedLine()) { updateLists() }
+        row(R.drawable.ic_refresh, "Fetch the lists by themselves", updateEveryLabel(Prefs.adsUpdateDays)) { chooseUpdateEvery() }
+        switchRow(
+            R.drawable.ic_refresh,
+            "Fetch on Wi-Fi only",
+            "Saves mobile data; by hand still works anywhere",
+            Prefs.adsUpdateWifiOnly
+        ) { on -> Prefs.adsUpdateWifiOnly = on }
+        Ads.extraSources.forEach { source ->
+            switchRow(R.drawable.ic_shield, source.name, source.what, source.name in Prefs.adsExtraLists) { on ->
+                Prefs.adsExtraLists = if (on) Prefs.adsExtraLists + source.name else Prefs.adsExtraLists - source.name
+                if (Prefs.adsEnabled) updateLists()
+            }
+        }
         row(R.drawable.ic_doc, getString(R.string.settings_which_lists), getString(R.string.settings_which_lists_sub)) { showLists() }
 
         section(getString(R.string.settings_section_downloads))
@@ -1020,7 +1034,55 @@ class SettingsActivity : AppCompatActivity() {
             1 -> "yesterday"
             else -> "$days days ago"
         }
-        return "Fetched $whenText; again by itself every week"
+        val again = when (Prefs.adsUpdateDays) {
+            0 -> "by hand only"
+            1 -> "again by itself every day"
+            7 -> "again by itself every week"
+            else -> "again by itself every " + Prefs.adsUpdateDays + " days"
+        }
+        return "Fetched $whenText; $again"
+    }
+
+    private fun updateEveryLabel(days: Int): String = when (days) {
+        0 -> "By hand only"
+        1 -> "Every day"
+        7 -> "Every week"
+        else -> "Every $days days"
+    }
+
+    /** How often the lists are fetched without being asked. */
+    private fun chooseUpdateEvery() {
+        val sheet = Panel.sheet(this).title("Fetch the lists by themselves")
+        listOf(1, 3, 7, 0).forEach { days ->
+            sheet.row(updateEveryLabel(days), trailing = if (Prefs.adsUpdateDays == days) "Used" else null) {
+                Prefs.adsUpdateDays = days
+                build()
+            }
+        }
+        sheet.show()
+    }
+
+    /** What the shield did: the days, the busiest sites, the data it saved. */
+    private fun showShieldStats() {
+        val days = AdStats.days()
+        val today = AdStats.dayKey()
+        val total = Ads.blockedSoFar()
+        val sheet = Panel.sheet(this).title("What the shield did")
+        sheet.row("Today", sub = AdStats.lastDays(days, today, 1).toString() + " requests") {}
+        sheet.row("Last 7 days", sub = AdStats.lastDays(days, today, 7).toString() + " requests") {}
+        sheet.row("Last 30 days", sub = AdStats.lastDays(days, today, 30).toString() + " requests") {}
+        sheet.row("Since Bab was installed", sub = "$total requests") {}
+        sheet.row("Data saved", sub = AdStats.savedText(total) + " (an estimate)") {}
+        val sites = AdStats.sites().entries.take(10)
+        if (sites.isNotEmpty()) {
+            sheet.row("Sites with the most ads", sub = null) {}
+            sites.forEach { (host, n) -> sheet.row(host, trailing = n.toString()) {} }
+        }
+        sheet.row("Clear this record", sub = "The running total stays") {
+            AdStats.clear()
+            toast("Cleared")
+        }
+        sheet.show()
     }
 
     /**
