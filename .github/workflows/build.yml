@@ -91,6 +91,9 @@ jobs:
           # The stable names stay for old links; the versioned ones have never
           # been cached anywhere, so they always deliver the build they name.
           gh release upload apk out/bab.apk out/bab-apk.zip "out/bab-$NAME.apk" "out/bab-$NAME.zip" --clobber
+          # Checksums of this build's files, so a download can be checked.
+          (cd out && sha256sum "bab-$NAME.apk" "bab-$NAME.zip" bab.apk bab-apk.zip > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          gh release upload apk out/SHA256SUMS.txt --clobber
           echo "Published bab-$NAME.zip and bab-$NAME.apk"
 
       - name: Prune old release builds (keep latest 10)
