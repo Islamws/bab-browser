@@ -388,6 +388,16 @@ object Prefs {
         get() = sp.getString("last_tabs_seen", "") ?: ""
         set(value) = sp.edit().putString("last_tabs_seen", value).apply()
 
+    /** How the bookmarks screen looks: BookmarkLook.TILES (the first) or FOLDERS. */
+    var bookmarksView: String
+        get() = sp.getString("bookmarks_view", BookmarkLook.TILES) ?: BookmarkLook.TILES
+        set(value) = sp.edit().putString("bookmarks_view", value).apply()
+
+    /** Bookmark folders he made, kept while they are still empty. */
+    var bookmarkFoldersMade: String
+        get() = sp.getString("bookmark_folders_made", "") ?: ""
+        set(value) = sp.edit().putString("bookmark_folders_made", value).apply()
+
     /** Open tabs are remembered as a newline separated list of URLs. */
     var lastTabs: String
         get() = sp.getString("last_tabs", "") ?: ""

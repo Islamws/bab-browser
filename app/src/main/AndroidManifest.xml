@@ -101,6 +101,7 @@
             android:foregroundServiceType="mediaPlayback" />
 
         <activity android:name=".LibraryActivity" android:exported="false" />
+        <activity android:name=".BookmarksActivity" android:exported="false" />
         <activity android:name=".DownloadsActivity" android:exported="false" />
         <!-- A private tab lives in its own process, so WebView gives it its own
              data directory: its cookies and storage are not the browser's. -->

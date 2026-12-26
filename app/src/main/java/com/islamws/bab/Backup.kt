@@ -21,13 +21,13 @@ object Backup {
 
     fun export(db: Db, historyLimit: Int = 5000): String {
         val bookmarks = JSONArray()
-        db.bookmarks().forEach { entry ->
-            bookmarks.put(
-                JSONObject()
-                    .put("url", entry.url)
-                    .put("title", entry.title)
-                    .put("created", entry.time)
-            )
+        db.bookmarksIn().forEach { entry ->
+            val item = JSONObject()
+                .put("url", entry.url)
+                .put("title", entry.title)
+                .put("created", entry.created)
+            if (entry.folder.isNotEmpty()) item.put("folder", entry.folder)
+            bookmarks.put(item)
         }
         val history = JSONArray()
         db.history(historyLimit).forEach { entry ->
@@ -72,7 +72,7 @@ object Backup {
             val entry = bookmarks.optJSONObject(index) ?: continue
             val url = entry.optString("url")
             if (!isWebAddress(url)) continue
-            db.addBookmark(url, entry.optString("title"))
+            db.addBookmark(url, entry.optString("title"), entry.optString("folder").takeIf { it.isNotBlank() })
             bookmarkCount++
         }
         val history = root.optJSONArray("history") ?: JSONArray()
