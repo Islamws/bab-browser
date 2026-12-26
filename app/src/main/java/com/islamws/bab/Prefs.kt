@@ -280,6 +280,14 @@ object Prefs {
         sp.edit().putStringSet("http_only_hosts", next).apply()
     }
 
+    /**
+     * Ask before a site is opened without https (HTTPS-Only). Off: a site
+     * with no https opens over http by itself, as it always did.
+     */
+    var httpsAsk: Boolean
+        get() = sp.getBoolean("https_ask", false)
+        set(value) = sp.edit().putBoolean("https_ask", value).apply()
+
     fun clearHttpOnly() {
         sp.edit().remove("http_only_hosts").apply()
     }

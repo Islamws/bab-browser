@@ -1368,7 +1368,13 @@ class MainActivity : AppCompatActivity() {
         val from = tab.upgradedFrom ?: return false
         if (HttpsFirst.hostOf(failedUrl) != tab.upgradedHost) return false
         tab.upgradedFrom = null
-        Prefs.addHttpOnly(tab.upgradedHost)
+        val host = tab.upgradedHost
+        if (Prefs.httpsAsk) {
+            // HTTPS-Only: nothing goes over plain http until he says so.
+            view.post { askBeforeHttp(view, from, host) }
+            return true
+        }
+        Prefs.addHttpOnly(host)
         NavLog.record(from, "allowed", "the site has no working https")
         view.post {
             try {
@@ -1378,6 +1384,28 @@ class MainActivity : AppCompatActivity() {
             }
         }
         return true
+    }
+
+    /** The site has no https: open it anyway (remembered), or stay safe. */
+    private fun askBeforeHttp(view: WebView, from: String, host: String) {
+        if (isFinishing) return
+        val sheet = Panel.sheet(this)
+        sheet.title("This site is not secure")
+        sheet.row(host, sub = "It has no https, so what you send or see there can be read on the way") {}
+        sheet.row("Open it anyway", sub = "Bab remembers this site and will not ask again") {
+            Prefs.addHttpOnly(host)
+            NavLog.record(from, "allowed", "he chose to open it without https")
+            try {
+                view.loadUrl(from)
+            } catch (e: Throwable) {
+                CrashLog.record(this, "opening a site over http", e)
+            }
+        }
+        sheet.row("Go back") {
+            NavLog.record(from, "blocked", "no https, and he chose not to open it")
+            if (view.canGoBack()) view.goBack()
+        }
+        sheet.show()
     }
 
     /**

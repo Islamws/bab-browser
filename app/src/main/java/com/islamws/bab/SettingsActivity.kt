@@ -136,6 +136,15 @@ class SettingsActivity : AppCompatActivity() {
         switchRow(R.drawable.ic_shield, getString(R.string.settings_https_first), getString(R.string.settings_https_first_sub), Prefs.httpsFirst) { on ->
             Prefs.httpsFirst = on
             if (!on) Prefs.clearHttpOnly()
+            build()
+        }
+        if (Prefs.httpsFirst) {
+            switchRow(
+                R.drawable.ic_shield,
+                "HTTPS-Only: ask first",
+                "When a site has no https, Bab asks before opening it",
+                Prefs.httpsAsk
+            ) { on -> Prefs.httpsAsk = on }
         }
         switchRow(R.drawable.ic_shield, getString(R.string.settings_hide_cookies), getString(R.string.settings_hide_cookies_sub), Prefs.hideCookieBanners) { on ->
             Prefs.hideCookieBanners = on
