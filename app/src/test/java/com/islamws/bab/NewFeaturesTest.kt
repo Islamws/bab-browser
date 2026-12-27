@@ -277,4 +277,15 @@ class NewFeaturesTest {
         assertNotNull(WhatsNew.items.firstOrNull { it.first == "Spaces" })
         assertEquals(0, Prefs.tourSeen)
     }
+
+    @Test
+    fun anEmptyBandAtTheBottomIsCut() {
+        val pic = android.graphics.Bitmap.createBitmap(200, 2000, android.graphics.Bitmap.Config.ARGB_8888)
+        pic.eraseColor(android.graphics.Color.WHITE)
+        val c = android.graphics.Canvas(pic)
+        val p = android.graphics.Paint().apply { color = android.graphics.Color.BLACK }
+        for (x in 0 until 200 step 20) c.drawRect(x.toFloat(), 0f, x + 10f, 800f, p)
+        val keep = PageTools.contentBottom(pic)
+        assertTrue("kept $keep", keep in 800..900)
+    }
 }
