@@ -110,6 +110,27 @@ object PageTools {
         return flatShare(pixels) >= 0.985f
     }
 
+    /**
+     * Where the picture's real content ends: rows at the bottom that are one
+     * flat colour (a list that emptied itself while it was being taken) are
+     * cut off, keeping a small margin. Returns the height to keep.
+     */
+    fun contentBottom(bitmap: Bitmap): Int {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 4 || h < 4) return h
+        val row = IntArray(48)
+        var y = h - 1
+        val step = maxOf(1, h / 2000)
+        while (y > 0) {
+            for (i in row.indices) row[i] = bitmap.getPixel((w * (i + 0.5f) / row.size).toInt(), y)
+            if (flatShare(row) < 0.97f) break
+            y -= step
+        }
+        val margin = maxOf(16, w / 20)
+        return (y + margin).coerceIn(minOf(h, margin * 4), h)
+    }
+
     /** How much of the samples is the same colour as the commonest one, near enough. */
     fun flatShare(pixels: IntArray): Float {
         if (pixels.isEmpty()) return 0f
@@ -221,8 +242,9 @@ object PageTools {
                         done(null)
                         return
                     }
-                    // A page that ended early is cut where the last screen ends.
-                    val h = (covered * shrink).toInt().coerceIn(1, picture.height)
+                    // A page that ended early is cut where the last screen ends,
+                    // and an empty band left at the bottom is cut too.
+                    val h = minOf((covered * shrink).toInt(), contentBottom(picture)).coerceIn(1, picture.height)
                     if (h < picture.height) {
                         val cut = Bitmap.createBitmap(picture, 0, 0, picture.width, h)
                         picture.recycle()
