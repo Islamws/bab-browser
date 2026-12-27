@@ -69,7 +69,7 @@ object PageTools {
     // ---- Full-page screenshot ---------------------------------------------
 
     /** The most screens one picture takes, so a never-ending page still ends. */
-    const val MOST_SCREENS = 30
+    const val MOST_SCREENS = 40
 
     /** How much smaller the picture is drawn so it fits in memory. */
     fun shrinkFor(width: Int, height: Int, maxBytes: Long = 120L * 1024 * 1024): Float {
@@ -139,7 +139,8 @@ object PageTools {
     fun nextStop(real: Int, view: Int, total: Int, lastReal: Int?): Int? {
         if (real + view >= total) return null
         if (lastReal != null && real <= lastReal) return null
-        return real + view
+        // A little overlap, so a part drawn late at a screen's edge is covered twice.
+        return real + view - view / 8
     }
 
     /**
@@ -154,6 +155,30 @@ object PageTools {
      */
     fun fullScreenshot(activity: Activity, web: WebView, done: (Bitmap?) -> Unit) {
         val main = Handler(Looper.getMainLooper())
+        // First walk down the page slowly, the way a person scrolls, so every
+        // part that loads or draws only when it comes into view is ready.
+        web.evaluateJavascript(WARM_UP, null)
+        var waited = 0
+        fun waitWarm() {
+            web.evaluateJavascript("window.__babWarm===true") { ready ->
+                waited++
+                if (ready == "true" || waited > 90) {
+                    // Back at the top: a moment for it to settle, then the pictures.
+                    main.postDelayed({ capture(activity, web, main, done) }, 700)
+                } else main.postDelayed({ waitWarm() }, 300)
+            }
+        }
+        main.postDelayed({ waitWarm() }, 300)
+    }
+
+    /** Scrolls down half a screen at a time, then back to the top; sets __babWarm when done. */
+    const val WARM_UP =
+        "(function(){window.__babWarm=false;var d=document.documentElement;d.style.scrollBehavior='auto';" +
+            "var n=0,last=-1;function step(){var max=Math.max(d.scrollHeight,document.body?document.body.scrollHeight:0)-innerHeight;" +
+            "if(scrollY>=max-2||scrollY==last||n>=${MOST_SCREENS * 2}){scrollTo(0,0);window.__babWarm=true;return;}" +
+            "last=scrollY;n++;scrollBy(0,Math.round(innerHeight/2));setTimeout(step,260);}step();})()"
+
+    private fun capture(activity: Activity, web: WebView, main: Handler, done: (Bitmap?) -> Unit) {
         web.evaluateJavascript(
             "(function(){var d=document.documentElement,b=document.body;" +
                 "window.__babSB=d.style.scrollBehavior;d.style.scrollBehavior='auto';" +
@@ -229,8 +254,8 @@ object PageTools {
                                             return@request
                                         }
                                         // Not drawn yet: give the page more time, a few times.
-                                        if (tries < 6 && looksUndrawn(screen)) {
-                                            main.postDelayed({ copy(tries + 1) }, 350)
+                                        if (tries < 10 && looksUndrawn(screen)) {
+                                            main.postDelayed({ copy(tries + 1) }, 400)
                                             return@request
                                         }
                                         if (real < totalPx) {
@@ -253,7 +278,7 @@ object PageTools {
                             }
                             copy(0)
                         }
-                    }, 380)
+                    }, 650)
                 }
                 shoot(0, null)
             } catch (e: Throwable) {

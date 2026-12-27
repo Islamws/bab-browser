@@ -2111,7 +2111,7 @@ class MainActivity : AppCompatActivity() {
             toast("Open a page first")
             return
         }
-        toast("Taking the whole page…")
+        toast("Taking the whole page… this takes a few seconds")
         bottomColumn.visibility = View.INVISIBLE
         PageTools.fullScreenshot(this, tab.web) { picture ->
             bottomColumn.visibility = View.VISIBLE

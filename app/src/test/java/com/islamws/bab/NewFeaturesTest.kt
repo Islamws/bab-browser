@@ -171,8 +171,8 @@ class NewFeaturesTest {
         assertEquals(1f, PageTools.flatShare(IntArray(100) { 0xFFFFFFFF.toInt() }))
         assertTrue(PageTools.flatShare(IntArray(100) { if (it % 3 == 0) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }) < 0.9f)
         // The next screen starts right under where the page really stopped.
-        assertEquals(1000, PageTools.nextStop(0, 1000, 5000, null))
-        assertEquals(1700, PageTools.nextStop(700, 1000, 5000, 0)) // a smooth scroll fell short
+        assertEquals(875, PageTools.nextStop(0, 1000, 5000, null))
+        assertEquals(1575, PageTools.nextStop(700, 1000, 5000, 0)) // a smooth scroll fell short
         assertEquals(null, PageTools.nextStop(4000, 1000, 5000, 3000)) // the bottom
         assertEquals(null, PageTools.nextStop(2000, 1000, 5000, 2000)) // it would not scroll on
     }
