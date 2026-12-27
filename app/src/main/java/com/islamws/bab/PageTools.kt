@@ -92,6 +92,46 @@ object PageTools {
     }
 
     /**
+     * True when a copied screen is still one flat colour below its top bar:
+     * the page has not drawn that part yet (a jump far down shows blank tiles
+     * for a moment on heavy pages), so it is copied again a little later.
+     */
+    fun looksUndrawn(bitmap: Bitmap): Boolean {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 4 || h < 4) return false
+        val pixels = IntArray(24 * 24)
+        var n = 0
+        for (gy in 0 until 24) for (gx in 0 until 24) {
+            val x = (w * (gx + 0.5f) / 24f).toInt()
+            val y = (h * (0.25f + 0.75f * (gy + 0.5f) / 24f)).toInt().coerceAtMost(h - 1)
+            pixels[n++] = bitmap.getPixel(x, y)
+        }
+        return flatShare(pixels) >= 0.985f
+    }
+
+    /** How much of the samples is the same colour as the commonest one, near enough. */
+    fun flatShare(pixels: IntArray): Float {
+        if (pixels.isEmpty()) return 0f
+        val counts = HashMap<Int, Int>()
+        for (p in pixels) {
+            val key = ((p shr 18) and 0x3F shl 12) or ((p shr 10) and 0x3F shl 6) or ((p shr 2) and 0x3F)
+            counts[key] = (counts[key] ?: 0) + 1
+        }
+        return (counts.values.maxOrNull() ?: 0).toFloat() / pixels.size
+    }
+
+    /** Hides the bars a page pins to the screen, so they show once, at the top. */
+    const val HIDE_PINNED =
+        "(function(){var all=document.querySelectorAll('body *');for(var i=0;i<all.length;i++){var e=all[i];" +
+            "var p=getComputedStyle(e).position;if((p=='fixed'||p=='sticky')&&e.offsetHeight<innerHeight*0.6){" +
+            "e.setAttribute('data-bab-hid',e.style.visibility||'-');e.style.visibility='hidden';}}})()"
+
+    const val SHOW_PINNED =
+        "(function(){var all=document.querySelectorAll('[data-bab-hid]');for(var i=0;i<all.length;i++){var e=all[i];" +
+            "var v=e.getAttribute('data-bab-hid');e.style.visibility=v=='-'?'':v;e.removeAttribute('data-bab-hid');}})()"
+
+    /**
      * Where to scroll next, from where the page really stopped: right under
      * the screen just taken, so nothing is skipped. Null when it is done: the
      * bottom is reached, or the page would not scroll any further.
@@ -144,6 +184,7 @@ object PageTools {
                 var covered = 0
                 var shots = 0
                 fun finish(ok: Boolean) {
+                    web.evaluateJavascript(SHOW_PINNED, null)
                     web.evaluateJavascript(
                         "(function(){var d=document.documentElement,b=document.body;" +
                             "d.style.scrollBehavior=window.__babSB||'';if(b)b.style.scrollBehavior=window.__babBSB||'';" +
@@ -180,27 +221,37 @@ object PageTools {
                             val at = IntArray(2)
                             web.getLocationInWindow(at)
                             val rect = Rect(at[0], at[1], at[0] + web.width, at[1] + web.height)
-                            try {
-                                PixelCopy.request(activity.window, rect, screen, { result ->
-                                    if (result != PixelCopy.SUCCESS) {
-                                        finish(false)
-                                        return@request
-                                    }
-                                    if (real < totalPx) {
-                                        canvas.save()
-                                        canvas.scale(shrink, shrink)
-                                        canvas.drawBitmap(screen, 0f, real.toFloat(), null)
-                                        canvas.restore()
-                                        covered = maxOf(covered, minOf(totalPx, real + web.height))
-                                    }
-                                    shots++
-                                    val next = nextStop(real, web.height, totalPx, lastReal)
-                                    if (next == null || shots >= MOST_SCREENS) finish(true)
-                                    else shoot(next, real)
-                                }, main)
-                            } catch (e: Throwable) {
-                                finish(false)
+                            fun copy(tries: Int) {
+                                try {
+                                    PixelCopy.request(activity.window, rect, screen, { result ->
+                                        if (result != PixelCopy.SUCCESS) {
+                                            finish(false)
+                                            return@request
+                                        }
+                                        // Not drawn yet: give the page more time, a few times.
+                                        if (tries < 6 && looksUndrawn(screen)) {
+                                            main.postDelayed({ copy(tries + 1) }, 350)
+                                            return@request
+                                        }
+                                        if (real < totalPx) {
+                                            canvas.save()
+                                            canvas.scale(shrink, shrink)
+                                            canvas.drawBitmap(screen, 0f, real.toFloat(), null)
+                                            canvas.restore()
+                                            covered = maxOf(covered, minOf(totalPx, real + web.height))
+                                        }
+                                        shots++
+                                        // The pinned bars were taken once with the top; not again.
+                                        if (shots == 1) web.evaluateJavascript(HIDE_PINNED, null)
+                                        val next = nextStop(real, web.height, totalPx, lastReal)
+                                        if (next == null || shots >= MOST_SCREENS) finish(true)
+                                        else shoot(next, real)
+                                    }, main)
+                                } catch (e: Throwable) {
+                                    finish(false)
+                                }
                             }
+                            copy(0)
                         }
                     }, 380)
                 }
