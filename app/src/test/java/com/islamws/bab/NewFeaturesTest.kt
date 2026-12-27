@@ -167,6 +167,11 @@ class NewFeaturesTest {
         assertTrue(PageTools.stops(1_000_000, 1000).size <= PageTools.MOST_SCREENS)
         assertEquals(1f, PageTools.shrinkFor(1080, 2000))
         assertTrue(PageTools.shrinkFor(1080, 60000) < 1f)
+        // The next screen starts right under where the page really stopped.
+        assertEquals(1000, PageTools.nextStop(0, 1000, 5000, null))
+        assertEquals(1700, PageTools.nextStop(700, 1000, 5000, 0)) // a smooth scroll fell short
+        assertEquals(null, PageTools.nextStop(4000, 1000, 5000, 3000)) // the bottom
+        assertEquals(null, PageTools.nextStop(2000, 1000, 5000, 2000)) // it would not scroll on
     }
 
     // ---- Listen ------------------------------------------------------

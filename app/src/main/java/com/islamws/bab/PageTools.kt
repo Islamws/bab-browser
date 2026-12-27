@@ -92,15 +92,32 @@ object PageTools {
     }
 
     /**
+     * Where to scroll next, from where the page really stopped: right under
+     * the screen just taken, so nothing is skipped. Null when it is done: the
+     * bottom is reached, or the page would not scroll any further.
+     */
+    fun nextStop(real: Int, view: Int, total: Int, lastReal: Int?): Int? {
+        if (real + view >= total) return null
+        if (lastReal != null && real <= lastReal) return null
+        return real + view
+    }
+
+    /**
      * Scrolls the page one screen at a time and copies what is on the screen,
      * the way a person would, then sews the screens into one tall picture.
      * Copying the screen catches video frames and anything the graphics card
      * drew, which drawing the WebView by hand misses.
+     *
+     * Each screen is placed where the page really is when it is copied, and
+     * the next one starts right under it, so a page that scrolls smoothly, or
+     * grows and shrinks as it loads, leaves no empty bands and no repeats.
      */
     fun fullScreenshot(activity: Activity, web: WebView, done: (Bitmap?) -> Unit) {
         val main = Handler(Looper.getMainLooper())
         web.evaluateJavascript(
             "(function(){var d=document.documentElement,b=document.body;" +
+                "window.__babSB=d.style.scrollBehavior;d.style.scrollBehavior='auto';" +
+                "if(b){window.__babBSB=b.style.scrollBehavior;b.style.scrollBehavior='auto';}" +
                 "return [Math.max(d.scrollHeight,b?b.scrollHeight:0),window.innerHeight,window.scrollY].join(',')})()"
         ) { answer ->
             try {
@@ -121,51 +138,73 @@ object PageTools {
                     Bitmap.Config.ARGB_8888
                 )
                 val canvas = Canvas(picture)
-                val places = stops(totalPx, web.height)
+                // Anything not covered shows as white, not see-through.
+                canvas.drawColor(android.graphics.Color.WHITE)
                 val screen = Bitmap.createBitmap(web.width, web.height, Bitmap.Config.ARGB_8888)
+                var covered = 0
+                var shots = 0
                 fun finish(ok: Boolean) {
-                    web.evaluateJavascript("window.scrollTo(0,$backTo)", null)
+                    web.evaluateJavascript(
+                        "(function(){var d=document.documentElement,b=document.body;" +
+                            "d.style.scrollBehavior=window.__babSB||'';if(b)b.style.scrollBehavior=window.__babBSB||'';" +
+                            "window.scrollTo(0,$backTo)})()", null
+                    )
                     screen.recycle()
-                    if (ok) done(picture) else {
+                    if (!ok) {
                         picture.recycle()
                         done(null)
-                    }
-                }
-                fun shoot(i: Int) {
-                    if (i >= places.size) {
-                        finish(true)
                         return
                     }
-                    val y = places[i]
-                    web.evaluateJavascript("window.scrollTo(0," + (y / pxPerCss) + ")", null)
+                    // A page that ended early is cut where the last screen ends.
+                    val h = (covered * shrink).toInt().coerceIn(1, picture.height)
+                    if (h < picture.height) {
+                        val cut = Bitmap.createBitmap(picture, 0, 0, picture.width, h)
+                        picture.recycle()
+                        done(cut)
+                    } else done(picture)
+                }
+                /** Reads where the page is until two reads agree: a smooth scroll has stopped. */
+                fun settled(tries: Int, last: Double?, then: (Double) -> Unit) {
+                    web.evaluateJavascript("window.scrollY") { raw ->
+                        val now = raw.toDoubleOrNull() ?: 0.0
+                        if ((last != null && kotlin.math.abs(now - last) < 1) || tries >= 8) then(now)
+                        else main.postDelayed({ settled(tries + 1, now, then) }, 90)
+                    }
+                }
+                fun shoot(target: Int, lastReal: Int?) {
+                    web.evaluateJavascript("window.scrollTo(0," + (target / pxPerCss) + ")", null)
                     // Pictures that load as they come into view get a moment.
                     main.postDelayed({
-                        val at = IntArray(2)
-                        web.getLocationInWindow(at)
-                        val rect = Rect(at[0], at[1], at[0] + web.width, at[1] + web.height)
-                        try {
-                            PixelCopy.request(activity.window, rect, screen, { result ->
-                                if (result != PixelCopy.SUCCESS) {
-                                    finish(false)
-                                    return@request
-                                }
-                                // Where the page really is: the last screen
-                                // stops at the bottom, not a whole screen on.
-                                web.evaluateJavascript("window.scrollY") { realCss ->
-                                    val real = ((realCss.toDoubleOrNull() ?: (y / pxPerCss)) * pxPerCss).toInt()
-                                    canvas.save()
-                                    canvas.scale(shrink, shrink)
-                                    canvas.drawBitmap(screen, 0f, real.toFloat(), null)
-                                    canvas.restore()
-                                    shoot(i + 1)
-                                }
-                            }, main)
-                        } catch (e: Throwable) {
-                            finish(false)
+                        settled(0, null) { realCss ->
+                            val real = (realCss * pxPerCss).toInt()
+                            val at = IntArray(2)
+                            web.getLocationInWindow(at)
+                            val rect = Rect(at[0], at[1], at[0] + web.width, at[1] + web.height)
+                            try {
+                                PixelCopy.request(activity.window, rect, screen, { result ->
+                                    if (result != PixelCopy.SUCCESS) {
+                                        finish(false)
+                                        return@request
+                                    }
+                                    if (real < totalPx) {
+                                        canvas.save()
+                                        canvas.scale(shrink, shrink)
+                                        canvas.drawBitmap(screen, 0f, real.toFloat(), null)
+                                        canvas.restore()
+                                        covered = maxOf(covered, minOf(totalPx, real + web.height))
+                                    }
+                                    shots++
+                                    val next = nextStop(real, web.height, totalPx, lastReal)
+                                    if (next == null || shots >= MOST_SCREENS) finish(true)
+                                    else shoot(next, real)
+                                }, main)
+                            } catch (e: Throwable) {
+                                finish(false)
+                            }
                         }
                     }, 380)
                 }
-                shoot(0)
+                shoot(0, null)
             } catch (e: Throwable) {
                 done(null)
             }
