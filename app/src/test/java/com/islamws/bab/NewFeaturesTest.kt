@@ -167,6 +167,9 @@ class NewFeaturesTest {
         assertTrue(PageTools.stops(1_000_000, 1000).size <= PageTools.MOST_SCREENS)
         assertEquals(1f, PageTools.shrinkFor(1080, 2000))
         assertTrue(PageTools.shrinkFor(1080, 60000) < 1f)
+        // A screen that is all one colour is not drawn yet; a busy one is.
+        assertEquals(1f, PageTools.flatShare(IntArray(100) { 0xFFFFFFFF.toInt() }))
+        assertTrue(PageTools.flatShare(IntArray(100) { if (it % 3 == 0) 0xFF000000.toInt() else 0xFFFFFFFF.toInt() }) < 0.9f)
         // The next screen starts right under where the page really stopped.
         assertEquals(1000, PageTools.nextStop(0, 1000, 5000, null))
         assertEquals(1700, PageTools.nextStop(700, 1000, 5000, 0)) // a smooth scroll fell short
