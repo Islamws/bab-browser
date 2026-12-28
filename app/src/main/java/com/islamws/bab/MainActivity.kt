@@ -531,6 +531,8 @@ class MainActivity : AppCompatActivity() {
                 isAppearanceLightNavigationBars = light
             }
             backdrop.refresh()
+            barColors = null to null
+            paintBars()
         } catch (e: Throwable) {
             CrashLog.record(this, "changing night mode on the bars", e)
         }
@@ -801,6 +803,8 @@ class MainActivity : AppCompatActivity() {
             val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
             navBottom = bars.bottom
             webContainer.setPadding(0, bars.top, 0, if (stripColor != null) stripHeight() else 0)
+            findViewById<View>(R.id.statusScrim)?.let { it.layoutParams = it.layoutParams.apply { height = bars.top } }
+            findViewById<View>(R.id.navScrim)?.let { it.layoutParams = it.layoutParams.apply { height = bars.bottom } }
             pullRefresh.setProgressViewOffset(false, bars.top - dp(40), bars.top + dp(36))
             bottomColumn.setPadding(dp(10), 0, dp(10), bars.bottom + dp(10))
             insets
@@ -818,7 +822,51 @@ class MainActivity : AppCompatActivity() {
         strip.postDelayed(stripCheck, delay)
     }
 
+    /**
+     * The status bar and the navigation bar in the page's colours at its top
+     * and bottom edges, with icons that read on them. Bab's own pages and
+     * night mode keep the bars as they were.
+     */
+    private fun paintBars() {
+        val tab = currentTab()
+        val url = tab?.address()
+        val site = url != null && (url.startsWith("http://") || url.startsWith("https://"))
+        if (tab == null || !site || Prefs.nightMode) {
+            setBars(null, null)
+            return
+        }
+        val web = tab.web
+        try {
+            web.evaluateJavascript(PageBars.JS) { result ->
+                if (web !== currentTab()?.web) return@evaluateJavascript
+                val (top, bottom) = PageBars.parse(unwrapJsString(result))
+                setBars(top, bottom)
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "reading the page's colours for the bars", e)
+        }
+    }
+
+    private var barColors: Pair<Int?, Int?> = null to null
+
+    private fun setBars(top: Int?, bottom: Int?) {
+        if (barColors == (top to bottom)) return
+        barColors = top to bottom
+        try {
+            findViewById<View>(R.id.statusScrim)?.setBackgroundColor(top ?: Color.TRANSPARENT)
+            findViewById<View>(R.id.navScrim)?.setBackgroundColor(bottom ?: Color.TRANSPARENT)
+            val night = Prefs.nightMode
+            WindowInsetsControllerCompat(window, window.decorView).apply {
+                isAppearanceLightStatusBars = if (top != null) PageBars.isLight(top) else !night
+                isAppearanceLightNavigationBars = if (bottom != null) PageBars.isLight(bottom) else !night
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "colouring the bars", e)
+        }
+    }
+
     private fun checkBottomBar() {
+        paintBars()
         val web = currentTab()?.web ?: return
         try {
             web.evaluateJavascript(BottomStrip.JS) { result ->
