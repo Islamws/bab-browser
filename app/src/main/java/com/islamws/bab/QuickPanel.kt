@@ -62,6 +62,9 @@ object QuickPanel {
     const val SITE_TEXT = "site_text"
     const val VOICE = "voice"
 
+    /** Finds what is downloadable on the page and queues several at once. */
+    const val GRAB_MEDIA = "grab_media"
+
     /** The text size Settings offers, in percent, from one end to the other. */
     const val TEXT_MIN = 50
     const val TEXT_MAX = 200
@@ -124,7 +127,8 @@ object QuickPanel {
         Item(SCREENSHOT, "Screenshot", R.drawable.ic_screenshot, false),
         Item(LISTEN, if (state.listening) "Stop reading" else "Listen", R.drawable.ic_speaker, state.listening),
         Item(SITE_TEXT, "Text here", R.drawable.ic_text_size, state.siteText),
-        Item(VOICE, "Voice search", R.drawable.ic_mic, false)
+        Item(VOICE, "Voice search", R.drawable.ic_mic, false),
+        Item(GRAB_MEDIA, "Grab media", R.drawable.ic_download, false)
     )
 
     /**

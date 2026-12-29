@@ -1933,6 +1933,16 @@ class MainActivity : AppCompatActivity() {
             QuickPanel.BOOKMARKS -> openLibrary(LibraryActivity.MODE_BOOKMARKS)
             QuickPanel.HISTORY -> openLibrary(LibraryActivity.MODE_HISTORY)
             QuickPanel.DOWNLOADS -> startActivity(Intent(this, DownloadsActivity::class.java))
+            QuickPanel.GRAB_MEDIA -> {
+                // The page's own cookies go with the download, because half the
+                // media on the web is only served to the session that saw it.
+                val cookie = try {
+                    android.webkit.CookieManager.getInstance().getCookie(url)
+                } catch (_: Throwable) {
+                    null
+                }
+                MediaGrabber.open(this, tab.web, url, agentFor(url), cookie) { said -> toast(said) }
+            }
             QuickPanel.PASSWORDS -> openSettingsSection("passwords")
             // Edit is for the panel itself: which tiles show and in what order.
             // The address is edited by tapping the bar, as before.
