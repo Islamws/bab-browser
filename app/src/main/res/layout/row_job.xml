@@ -58,6 +58,14 @@
             android:layout_marginTop="7dp"
             android:max="100"
             android:progressTint="@color/accent" />
+
+        <LinearLayout
+            android:id="@+id/rowPieces"
+            android:layout_width="match_parent"
+            android:layout_height="6dp"
+            android:layout_marginTop="5dp"
+            android:orientation="horizontal"
+            android:visibility="gone" />
     </LinearLayout>
 
     <LinearLayout

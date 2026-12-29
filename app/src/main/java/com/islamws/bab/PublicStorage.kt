@@ -25,8 +25,8 @@ object PublicStorage {
     fun where(): String = "Downloads/" + FOLDER
 
     /** Where this file will land, in words, before it is written. */
-    fun whereFor(name: String, mime: String?, url: String? = null): String =
-        "Downloads/" + FOLDER + "/" + Folders.folder(name, mime, url)
+    fun whereFor(name: String, mime: String?, url: String? = null, category: String? = null): String =
+        "Downloads/" + FOLDER + "/" + (Folders.valid(category) ?: Folders.folder(name, mime, url))
 
     /** Where a file goes now: the folder he picked, or Downloads/Bab. */
     fun whereNow(context: Context): String {
@@ -48,15 +48,17 @@ object PublicStorage {
         source: File,
         name: String,
         mime: String?,
-        url: String? = null
+        url: String? = null,
+        category: String? = null
     ): String? {
         val type = mime ?: guessMime(name)
         // One folder per type, decided in one place: a file never lands in two
-        // places or in none, and nothing already on disk is moved.
-        val folder = Folders.folder(name, type, url)
+        // places or in none, and nothing already on disk is moved. A category
+        // he picked on the download card wins over the automatic one.
+        val folder = Folders.valid(category) ?: Folders.folder(name, type, url)
         val chosen = Prefs.saveFolder
         if (chosen.isNotEmpty()) {
-            val saved = saveIntoChosenFolder(context, source, name, type, chosen)
+            val saved = saveIntoChosenFolder(context, source, name, type, chosen, folder)
             if (saved != null) return saved
             // Fall through to the default folder rather than lose the file.
         }
@@ -194,14 +196,27 @@ object PublicStorage {
         source: File,
         name: String,
         type: String,
-        tree: String
+        tree: String,
+        folder: String? = null
     ): String? {
         return try {
             val treeUri = android.net.Uri.parse(tree)
-            val parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(
+            var parent = android.provider.DocumentsContract.buildDocumentUriUsingTree(
                 treeUri,
                 android.provider.DocumentsContract.getTreeDocumentId(treeUri)
             )
+            // The category folder inside the folder he picked, when he picked
+            // a category; if it cannot be made, the root still takes the file.
+            if (!folder.isNullOrBlank()) {
+                try {
+                    android.provider.DocumentsContract.createDocument(
+                        context.contentResolver, parent,
+                        android.provider.DocumentsContract.Document.MIME_TYPE_DIR, folder
+                    )?.let { parent = it }
+                } catch (ignored: Throwable) {
+                    // The picked folder itself is still a home.
+                }
+            }
             val document = android.provider.DocumentsContract.createDocument(
                 context.contentResolver,
                 parent,

@@ -1269,6 +1269,20 @@ class DownloadsActivity : AppCompatActivity() {
             if (!done) {
                 sheet.rowIcon("Start it later", null, R.drawable.ic_history) { scheduleSheet(job) }
             }
+            if (job.status == Jobs.QUEUED || job.status == Jobs.PAUSED) {
+                sheet.rowIcon("Download this first", "Ahead of everything else waiting", R.drawable.ic_play) {
+                    db?.setJobPriorityFirst(job.id)
+                    toast("This one goes first")
+                    reload()
+                }
+            }
+            if (done) {
+                sheet.rowIcon(
+                    "SHA-256 fingerprint",
+                    job.sha256?.take(16)?.plus("…") ?: "Tap to work it out",
+                    R.drawable.ic_file
+                ) { showFingerprint(job) }
+            }
             sheet.rowIcon("What Bab sent", "The address, the answer and its reason", R.drawable.ic_globe) {
                 showRequest(job)
             }
@@ -1296,6 +1310,44 @@ class DownloadsActivity : AppCompatActivity() {
         } catch (e: Throwable) {
             fail(e, "opening a download's menu")
         }
+    }
+
+    /**
+     * The finished file's SHA-256, to copy and compare with what a site
+     * publishes. New downloads carry it from completion; an older file is
+     * read once here, off the main thread, and remembered.
+     */
+    private fun showFingerprint(job: Job) {
+        val known = job.sha256
+        if (!known.isNullOrBlank()) {
+            val sheet = Panel.sheet(this).title("SHA-256 fingerprint")
+            sheet.row(known, sub = "Tap to copy") { copy(known) }
+            sheet.show()
+            return
+        }
+        toast("Working out the fingerprint…")
+        Thread {
+            val hash = try {
+                val target = job.target
+                when {
+                    target == null -> null
+                    target.startsWith("content://") ->
+                        contentResolver.openInputStream(Uri.parse(target))?.let { Fingerprint.sha256(it) }
+                    else -> Fingerprint.sha256(File(target))
+                }
+            } catch (e: Throwable) {
+                null
+            }
+            runOnUiThread {
+                if (hash == null) {
+                    toast("Bab could not read the file to fingerprint it")
+                } else {
+                    db?.setJobSha256(job.id, hash)
+                    showFingerprint(job.copy(sha256 = hash))
+                    reload()
+                }
+            }
+        }.start()
     }
 
     /** The full place the file went, with a copy button for when he needs it elsewhere. */
@@ -1429,6 +1481,38 @@ class DownloadsActivity : AppCompatActivity() {
 
     private fun dp(value: Int): Int = (value * resources.displayMetrics.density).toInt()
 
+    /**
+     * The piece map under the bar: one segment per connection's piece, as
+     * wide as its share of the file and as bright as it is done.
+     */
+    private fun drawPieceMap(row: View, job: Job) {
+        val map = row.findViewById<LinearLayout>(R.id.rowPieces) ?: return
+        val parts = if (job.status == Jobs.DONE || job.total <= 0) emptyList()
+            else db?.parts(job.id) ?: emptyList()
+        val segments = PieceMap.segments(parts, job.total)
+        if (segments.size < 2) {
+            map.visibility = View.GONE
+            map.removeAllViews()
+            return
+        }
+        map.visibility = View.VISIBLE
+        map.removeAllViews()
+        val accent = getColor(R.color.accent)
+        val track = getColor(R.color.text_secondary)
+        segments.forEachIndexed { index, segment ->
+            val cell = View(this)
+            val alpha = (40 + (segment.fraction * 215).toInt()).coerceIn(40, 255)
+            cell.setBackgroundColor(
+                androidx.core.graphics.ColorUtils.setAlphaComponent(
+                    if (segment.fraction > 0f) accent else track, alpha
+                )
+            )
+            val params = LinearLayout.LayoutParams(0, dp(6), segment.weight)
+            if (index < segments.size - 1) params.marginEnd = dp(1)
+            map.addView(cell, params)
+        }
+    }
+
     private inner class JobAdapter(val rows: ArrayList<Job>) : BaseAdapter() {
 
         fun setRows(newRows: List<Job>) {
@@ -1513,6 +1597,7 @@ class DownloadsActivity : AppCompatActivity() {
                         bar.progress = if (job.total > 0) ((job.done * 100) / job.total).toInt() else 0
                     }
                 }
+                drawPieceMap(row, job)
             } catch (e: Throwable) {
                 CrashLog.record(this@DownloadsActivity, "drawing a download row", e)
             }

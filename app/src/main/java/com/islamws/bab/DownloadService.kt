@@ -68,7 +68,10 @@ class DownloadService : Service() {
             agent: String? = null,
             cookie: String? = null,
             pageAgent: String? = null,
-            remux: String? = null
+            remux: String? = null,
+            category: String? = null,
+            wifiOnly: Boolean = false,
+            scheduleAt: Long = 0L
         ): String? {
             var id = -1L
             try {
@@ -77,10 +80,24 @@ class DownloadService : Service() {
                 // The name on disk is decided here, once, so a queued job can
                 // never carry an encoded name or a missing ending into the file.
                 val disk = Urls.diskName(name, url, mime)
-                id = db.addJob(url, disk, mime, size, referer, agent, cookie, pageAgent, remux)
+                id = db.addJob(url, disk, mime, size, referer, agent, cookie, pageAgent, remux, category, wifiOnly)
             } catch (e: Throwable) {
                 CrashLog.record(ctx, "recording the download", e)
                 return "Bab could not record the download: " + (e.message ?: e.javaClass.simpleName)
+            }
+            // "Download later" from the card: the row waits, paused, and the
+            // same alarm that serves scheduled downloads starts it.
+            if (scheduleAt > System.currentTimeMillis()) {
+                return try {
+                    val db = Db.get(ctx)
+                    db.setJobStatus(id, Jobs.PAUSED)
+                    Schedules.put(ctx, Schedules.Item(scheduleAt, Schedules.KIND_JOB, id, name))
+                    Scheduler.reschedule(ctx)
+                    null
+                } catch (e: Throwable) {
+                    CrashLog.record(ctx, "scheduling the download", e)
+                    "Bab could not schedule the download: " + (e.message ?: e.javaClass.simpleName)
+                }
             }
             return try {
                 val intent = Intent(ctx, DownloadService::class.java)
@@ -201,8 +218,20 @@ class DownloadService : Service() {
     private fun cancelled(id: Long): Boolean = cancelledJobs.contains(id)
 
     /** How many connections the running job settled on, for the list to show. */
-    private fun connectionsFor(jobId: Long, total: Long): Int =
-        Pieces.connectionsFor(Prefs.connections, total)
+    private fun connectionsFor(job: Job, total: Long): Int =
+        ServerMemory.capFor(
+            Prefs.serverCaps, Urls.host(job.url),
+            Pieces.connectionsFor(Prefs.connections, total)
+        )
+
+    /** A host throttled a crowd: remember it, so the next file starts gentler. */
+    private fun rememberThrottle(job: Job, connections: Int) {
+        try {
+            Prefs.serverCaps = ServerMemory.afterRefusal(Prefs.serverCaps, Urls.host(job.url), connections)
+        } catch (e: Throwable) {
+            // Forgetting is only a slower lesson next time.
+        }
+    }
 
     /** Set when a stream's sound could not be joined to its picture. */
     private val soundlessThread = ThreadLocal<Boolean>()
@@ -453,7 +482,7 @@ class DownloadService : Service() {
      * One job, taken by one thread only. Reading the next queued job and marking
      * it running happen together, so two threads cannot take the same file.
      */
-    private fun claim(): Job? = DownloadQueue.claim(db)
+    private fun claim(): Job? = DownloadQueue.claim(db, Wifi.onWifi(this))
 
     /**
      * Wi-Fi only: a download waits rather than starting on mobile data, and the
@@ -477,9 +506,9 @@ class DownloadService : Service() {
             val manager = getSystemService(android.net.ConnectivityManager::class.java) ?: return
             manager.registerDefaultNetworkCallback(object : android.net.ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: android.net.Network) {
-                    if (!Prefs.wifiOnly || Wifi.onWifi(this@DownloadService)) {
-                        ensureRunning()
-                    }
+                    // Wi-Fi back: the general gate and any per-file Wi-Fi
+                    // files can go now.
+                    ensureRunning()
                 }
 
                 override fun onCapabilitiesChanged(
@@ -498,7 +527,11 @@ class DownloadService : Service() {
 
     /** Whether a job is still waiting for a thread. */
     private fun waiting(): Boolean = try {
-        db.hasQueued()
+        // Only a job that could actually be claimed counts: a Wi-Fi-only
+        // file on mobile data waits for the network callback, not a thread.
+        val onWifi = Wifi.onWifi(this)
+        if (Prefs.wifiOnly && !onWifi) false
+        else db.jobs().any { it.status == Jobs.QUEUED && (onWifi || !it.wifiOnly) }
     } catch (e: Throwable) {
         false
     }
@@ -594,6 +627,7 @@ class DownloadService : Service() {
             // Measured before the file is handed on: saving it takes the file
             // away, and a row that reads its length afterwards reads zero.
             val finished = sound.length()
+            Fingerprint.sha256(sound)?.let { db.setJobSha256(job.id, it) }
             db.setJobNameMime(job.id, name, "audio/mp4")
             val uri = publish(job.copy(name = name, mime = "audio/mp4"), sound)
             db.setJobTarget(job.id, uri)
@@ -619,6 +653,7 @@ class DownloadService : Service() {
         // and a row that reads its length afterwards reads zero, which is how a
         // finished download came to say "0% | Completed".
         val finished = temp.length()
+        Fingerprint.sha256(temp)?.let { db.setJobSha256(job.id, it) }
         val uri = publish(saved, temp)
         db.setJobTarget(job.id, uri)
         db.setJobProgress(job.id, finished, finished)
@@ -682,7 +717,7 @@ class DownloadService : Service() {
         // One connection to begin with, whatever he allows: a host that refuses
         // a crowd serves one browser, and a working slow download beats a fast
         // refused one. More connections join only after a range has arrived.
-        val wanted = connectionsFor(job.id, total)
+        val wanted = connectionsFor(job, total)
         connections[job.id] = 1
         val stored = db.parts(job.id).map { Piece(it.idx, it.start, it.end, it.done) }
         val pieces = ArrayList<Piece>()
@@ -704,6 +739,10 @@ class DownloadService : Service() {
         val outstanding = AtomicInteger(pieces.size)
         val nextIndex = AtomicInteger((pieces.maxOfOrNull { it.idx } ?: 0) + 1)
         val splits = AtomicInteger(0)
+        val steals = AtomicInteger(0)
+        // Pieces a worker is fetching right now: the ones an idle worker may
+        // steal the second half of.
+        val active = java.util.Collections.synchronizedSet(HashSet<Piece>())
         val refusals = AtomicInteger(0)
         val expanded = java.util.concurrent.atomic.AtomicBoolean(pieces.size > 1)
         val stopAll = java.util.concurrent.atomic.AtomicBoolean(false)
@@ -726,8 +765,28 @@ class DownloadService : Service() {
                         var piece = queue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS)
                         if (piece == null) {
                             if (outstanding.get() <= 0) break
-                            continue
+                            // Nothing queued but work remains: this connection
+                            // is idle while another crawls. Steal the second
+                            // half of the largest piece still being fetched,
+                            // the way a desktop manager keeps every connection
+                            // busy to the end. Only once ranges are proven.
+                            if (expanded.get() && steals.get() < Pieces.MAX_STEALS) {
+                                val stolen = synchronized(lock) {
+                                    val victim = Pieces.largestStealable(active.toList())
+                                    val tail = victim?.let {
+                                        Pieces.steal(it, nextIndex.getAndIncrement())
+                                    }
+                                    if (tail != null) {
+                                        steals.incrementAndGet()
+                                        all.add(tail)
+                                        outstanding.incrementAndGet()
+                                    }
+                                    tail
+                                }
+                                if (stolen != null) piece = stolen else continue
+                            } else continue
                         }
+                        active.add(piece)
                         var idle = 0
                         while (!piece.finished && !paused(job.id) && !cancelled(job.id) && !stopAll.get()) {
                             val from = piece.from
@@ -739,7 +798,8 @@ class DownloadService : Service() {
                                 track(job.id, connection)
                                 connection.connect()
                                 val code = connection.responseCode
-                                if (code == 429) {
+                                if (code == 429 || code == 503) {
+                                    rememberThrottle(job, connections[job.id] ?: wanted)
                                     val wait = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 3L
                                     throw ThrottledException(wait.coerceIn(1L, 30L))
                                 }
@@ -783,12 +843,22 @@ class DownloadService : Service() {
                                         val read = input.read(buffer)
                                         if (read <= 0) break
                                         SpeedLimit.account(read)
-                                        synchronized(lock) {
-                                            file.seek(piece.from)
-                                            file.write(buffer, 0, read)
+                                        // A thief may have shortened this piece
+                                        // while the read was in flight: never
+                                        // write past its new end, or the tail
+                                        // would be counted twice.
+                                        val written = synchronized(lock) {
+                                            val room = piece.remaining
+                                            val count = minOf(read.toLong(), room).toInt()
+                                            if (count > 0) {
+                                                file.seek(piece.from)
+                                                file.write(buffer, 0, count)
+                                            }
+                                            count
                                         }
-                                        piece.done += read
-                                        done.addAndGet(read.toLong())
+                                        piece.done += written
+                                        done.addAndGet(written.toLong())
+                                        if (written < read) break
                                         activity.set(System.currentTimeMillis())
                                         if (!expanded.get() && wanted > 1 &&
                                             piece.done >= minOf(Pieces.firstSlice(total), piece.length)
@@ -803,6 +873,8 @@ class DownloadService : Service() {
                                                 if (cut != null) {
                                                     val old = piece
                                                     piece = cut.first
+                                                    active.remove(old)
+                                                    active.add(piece)
                                                     all.remove(old)
                                                     all.add(piece)
                                                     cut.second.forEach {
@@ -877,6 +949,8 @@ class DownloadService : Service() {
                                 if (cut != null) {
                                     val old = piece
                                     piece = cut.first
+                                    active.remove(old)
+                                    active.add(piece)
                                     all.remove(old)
                                     all.add(piece)
                                     all.add(cut.second)
@@ -899,6 +973,7 @@ class DownloadService : Service() {
                                 break
                             }
                         }
+                        active.remove(piece)
                         outstanding.decrementAndGet()
                     }
                 } catch (e: Throwable) {
@@ -1640,7 +1715,7 @@ class DownloadService : Service() {
      */
     private fun publish(job: Job, temp: File): String? {
         val mime = job.mime ?: LinkSniffer.mimeFor(job.url)
-        val published = PublicStorage.save(this, temp, job.name, mime, job.url)
+        val published = PublicStorage.save(this, temp, job.name, mime, job.url, job.category)
         if (published != null) return published
         return temp.absolutePath
     }
@@ -1774,7 +1849,7 @@ class DownloadService : Service() {
         val text = if (failed) {
             job.error?.takeIf { it.isNotBlank() } ?: "The download did not finish"
         } else {
-            "Saved to " + PublicStorage.whereFor(job.name, job.mime, job.url)
+            "Saved to " + PublicStorage.whereFor(job.name, job.mime, job.url, job.category)
         }
         val notification = NotificationCompat.Builder(this, DONE_CHANNEL)
             .setSmallIcon(R.drawable.ic_stat_download)

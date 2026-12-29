@@ -10,6 +10,8 @@ import android.util.TypedValue
 import android.view.Gravity
 import android.view.ViewGroup
 import android.view.Window
+import android.widget.CheckBox
+import android.widget.EditText
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -22,6 +24,14 @@ import android.widget.TextView
  */
 object DownloadPrompt {
 
+    /** What he chose on the card beyond yes: name, category, Wi-Fi, when. */
+    class Choices(
+        val name: String,
+        val category: String?,
+        val wifiOnly: Boolean,
+        val scheduleAt: Long
+    )
+
     fun ask(
         activity: Activity,
         name: String,
@@ -30,6 +40,10 @@ object DownloadPrompt {
         primaryLabel: String = "Download",
         warning: String? = null,
         onCopy: (() -> Unit)? = null,
+        editableName: String? = null,
+        category: String? = null,
+        duplicate: String? = null,
+        onChoices: ((Choices) -> Unit)? = null,
         onPrimary: () -> Unit
     ): Dialog? {
         try {
@@ -126,6 +140,91 @@ object DownloadPrompt {
                 card.addView(warningView, warningParams)
             }
 
+            // A file he already has says so plainly, above the choices, so a
+            // second copy is a decision and never an accident.
+            if (!duplicate.isNullOrBlank()) {
+                val duplicateView = TextView(activity)
+                duplicateView.text = duplicate
+                duplicateView.setTextColor(colour(R.color.warning))
+                duplicateView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                duplicateView.setTypeface(duplicateView.typeface, Typeface.BOLD)
+                val duplicateParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                duplicateParams.topMargin = dp(12)
+                card.addView(duplicateView, duplicateParams)
+            }
+
+            // The richer card: rename it, choose its category folder, keep it
+            // to Wi-Fi, or start it later - the choices a desktop manager's
+            // dialog offers, over capabilities Bab already has.
+            var nameField: EditText? = null
+            var wifiBox: CheckBox? = null
+            var chosenCategory = Folders.valid(category)
+            var laterIndex = 0
+            val laterLabels = listOf("Start now", "In 15 minutes", "In an hour", "Tomorrow morning at 7")
+            if (onChoices != null) {
+                if (editableName != null) {
+                    val field = EditText(activity)
+                    field.setText(editableName)
+                    field.setSingleLine(true)
+                    field.textDirection = android.view.View.TEXT_DIRECTION_LTR
+                    field.setTextColor(colour(R.color.text_primary))
+                    field.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+                    field.contentDescription = "File name"
+                    val fieldParams = LinearLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.WRAP_CONTENT
+                    )
+                    fieldParams.topMargin = dp(12)
+                    card.addView(field, fieldParams)
+                    nameField = field
+                }
+                val optionsRow = LinearLayout(activity)
+                optionsRow.orientation = LinearLayout.HORIZONTAL
+                optionsRow.gravity = Gravity.CENTER_VERTICAL
+                val optionsParams = LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                optionsParams.topMargin = dp(10)
+                val categoryButton = button(
+                    activity, chosenCategory ?: "Category",
+                    R.drawable.bg_button_light, colour(R.color.text_primary), false
+                )
+                categoryButton.setPadding(dp(10), dp(8), dp(10), dp(8))
+                categoryButton.setOnClickListener {
+                    val all = Folders.all
+                    val next = (all.indexOf(chosenCategory) + 1) % all.size
+                    chosenCategory = all[next]
+                    categoryButton.text = Lang.t(chosenCategory ?: "Category")
+                }
+                optionsRow.addView(
+                    categoryButton,
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                )
+                val laterButton = button(
+                    activity, laterLabels[0],
+                    R.drawable.bg_button_light, colour(R.color.text_primary), false
+                )
+                laterButton.setPadding(dp(10), dp(8), dp(10), dp(8))
+                laterButton.setOnClickListener {
+                    laterIndex = (laterIndex + 1) % laterLabels.size
+                    laterButton.text = Lang.t(laterLabels[laterIndex])
+                }
+                val laterParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                laterParams.marginStart = dp(8)
+                optionsRow.addView(laterButton, laterParams)
+                card.addView(optionsRow, optionsParams)
+                val box = CheckBox(activity)
+                box.text = "Wi-Fi only for this file"
+                box.setTextColor(colour(R.color.text_primary))
+                box.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+                card.addView(box)
+                wifiBox = box
+            }
+
             val buttons = LinearLayout(activity)
             buttons.orientation = LinearLayout.HORIZONTAL
             val buttonsParams = LinearLayout.LayoutParams(
@@ -139,7 +238,33 @@ object DownloadPrompt {
             val download = button(activity, primaryLabel, R.drawable.bg_button_filled, colour(R.color.on_accent), true)
             download.setOnClickListener {
                 dialog.dismiss()
-                onPrimary()
+                if (onChoices != null) {
+                    val now = System.currentTimeMillis()
+                    val at = when (laterIndex) {
+                        1 -> now + 15 * 60_000L
+                        2 -> now + 60 * 60_000L
+                        3 -> {
+                            val calendar = java.util.Calendar.getInstance()
+                            calendar.add(java.util.Calendar.DAY_OF_YEAR, 1)
+                            calendar.set(java.util.Calendar.HOUR_OF_DAY, 7)
+                            calendar.set(java.util.Calendar.MINUTE, 0)
+                            calendar.set(java.util.Calendar.SECOND, 0)
+                            calendar.set(java.util.Calendar.MILLISECOND, 0)
+                            calendar.timeInMillis
+                        }
+                        else -> 0L
+                    }
+                    onChoices(
+                        Choices(
+                            name = nameField?.text?.toString()?.trim().orEmpty(),
+                            category = chosenCategory,
+                            wifiOnly = wifiBox?.isChecked == true,
+                            scheduleAt = at
+                        )
+                    )
+                } else {
+                    onPrimary()
+                }
             }
             val left = LinearLayout.LayoutParams(0, dp(48), 1f)
             left.marginEnd = dp(5)

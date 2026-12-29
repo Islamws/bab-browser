@@ -9,6 +9,17 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Download manager, IDM-inspired phase 1.** Dynamic work-stealing: an
+  idle connection steals half of the largest piece still being fetched, so
+  no worker sits finished while another crawls (`Pieces.steal`). A host
+  that answers 429/503 to a crowd is remembered and started with fewer
+  connections next time (`ServerMemory.kt`). The download card now offers
+  rename, category folder, Wi-Fi-only for that file, and start later, and
+  calls out a file he already has before saving a second copy. Queued
+  downloads can be told "download this first", each row shows a piece map
+  of its connections, and a finished file's details show its SHA-256
+  fingerprint, copyable (`Fingerprint.kt`).
+
 - **Passkeys.** Where the engine supports WebAuthn, a site can sign him in
   with a passkey through Android's credential manager, answered for the
   site's own origin (`WebEngine.kt`, `CREDENTIAL_MANAGER_SET_ORIGIN`).

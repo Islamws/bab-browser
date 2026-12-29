@@ -63,7 +63,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
             "CREATE TABLE IF NOT EXISTS jobs (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, " +
                 "name TEXT NOT NULL, mime TEXT, total INTEGER NOT NULL DEFAULT 0, done INTEGER NOT NULL DEFAULT 0, " +
                 "status TEXT NOT NULL, error TEXT, target TEXT, created INTEGER NOT NULL, updated INTEGER NOT NULL, " +
-                "referer TEXT, agent TEXT, cookie TEXT, sent_url TEXT, status_code INTEGER, body_snippet TEXT, req_headers TEXT, page_agent TEXT, mint TEXT, remux TEXT)"
+                "referer TEXT, agent TEXT, cookie TEXT, sent_url TEXT, status_code INTEGER, body_snippet TEXT, req_headers TEXT, page_agent TEXT, mint TEXT, remux TEXT, priority INTEGER, category TEXT, wifi_only INTEGER, sha256 TEXT)"
         )
         // A database made before these columns existed gets them added here.
         listOf(
@@ -76,7 +76,11 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
             "req_headers" to "TEXT",
             "page_agent" to "TEXT",
             "mint" to "TEXT",
-            "remux" to "TEXT"
+            "remux" to "TEXT",
+            "priority" to "INTEGER",
+            "category" to "TEXT",
+            "wifi_only" to "INTEGER",
+            "sha256" to "TEXT"
         ).forEach { (name, type) ->
             try {
                 db.execSQL("ALTER TABLE jobs ADD COLUMN " + name + " " + type)
@@ -480,7 +484,9 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         agent: String? = null,
         cookie: String? = null,
         pageAgent: String? = null,
-        remux: String? = null
+        remux: String? = null,
+        category: String? = null,
+        wifiOnly: Boolean = false
     ): Long {
         val now = System.currentTimeMillis()
         ensureJobTables()
@@ -497,6 +503,9 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
             again.put("page_agent", pageAgent)
             again.put("remux", remux)
             again.put("cookie", cookie)
+            again.put("category", Folders.valid(category))
+            again.put("wifi_only", if (wifiOnly) 1 else 0)
+            again.put("sha256", null as String?)
             again.put("total", total)
             again.put("done", 0)
             again.put("status", Jobs.QUEUED)
@@ -520,6 +529,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         cv.put("cookie", cookie)
         cv.put("page_agent", pageAgent)
         cv.put("remux", remux)
+        cv.put("category", Folders.valid(category))
+        cv.put("wifi_only", if (wifiOnly) 1 else 0)
         cv.put("total", total)
         cv.put("done", 0)
         cv.put("status", Jobs.QUEUED)
@@ -546,7 +557,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
             readableDatabase.rawQuery(
                 "SELECT id, url, name, mime, total, done, status, error, target, created, " +
                     "referer, agent, cookie, sent_url, status_code, body_snippet, req_headers, page_agent, mint, remux, " +
-                    "updated FROM jobs " +
+                    "updated, priority, category, wifi_only, sha256 FROM jobs " +
                     "ORDER BY CASE status WHEN 'running' THEN 0 WHEN 'queued' THEN 1 WHEN 'paused' THEN 2 ELSE 3 END, created DESC",
                 null
             ).use { c ->
@@ -558,7 +569,8 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
                             c.getString(7), c.getString(8), c.getLong(9),
                             c.getString(10), c.getString(11), c.getString(12),
                             c.getString(13), c.getInt(14), c.getString(15), c.getString(16), c.getString(17), c.getString(18),
-                            c.getString(19), c.getLong(20)
+                            c.getString(19), c.getLong(20),
+                            c.getLong(21), c.getString(22), c.getInt(23) != 0, c.getString(24)
                         )
                     )
                 }
@@ -627,7 +639,31 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         false
     }
 
-    fun nextQueued(): Job? = jobs().firstOrNull { it.status == Jobs.QUEUED }
+    fun nextQueued(onWifi: Boolean = true): Job? = DownloadQueue.next(jobs(), onWifi)
+
+    /** "Download this first": ahead of every other queued file. */
+    fun setJobPriorityFirst(id: Long) {
+        try {
+            val top = jobs().maxOfOrNull { it.priority } ?: 0L
+            val cv = ContentValues()
+            cv.put("priority", top + 1)
+            cv.put("updated", System.currentTimeMillis())
+            writableDatabase.update("jobs", cv, "id = ?", arrayOf(id.toString()))
+        } catch (e: Exception) {
+            // The queue keeps its old order.
+        }
+    }
+
+    /** The finished file's SHA-256, for its details. */
+    fun setJobSha256(id: Long, sha256: String?) {
+        try {
+            val cv = ContentValues()
+            cv.put("sha256", sha256)
+            writableDatabase.update("jobs", cv, "id = ?", arrayOf(id.toString()))
+        } catch (e: Exception) {
+            // The details sheet can work it out again on demand.
+        }
+    }
 
     /** The name and type a finished job is saved under. */
     fun setJobNameMime(id: Long, name: String, mime: String?) {
