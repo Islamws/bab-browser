@@ -9,6 +9,16 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Download manager, IDM-inspired phase 2.** Add link reads a numbered
+  pattern (`pic[01-20].jpg` is twenty links, brackets multiply) and takes a
+  text file of links. The queue can be told to stop at a time, as well as to
+  start. A finished file's fingerprint can be compared with the one the site
+  publishes (MD5, SHA-1 or SHA-256, read from its length). A download can have
+  a speed ceiling of its own. Site logins (Settings › Downloads) send a saved
+  user name and password to that one server, over https only, sealed with the
+  keystore key. Settings › Downloads exports every download's link as a text
+  file, one a line.
+
 - **Download manager, IDM-inspired phase 1.** Dynamic work-stealing: an
   idle connection steals half of the largest piece still being fetched, so
   no worker sits finished while another crawls (`Pieces.steal`). A host

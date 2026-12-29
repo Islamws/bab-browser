@@ -19,8 +19,7 @@ object PasteLinks {
         val links = ArrayList<String>()
         var duplicates = 0
         var rejected = 0
-        text.split('\n', '\r', ' ', '\t').forEach { piece ->
-            val raw = piece.trim().trim(',', ';', '"', '\'', '<', '>')
+        text.split('\n', '\r', ' ', '\t').flatMap { expand(it.trim().trim(',', ';', '"', '\'', '<', '>')) }.forEach { raw ->
             if (raw.isEmpty()) return@forEach
             if (!raw.startsWith("http://") && !raw.startsWith("https://")) {
                 rejected++
@@ -34,6 +33,41 @@ object PasteLinks {
             links.add(raw)
         }
         return Read(links, duplicates, rejected)
+    }
+
+    /** Most addresses one numbered pattern may turn into. */
+    const val MAX_EXPANDED = 1000
+
+    private val RANGE = Regex("\\[(\\d{1,6})-(\\d{1,6})]")
+
+    /**
+     * A numbered pattern, the way IDM writes it: `pic[01-20].jpg` is twenty
+     * addresses, pic01.jpg to pic20.jpg, with the zeros kept when the first
+     * number is written with them. Several brackets multiply. Anything that is
+     * not a pattern comes back as it was.
+     */
+    fun expand(raw: String): List<String> {
+        val match = RANGE.find(raw) ?: return listOf(raw)
+        val (fromText, toText) = match.destructured
+        val from = fromText.toInt()
+        val to = toText.toInt()
+        val step = if (to >= from) 1 else -1
+        val count = Math.abs(to - from) + 1
+        if (count > MAX_EXPANDED) return listOf(raw)
+        val width = if (fromText.length > 1 && fromText.startsWith("0") || fromText.length == toText.length) fromText.length else 0
+        val out = ArrayList<String>()
+        var n = from
+        while (true) {
+            val number = if (width > 0) n.toString().padStart(width, '0') else n.toString()
+            val one = raw.substring(0, match.range.first) + number + raw.substring(match.range.last + 1)
+            for (each in expand(one)) {
+                out.add(each)
+                if (out.size >= MAX_EXPANDED) return out
+            }
+            if (n == to) break
+            n += step
+        }
+        return out
     }
 
     /** The same address written two ways is one address. */

@@ -842,7 +842,7 @@ class DownloadService : Service() {
                                     ) {
                                         val read = input.read(buffer)
                                         if (read <= 0) break
-                                        SpeedLimit.account(read)
+                                        SpeedLimit.account(read, job.id)
                                         // A thief may have shortened this piece
                                         // while the read was in flight: never
                                         // write past its new end, or the tail
@@ -1161,7 +1161,7 @@ class DownloadService : Service() {
                     while (Transfer.continues(paused(job.id), cancelled(job.id), false)) {
                         val read = input.read(buffer)
                         if (read <= 0) break
-                        SpeedLimit.account(read)
+                        SpeedLimit.account(read, job.id)
                         out.write(buffer, 0, read)
                         written += read
                         val now = System.currentTimeMillis()
@@ -1574,7 +1574,7 @@ class DownloadService : Service() {
                                     while (Transfer.continues(paused(job.id), cancelled(job.id), false)) {
                                         val read = input.read(buffer)
                                         if (read <= 0) break
-                                        SpeedLimit.account(read)
+                                        SpeedLimit.account(read, job.id)
                                         out.write(buffer, 0, read)
                                     }
                                 }
@@ -1588,7 +1588,7 @@ class DownloadService : Service() {
                                     while (Transfer.continues(paused(job.id), cancelled(job.id), false)) {
                                         val read = input.read(buffer)
                                         if (read <= 0) break
-                                        SpeedLimit.account(read)
+                                        SpeedLimit.account(read, job.id)
                                         sealed.write(buffer, 0, read)
                                     }
                                 }
@@ -2152,6 +2152,8 @@ class DownloadService : Service() {
         // and a plain request with no referer is what answered 200 elsewhere.
         referer?.let { connection.setRequestProperty("Referer", it) }
         cookie?.let { connection.setRequestProperty("Cookie", it) }
+        // A site login he saved for this server (https only, that site only).
+        SiteLogins.headerFor(this, target)?.let { connection.setRequestProperty("Authorization", it) }
         connection.setRequestProperty("Accept", "*/*")
         return connection
     }

@@ -198,6 +198,14 @@ object Prefs {
         get() = sp.getInt("max_speed_kb", 0)
         set(value) = sp.edit().putInt("max_speed_kb", value.coerceAtLeast(0)).apply()
 
+    /** A ceiling for one file alone, in KB per second; 0 means only the general one. */
+    fun jobSpeedKb(id: Long): Int = if (!::sp.isInitialized) 0 else sp.getInt("job_speed_" + id, 0)
+
+    fun setJobSpeedKb(id: Long, kb: Int) {
+        if (kb <= 0) sp.edit().remove("job_speed_" + id).apply()
+        else sp.edit().putInt("job_speed_" + id, kb).apply()
+    }
+
     /** A folder he picked for saved files; empty means Downloads/Bab. */
     var saveFolder: String
         get() = sp.getString("save_folder", "") ?: ""
