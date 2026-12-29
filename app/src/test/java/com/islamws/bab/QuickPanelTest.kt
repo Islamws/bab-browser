@@ -41,11 +41,12 @@ class QuickPanelTest {
                 QuickPanel.EXTENSIONS, QuickPanel.SEND_APP, QuickPanel.SCAN_QR,
                 QuickPanel.SAVE_LATER, QuickPanel.READ_LIST,
                 QuickPanel.SPACES, QuickPanel.ADD_HOME, QuickPanel.SAVE_OFFLINE, QuickPanel.OFFLINE_LIST,
-                QuickPanel.SCREENSHOT, QuickPanel.LISTEN, QuickPanel.SITE_TEXT, QuickPanel.VOICE
+                QuickPanel.SCREENSHOT, QuickPanel.LISTEN, QuickPanel.SITE_TEXT, QuickPanel.VOICE,
+                QuickPanel.GRAB_MEDIA
             ),
             keys
         )
-        assertEquals(33, keys.size)
+        assertEquals(34, keys.size)
         assertEquals(keys.size, keys.toSet().size)
     }
 
