@@ -94,34 +94,27 @@ object MediaGrabber {
         }
     }
 
-    /** Parses the JSON string returned by [COLLECT_JS] (possibly double-quoted by evaluateJavascript). */
-    fun parse(rawJson: String?, pageUrl: String): List<Item> {
-        if (rawJson.isNullOrBlank() || rawJson == "null") return emptyList()
-        val unwrapped = try {
-            if (rawJson.startsWith("\"")) {
-                JSONArray("[$rawJson]").getString(0)
-            } else {
-                rawJson
-            }
-        } catch (_: Throwable) {
-            return emptyList()
-        }
-        val array = try {
-            JSONArray(unwrapped)
-        } catch (_: Throwable) {
-            return emptyList()
-        }
+    /** One address as the page reported it: the link, and the text that carried it. */
+    data class Raw(val url: String, val label: String)
+
+    /**
+     * Turns what the page reported into the list he picks from: relative links
+     * are resolved, anything that is not a downloadable kind is dropped, and an
+     * address reached twice is kept once.
+     */
+    fun fromRaw(raws: List<Raw>, pageUrl: String): List<Item> {
         val seen = LinkedHashSet<String>()
         val items = ArrayList<Item>()
-        for (i in 0 until array.length()) {
-            val obj = array.optJSONObject(i) ?: continue
-            val rawUrl = obj.optString("u").trim()
+        for (raw in raws) {
+            val rawUrl = raw.url.trim()
             if (rawUrl.isEmpty()) continue
             val resolved = LinkSniffer.resolveAgainst(pageUrl, rawUrl)
             val kind = classify(resolved) ?: continue
             if (!seen.add(resolved)) continue
-            val hint = obj.optString("t").trim().replace(Regex("\\s+"), " ").take(80)
-            val fallbackName = Urls.readableName(resolved.substringBefore('?').substringBefore('#').substringAfterLast('/'))
+            val hint = raw.label.trim().replace(Regex("\\s+"), " ").take(80)
+            val fallbackName = Urls.readableName(
+                resolved.substringBefore('?').substringBefore('#').substringAfterLast('/')
+            )
             val display = when {
                 fallbackName.isNotBlank() && fallbackName.contains('.') -> fallbackName
                 hint.isNotBlank() -> hint
@@ -130,6 +123,31 @@ object MediaGrabber {
             items.add(Item(url = resolved, name = display, kind = kind, mime = mimeFor(kind, resolved)))
         }
         return items
+    }
+
+    /**
+     * Parses the JSON string returned by [COLLECT_JS], which the WebView may
+     * hand back as a quoted string rather than as the array itself.
+     */
+    fun parse(rawJson: String?, pageUrl: String): List<Item> {
+        if (rawJson.isNullOrBlank() || rawJson == "null") return emptyList()
+        val unwrapped = try {
+            if (rawJson.startsWith("\"")) JSONArray("[$rawJson]").getString(0) else rawJson
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+        if (unwrapped.isNullOrBlank()) return emptyList()
+        val array = try {
+            JSONArray(unwrapped)
+        } catch (_: Throwable) {
+            return emptyList()
+        }
+        val raws = ArrayList<Raw>(array.length())
+        for (i in 0 until array.length()) {
+            val obj = array.optJSONObject(i) ?: continue
+            raws.add(Raw(obj.optString("u"), obj.optString("t")))
+        }
+        return fromRaw(raws, pageUrl)
     }
 
     private fun mimeFor(kind: Kind, url: String): String? {

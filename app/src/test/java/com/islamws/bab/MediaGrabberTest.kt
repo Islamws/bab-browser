@@ -29,16 +29,17 @@ class MediaGrabberTest {
     }
 
     @Test
-    fun `parses double-quoted WebView JSON, resolves relative URLs, and deduplicates`() {
-        val inner = """[
-            {"u": "/media/clip.mp4", "t": "Clip"},
-            {"u": "https://example.com/media/clip.mp4", "t": "Duplicate"},
-            {"u": "https://cdn.example.com/cover.jpg", "t": "Cover"},
-            {"u": "https://cdn.example.com/file.pdf", "t": "Manual"},
-            {"u": "data:image/gif;base64,R0lGODlh", "t": "Inline"}
-        ]"""
-        val quoted = "\"" + inner.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "") + "\""
-        val items = MediaGrabber.parse(quoted, "https://example.com/page/index.html")
+    fun `resolves relative addresses, drops duplicates and classifies`() {
+        val items = MediaGrabber.fromRaw(
+            listOf(
+                MediaGrabber.Raw("/media/clip.mp4", "Clip"),
+                MediaGrabber.Raw("https://example.com/media/clip.mp4", "Duplicate"),
+                MediaGrabber.Raw("https://cdn.example.com/cover.jpg", "Cover"),
+                MediaGrabber.Raw("https://cdn.example.com/file.pdf", "Manual"),
+                MediaGrabber.Raw("data:image/gif;base64,R0lGODlh", "Inline")
+            ),
+            "https://example.com/page/index.html"
+        )
         assertEquals(3, items.size)
         assertEquals("https://example.com/media/clip.mp4", items[0].url)
         assertEquals(MediaGrabber.Kind.VIDEO, items[0].kind)
