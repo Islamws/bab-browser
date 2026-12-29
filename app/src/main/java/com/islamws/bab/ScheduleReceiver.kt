@@ -21,6 +21,10 @@ class ScheduleReceiver : BroadcastReceiver() {
                         db.requeuePaused()
                         DownloadService.resumeAll(context)
                     }
+                    Schedules.KIND_STOP -> {
+                        // Everything stops; nothing is deleted, every file can resume.
+                        DownloadService.pauseAll(context)
+                    }
                     Schedules.KIND_JOB -> {
                         db.setJobStatus(item.jobId, Jobs.QUEUED)
                         DownloadService.resume(context, item.jobId)

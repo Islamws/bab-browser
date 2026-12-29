@@ -885,3 +885,38 @@ SHA-256 fingerprint	بصمة SHA-256
 Tap to work it out	دوس عشان نحسبها
 Working out the fingerprint…	بنحسب البصمة…
 Bab could not read the file to fingerprint it	باب معرفش يقرا الملف عشان يحسب بصمته
+Speed for this file	سرعة الملف ده
+Only the general limit	الحد العام بس
+No limit of its own	من غير حد خاص بيه
+This file follows the general limit	الملف ده ماشي على الحد العام
+Stop the queue later	وقّف الطابور بعدين
+Pause everything at a time you pick	يوقّف كل حاجة في الوقت اللي تختاره
+In two hours	بعد ساعتين
+At 7 in the morning	الساعة 7 الصبح
+At 8 in the morning	الساعة 8 الصبح
+Pick a time	اختار وقت
+Compare with the site's fingerprint	قارن ببصمة الموقع
+Paste the MD5, SHA-1 or SHA-256 it shows	الزق الـ MD5 أو SHA-1 أو SHA-256 اللي مكتوب عنده
+Compare fingerprints	قارن البصمات
+Paste the fingerprint from the site	الزق البصمة من الموقع
+Compare	قارن
+That is not an MD5, SHA-1 or SHA-256 fingerprint	دي مش بصمة MD5 ولا SHA-1 ولا SHA-256
+The fingerprints match	البصمات متطابقة
+The fingerprints do not match	البصمات مش متطابقة
+The file is not the one the site published: it may be incomplete or changed. Download it again.	الملف مش هو اللي الموقع نزّله: ممكن يكون ناقص أو متغيّر. نزّله تاني.
+Paste one address, or several, one per line. pic[01-20].jpg adds twenty	الزق لينك أو كذا لينك، كل واحد في سطر. pic[01-20].jpg بيضيف عشرين
+That file has no links	الملف ده مفيهوش لينكات
+Site logins	تسجيل الدخول للمواقع
+For servers that ask for a user name and password	للسيرفرات اللي بتطلب يوزر وباسورد
+Show site logins	اعرض تسجيلات الدخول
+Add a login	ضيف تسجيل دخول
+Sent only to that site, and only over https	بيتبعت للموقع ده بس، وعلى https بس
+Site, for example files.example.com	الموقع، مثلاً files.example.com
+User name	اسم المستخدم
+Password	الباسورد
+A site and a user name are needed	لازم موقع واسم مستخدم
+Export download links	صدّر لينكات التحميل
+A text file, one link a line, to bring back with Add link	ملف نصي، لينك في كل سطر، ترجّعه من إضافة لينك
+Nothing downloaded yet	لسه مفيش تحميلات
+Keep the links	احتفظ باللينكات
+MD5	MD5

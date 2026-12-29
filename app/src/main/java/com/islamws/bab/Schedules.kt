@@ -11,6 +11,8 @@ object Schedules {
 
     const val KIND_QUEUE = "queue"
     const val KIND_JOB = "job"
+    /** The whole queue pauses at this time. */
+    const val KIND_STOP = "stop"
 
     class Item(val at: Long, val kind: String, val jobId: Long, val label: String)
 
@@ -25,7 +27,7 @@ object Schedules {
             if (parts.size < 4) return@mapNotNull null
             val at = parts[0].toLongOrNull() ?: return@mapNotNull null
             val kind = parts[1].trim()
-            if (kind != KIND_QUEUE && kind != KIND_JOB) return@mapNotNull null
+            if (kind != KIND_QUEUE && kind != KIND_JOB && kind != KIND_STOP) return@mapNotNull null
             val id = parts[2].toLongOrNull() ?: 0L
             Item(at, kind, id, parts.drop(3).joinToString("|"))
         }.sortedBy { it.at }

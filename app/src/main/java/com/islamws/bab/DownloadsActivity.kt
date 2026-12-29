@@ -622,7 +622,8 @@ class DownloadsActivity : AppCompatActivity() {
         val sheet = Panel.sheet(this).grouped()
         sheet.bigTitle("Add link")
 
-        val field = field("Paste one address, or several, one per line", 2)
+        val field = field("Paste one address, or several, one per line. pic[01-20].jpg adds twenty", 2)
+        importInto = field
         try {
             val clip = getSystemService(android.content.ClipboardManager::class.java)
                 ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
@@ -641,6 +642,13 @@ class DownloadsActivity : AppCompatActivity() {
                         if (clip.isNullOrBlank()) toast("Nothing to paste") else field.setText(clip)
                     } catch (e: Throwable) {
                         toast("Nothing to paste")
+                    }
+                },
+                "From a file" to {
+                    try {
+                        pickLinkFile.launch(arrayOf("text/plain", "text/*", "*/*"))
+                    } catch (e: Throwable) {
+                        toast("No file app answered")
                     }
                 },
                 "Copy" to {
@@ -906,6 +914,23 @@ class DownloadsActivity : AppCompatActivity() {
             chosen
         }
     }
+
+    /** The Add link box a picked list of links goes into. */
+    private var importInto: android.widget.EditText? = null
+
+    /** A text file of links (one a line, as Bab exports them) fills the Add link box. */
+    private val pickLinkFile =
+        registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocument()) { uri ->
+            if (uri == null) return@registerForActivityResult
+            try {
+                val text = contentResolver.openInputStream(uri)?.use { it.readBytes().take(2_000_000).toByteArray().toString(Charsets.UTF_8) }
+                val links = LinkList.read(text)
+                if (links.isEmpty()) toast("That file has no links") else importInto?.setText(links.joinToString("\n"))
+            } catch (e: Throwable) {
+                CrashLog.record(this, "reading a list of links", e)
+                toast("Bab could not read that file")
+            }
+        }
 
     private val pickSaveFolder =
         registerForActivityResult(androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()) { uri ->
@@ -1188,6 +1213,10 @@ class DownloadsActivity : AppCompatActivity() {
                     toast("Set for " + atText(at))
                 }
             }
+            if (job == null) {
+                val stop = Schedules.all(this).firstOrNull { it.kind == Schedules.KIND_STOP }
+                sheet.row("Stop the queue later", sub = stop?.let { "Stops at " + atText(it.at) } ?: "Pause everything at a time you pick") { stopSheet() }
+            }
             val set = Schedules.all(this).filter { it.kind == kind && it.jobId == id }
             if (set.isNotEmpty()) {
                 set.forEach { item ->
@@ -1203,6 +1232,79 @@ class DownloadsActivity : AppCompatActivity() {
             CrashLog.record(this, "setting a start time", e)
             toast("Bab could not set that time")
         }
+    }
+
+    private fun speedText(kb: Int): String = if (kb >= 1024 && kb % 1024 == 0) (kb / 1024).toString() + " MB/s" else kb.toString() + " KB/s"
+
+    /** A ceiling for one file alone, on top of the one for everything. */
+    private fun jobSpeedSheet(job: Job) {
+        val sheet = Panel.sheet(this).title("Speed for this file")
+        val now = Prefs.jobSpeedKb(job.id)
+        listOf(0, 128, 256, 512, 1024, 2048).forEach { kb ->
+            sheet.row(
+                if (kb == 0) "No limit of its own" else speedText(kb),
+                sub = if (now == kb) "Used" else null
+            ) {
+                Prefs.setJobSpeedKb(job.id, kb)
+                toast(if (kb == 0) "This file follows the general limit" else "This file: at most " + speedText(kb))
+                reload()
+            }
+        }
+        sheet.show()
+    }
+
+    /**
+     * A time for the whole queue to stop by itself: whatever is going pauses,
+     * nothing is deleted, and every file can be resumed.
+     */
+    private fun stopSheet() {
+        try {
+            val sheet = Panel.sheet(this).title("Stop the queue later")
+            val now = System.currentTimeMillis()
+            listOf(
+                "In an hour" to now + 60 * 60_000L,
+                "In two hours" to now + 2 * 60 * 60_000L,
+                "In three hours" to now + 3 * 60 * 60_000L,
+                "At 7 in the morning" to nextAt(7),
+                "At 8 in the morning" to nextAt(8)
+            ).forEach { (label, at) ->
+                sheet.row(label, sub = atText(at)) { setStop(at) }
+            }
+            sheet.row("Pick a time") {
+                val c = java.util.Calendar.getInstance()
+                android.app.TimePickerDialog(this, { _, hour, minute ->
+                    setStop(nextAt(hour, minute))
+                }, c.get(java.util.Calendar.HOUR_OF_DAY), c.get(java.util.Calendar.MINUTE), true).show()
+            }
+            Schedules.all(this).filter { it.kind == Schedules.KIND_STOP }.forEach { item ->
+                sheet.row("Stops at " + atText(item.at), sub = "Tap to clear it") {
+                    Schedules.remove(this, Schedules.KIND_STOP, 0L)
+                    Scheduler.reschedule(this)
+                    toast("Cleared")
+                }
+            }
+            sheet.show()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "setting a stop time", e)
+            toast("Bab could not set that time")
+        }
+    }
+
+    private fun setStop(at: Long) {
+        Schedules.put(this, Schedules.Item(at, Schedules.KIND_STOP, 0L, "stop the queue"))
+        Scheduler.reschedule(this)
+        toast("The queue stops at " + atText(at))
+    }
+
+    /** The next time the clock reads this, today or tomorrow. */
+    private fun nextAt(hour: Int, minute: Int = 0): Long {
+        val c = java.util.Calendar.getInstance()
+        c.set(java.util.Calendar.HOUR_OF_DAY, hour)
+        c.set(java.util.Calendar.MINUTE, minute)
+        c.set(java.util.Calendar.SECOND, 0)
+        c.set(java.util.Calendar.MILLISECOND, 0)
+        if (c.timeInMillis <= System.currentTimeMillis()) c.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        return c.timeInMillis
     }
 
     /** Tomorrow at seven in the morning, in his own time zone. */
@@ -1268,6 +1370,12 @@ class DownloadsActivity : AppCompatActivity() {
             }
             if (!done) {
                 sheet.rowIcon("Start it later", null, R.drawable.ic_history) { scheduleSheet(job) }
+                val own = Prefs.jobSpeedKb(job.id)
+                sheet.rowIcon(
+                    "Speed for this file",
+                    if (own > 0) speedText(own) else "Only the general limit",
+                    R.drawable.ic_bolt
+                ) { jobSpeedSheet(job) }
             }
             if (job.status == Jobs.QUEUED || job.status == Jobs.PAUSED) {
                 sheet.rowIcon("Download this first", "Ahead of everything else waiting", R.drawable.ic_play) {
@@ -1322,6 +1430,8 @@ class DownloadsActivity : AppCompatActivity() {
         if (!known.isNullOrBlank()) {
             val sheet = Panel.sheet(this).title("SHA-256 fingerprint")
             sheet.row(known, sub = "Tap to copy") { copy(known) }
+            sheet.row("Compare with the site's fingerprint", sub = "Paste the MD5, SHA-1 or SHA-256 it shows") { compareSheet(job.copy(sha256 = known)) }
+            sheet.row("MD5", sub = "Tap to work it out") { otherDigest(job, "MD5", null) }
             sheet.show()
             return
         }
@@ -1348,6 +1458,79 @@ class DownloadsActivity : AppCompatActivity() {
                 }
             }
         }.start()
+    }
+
+    /** He pastes what the download page publishes, and Bab says whether this file is that file. */
+    private fun compareSheet(job: Job) {
+        val sheet = Panel.sheet(this).title("Compare fingerprints")
+        var typed: android.widget.EditText? = null
+        typed = sheet.input("Paste the fingerprint from the site", "") { text -> checkAgainst(job, text) }
+        sheet.row("Paste") {
+            try {
+                val clip = getSystemService(android.content.ClipboardManager::class.java)
+                    ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+                if (clip.isNullOrBlank()) toast("Nothing to paste") else typed?.setText(clip.trim())
+            } catch (e: Throwable) {
+                toast("Nothing to paste")
+            }
+        }
+        sheet.row("Compare") {
+            sheet.dismiss()
+            checkAgainst(job, typed?.text?.toString().orEmpty())
+        }
+        sheet.show()
+    }
+
+    private fun checkAgainst(job: Job, text: String) {
+        val algorithm = Fingerprint.algorithmFor(text)
+        if (algorithm == null) {
+            toast("That is not an MD5, SHA-1 or SHA-256 fingerprint")
+            return
+        }
+        val known = job.sha256
+        if (algorithm == "SHA-256" && !known.isNullOrBlank()) {
+            verdict(Fingerprint.matches(text, known), algorithm)
+            return
+        }
+        otherDigest(job, algorithm, text)
+    }
+
+    /** Works out another fingerprint off the main thread; with [against], compares it. */
+    private fun otherDigest(job: Job, algorithm: String, against: String?) {
+        toast("Working out the " + algorithm + "…")
+        Thread {
+            val hash = try {
+                val target = job.target
+                when {
+                    target == null -> null
+                    target.startsWith("content://") ->
+                        contentResolver.openInputStream(Uri.parse(target))?.let { Fingerprint.digest(it, algorithm) }
+                    else -> Fingerprint.digest(File(target), algorithm)
+                }
+            } catch (e: Throwable) {
+                null
+            }
+            runOnUiThread {
+                when {
+                    hash == null -> toast("Bab could not read the file to fingerprint it")
+                    against != null -> verdict(Fingerprint.matches(against, hash), algorithm)
+                    else -> {
+                        val sheet = Panel.sheet(this).title(algorithm + " fingerprint")
+                        sheet.row(hash, sub = "Tap to copy") { copy(hash) }
+                        sheet.show()
+                    }
+                }
+            }
+        }.start()
+    }
+
+    private fun verdict(same: Boolean, algorithm: String) {
+        val sheet = Panel.sheet(this).title(if (same) "The fingerprints match" else "The fingerprints do not match")
+        sheet.row(
+            if (same) "This is the file the site published ($algorithm)."
+            else "The file is not the one the site published: it may be incomplete or changed. Download it again.",
+        ) {}
+        sheet.show()
     }
 
     /** The full place the file went, with a copy button for when he needs it elsewhere. */

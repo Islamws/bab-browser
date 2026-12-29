@@ -262,6 +262,12 @@ class SettingsActivity : AppCompatActivity() {
             else getString(R.string.settings_max_speed_value, Prefs.maxSpeedKb)
         ) { chooseSpeed() }
         row(
+            R.drawable.ic_key,
+            "Site logins",
+            SiteLogins.list(this).size.let { if (it == 0) "For servers that ask for a user name and password" else "$it saved" }
+        ) { showSiteLogins() }
+        row(R.drawable.ic_share, "Export download links", "A text file, one link a line, to bring back with Add link") { exportLinks() }
+        row(
             R.drawable.ic_folder,
             getString(R.string.settings_save_downloads_in),
             PublicStorage.whereNow(this)
@@ -610,6 +616,77 @@ class SettingsActivity : AppCompatActivity() {
             toast("All saved logins deleted")
         }
         sheet.show()
+    }
+
+    /** Logins for servers that ask before handing over a file. */
+    private fun showSiteLogins() {
+        if (Prefs.lockPasswords) {
+            BabLock.ask(this, "Show site logins", ok = { showSiteLoginsNow() }, no = {})
+            return
+        }
+        showSiteLoginsNow()
+    }
+
+    private fun showSiteLoginsNow() {
+        val sheet = Panel.sheet(this).title("Site logins")
+        sheet.row("Add a login", sub = "Sent only to that site, and only over https") { addSiteLogin() }
+        SiteLogins.list(this).forEach { entry ->
+            sheet.row(entry.host, sub = entry.user) {
+                val ask = Panel.sheet(this).title("Delete this login?")
+                ask.row(entry.host, sub = entry.user) {
+                    SiteLogins.delete(this, entry.host)
+                    build()
+                    toast("Deleted")
+                }
+                ask.row("Keep it") {}
+                ask.show()
+            }
+        }
+        sheet.show()
+    }
+
+    private fun addSiteLogin() {
+        val sheet = Panel.sheet(this).title("Add a login")
+        val site = sheet.input("Site, for example files.example.com", "") {}
+        val user = sheet.input("User name", "") {}
+        val pass = sheet.input("Password", "") {}
+        pass.inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD
+        sheet.row("Save") {
+            val ok = SiteLogins.save(this, site.text.toString(), user.text.toString().trim(), pass.text.toString())
+            sheet.dismiss()
+            if (ok) {
+                build()
+                toast("Saved")
+            } else {
+                toast("A site and a user name are needed")
+            }
+        }
+        sheet.show()
+    }
+
+    /** Every download's link in one text file, handed to whatever he picks. */
+    private fun exportLinks() {
+        try {
+            val jobs = db.jobs()
+            if (jobs.isEmpty()) {
+                toast("Nothing downloaded yet")
+                return
+            }
+            val stamp = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date())
+            val folder = File(cacheDir, "backups")
+            if (!folder.exists()) folder.mkdirs()
+            val file = File(folder, "bab-links-" + stamp.replace(' ', '-').replace(':', '-') + ".txt")
+            file.writeText(LinkList.export(jobs, stamp))
+            val uri = androidx.core.content.FileProvider.getUriForFile(this, BuildConfig.APPLICATION_ID + ".files", file)
+            val intent = Intent(Intent.ACTION_SEND)
+            intent.type = "text/plain"
+            intent.putExtra(Intent.EXTRA_STREAM, uri)
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            startActivity(Intent.createChooser(intent, "Keep the links"))
+        } catch (e: Throwable) {
+            CrashLog.record(this, "exporting the download links", e)
+            toast("Bab could not make the file")
+        }
     }
 
     /** Writes the file to the cache and hands it to whatever he picks. */

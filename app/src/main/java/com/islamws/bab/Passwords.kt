@@ -113,7 +113,7 @@ object Passwords {
         return generator.generateKey()
     }
 
-    private fun encrypt(plain: String): String? {
+    internal fun encrypt(plain: String): String? {
         return try {
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key())
@@ -124,7 +124,7 @@ object Passwords {
         }
     }
 
-    private fun decrypt(stored: String): String? {
+    internal fun decrypt(stored: String): String? {
         return try {
             val bytes = Base64.decode(stored, Base64.NO_WRAP)
             if (bytes.size < 13) return null

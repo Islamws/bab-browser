@@ -11,6 +11,45 @@ object SpeedLimit {
     private var tokens = 0.0
     private var last = System.currentTimeMillis()
 
+    /** A bucket of its own for a file he gave its own ceiling. */
+    private class Bucket(var tokens: Double = 0.0, var last: Long = System.currentTimeMillis())
+
+    private val buckets = java.util.concurrent.ConcurrentHashMap<Long, Bucket>()
+
+    /**
+     * The bytes of one file: its own ceiling first, when he set one, then the
+     * ceiling for everything together.
+     */
+    fun account(bytes: Int, jobId: Long) {
+        val own = Prefs.jobSpeedKb(jobId).toLong() * 1024L
+        if (own > 0 && bytes > 0) {
+            val bucket = buckets.getOrPut(jobId) { Bucket() }
+            var remaining = bytes
+            while (remaining > 0) {
+                var wait: Long
+                synchronized(bucket) {
+                    val now = System.currentTimeMillis()
+                    val elapsed = (now - bucket.last).coerceAtLeast(0L)
+                    bucket.tokens = (bucket.tokens + elapsed * own / 1000.0).coerceAtMost(own.toDouble())
+                    bucket.last = now
+                    val take = minOf(remaining.toDouble(), bucket.tokens)
+                    bucket.tokens -= take
+                    remaining -= take.toInt()
+                    wait = if (remaining > 0) millisFor(remaining.toLong(), own) else 0L
+                }
+                if (wait > 0) {
+                    try {
+                        Thread.sleep(wait.coerceIn(1L, 200L))
+                    } catch (e: InterruptedException) {
+                        Thread.currentThread().interrupt()
+                        return
+                    }
+                }
+            }
+        }
+        account(bytes)
+    }
+
     /** Bytes per second he allowed, or 0 for no limit. */
     fun perSecond(): Long = Prefs.maxSpeedKb.toLong() * 1024L
 
