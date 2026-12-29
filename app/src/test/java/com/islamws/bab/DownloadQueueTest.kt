@@ -82,4 +82,27 @@ class DownloadQueueTest {
         assertEquals(1, Prefs.maxConcurrent)
         Prefs.maxConcurrent = 2
     }
+
+    private fun job(id: Long, created: Long, priority: Long = 0, wifiOnly: Boolean = false) = Job(
+        id = id, url = "https://host.example/$id.zip", name = "$id.zip",
+        mime = "application/zip", total = 100, done = 0,
+        status = Jobs.QUEUED, error = null, target = null, created = created,
+        priority = priority, wifiOnly = wifiOnly
+    )
+
+    @Test
+    fun downloadThisFirstGoesAheadOfTheQueue() {
+        val jobs = listOf(job(1, created = 300), job(2, created = 100, priority = 5), job(3, created = 200))
+        assertEquals(2L, DownloadQueue.next(jobs)?.id)
+        // Among equals the newest still goes first, as before.
+        assertEquals(1L, DownloadQueue.next(listOf(job(1, 300), job(3, 200)))?.id)
+    }
+
+    @Test
+    fun aWifiOnlyFileWaitsWithoutHoldingTheQueue() {
+        val jobs = listOf(job(1, created = 300, wifiOnly = true), job(2, created = 100))
+        assertEquals(2L, DownloadQueue.next(jobs, onWifi = false)?.id)
+        assertEquals(1L, DownloadQueue.next(jobs, onWifi = true)?.id)
+        assertNull(DownloadQueue.next(listOf(job(1, 300, wifiOnly = true)), onWifi = false))
+    }
 }

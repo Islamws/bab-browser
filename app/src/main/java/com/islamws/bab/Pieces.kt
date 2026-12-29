@@ -5,7 +5,7 @@ package com.islamws.bab
  * has already written. Its offset is kept so a dropped connection asks for the
  * rest instead of starting the piece again.
  */
-class Piece(val idx: Int, val start: Long, val end: Long, var done: Long) {
+class Piece(val idx: Int, val start: Long, @Volatile var end: Long, var done: Long) {
 
     val length: Long get() = end - start + 1
 
@@ -13,6 +13,9 @@ class Piece(val idx: Int, val start: Long, val end: Long, var done: Long) {
     val from: Long get() = start + done
 
     val finished: Boolean get() = done >= length
+
+    /** Bytes of this piece not yet written. */
+    val remaining: Long get() = (end - from + 1).coerceAtLeast(0)
 
     fun toPart() = Part(idx, start, end, done)
 }
@@ -80,6 +83,9 @@ object Pieces {
     /** Enough cuts for a throttled file, and never a spiral. */
     const val MAX_SPLITS = 24
 
+    /** Work-stealing cuts in one download: enough to balance, never a spiral. */
+    const val MAX_STEALS = 64
+
     /** Tries at one offset before the piece is cut. */
     const val SPLIT_AFTER = 2
 
@@ -145,6 +151,32 @@ object Pieces {
             at = end + 1
         }
         return head to tails
+    }
+
+    /**
+     * The active piece with the most left to fetch, if it can be halved into
+     * two real pieces. An idle connection steals from this one, so no worker
+     * sits finished while another crawls through the tail of the file - the
+     * dynamic segmentation a desktop manager does and Bab used to miss.
+     */
+    fun largestStealable(active: List<Piece>): Piece? =
+        active.filter { !it.finished && it.remaining >= MIN_PIECE * 2 }
+            .maxByOrNull { it.remaining }
+
+    /**
+     * Steals the second half of what is left of [piece] for an idle worker.
+     * The piece itself is shortened in place - its worker sees the new end
+     * and stops there - and the tail is returned for the thief. Null when
+     * what is left is too small to halve into real pieces.
+     */
+    fun steal(piece: Piece, tailIndex: Int): Piece? {
+        val left = piece.remaining
+        if (left < MIN_PIECE * 2) return null
+        val mid = piece.from + (left - 1) / 2
+        if (mid < piece.from || mid >= piece.end) return null
+        val tail = Piece(tailIndex, mid + 1, piece.end, 0)
+        piece.end = mid
+        return tail
     }
 
     fun split(piece: Piece, tailIndex: Int): Pair<Piece, Piece>? {

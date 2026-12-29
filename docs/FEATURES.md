@@ -27,9 +27,17 @@ list never describes a browser that no longer exists.
 
 ## Downloads
 
-- Bab's own downloader: several connections per file, resume after a
-  restart, a fresh address when a link expires, scheduled downloads, speed
-  and concurrency limits, HLS/DASH streams joined into one file.
+- Bab's own downloader: several connections per file with dynamic
+  work-stealing (an idle connection takes half of the largest piece left),
+  resume after a restart, a fresh address when a link expires, scheduled
+  downloads, speed and concurrency limits, HLS/DASH streams joined into
+  one file. A host that throttles a crowd of connections is remembered and
+  started gentler next time.
+- The download card offers rename, category folder, Wi-Fi-only for that
+  file, and start later; a file he already has is called out as a
+  duplicate before a second copy is saved. Queued files can be told
+  "download this first", each row shows a piece map of its connections,
+  and a finished file's details carry its SHA-256 fingerprint.
 - Background downloads with a notification; finished media, PDF and
   archive downloads offer **Open in Mediora** when Mediora is installed.
 - A file that can run code (APK, program, script) always asks first, with

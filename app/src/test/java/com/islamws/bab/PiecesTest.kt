@@ -166,4 +166,35 @@ class PiecesTest {
         // killing transfers that were still receiving; ten is the floor now.
         assertTrue(Pieces.SILENCE_MS >= 10 * 60 * 1000L)
     }
+
+    @Test
+    fun anIdleWorkerStealsHalfOfWhatIsLeft() {
+        val piece = Piece(0, 0, 20_000_000, 4_000_000)
+        val tail = Pieces.steal(piece, 5)!!
+        // The victim keeps its written bytes and stops at the new end; the
+        // thief starts right after it. Every byte is owned exactly once.
+        assertEquals(4_000_000, piece.done)
+        assertEquals(piece.end + 1, tail.start)
+        assertEquals(20_000_000, tail.end)
+        assertEquals(0, tail.done)
+        assertEquals(5, tail.idx)
+        assertTrue(piece.remaining >= Pieces.MIN_PIECE)
+        assertTrue(tail.length >= Pieces.MIN_PIECE)
+    }
+
+    @Test
+    fun aPieceNearlyDoneIsNotStolenFrom() {
+        val nearlyDone = Piece(0, 0, 20_000_000, 20_000_000 - 1_000)
+        assertNull(Pieces.steal(nearlyDone, 1))
+        assertNull(Pieces.largestStealable(listOf(nearlyDone)))
+    }
+
+    @Test
+    fun theLargestRemainingPieceIsTheVictim() {
+        val small = Piece(0, 0, 4_000_000, 0)
+        val large = Piece(1, 4_000_001, 30_000_000, 1_000_000)
+        val finished = Piece(2, 30_000_001, 40_000_000, 9_999_999)
+        assertEquals(large, Pieces.largestStealable(listOf(small, large, finished)))
+        assertTrue(Pieces.MAX_STEALS in 1..128)
+    }
 }

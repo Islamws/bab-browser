@@ -38,7 +38,15 @@ data class Job(
     /** What to do with the file once it arrives: [Remux.SOUND] keeps only the sound. */
     val remux: String? = null,
     /** When the row last changed: the newest finish is the one the shade shows. */
-    val updated: Long = 0
+    val updated: Long = 0,
+    /** Higher goes first in the queue; "download this first" raises it. */
+    val priority: Long = 0,
+    /** The folder category he picked on the card; null means Bab decides. */
+    val category: String? = null,
+    /** This file waits for Wi-Fi even when the general setting is off. */
+    val wifiOnly: Boolean = false,
+    /** SHA-256 of the finished file, for the details sheet. */
+    val sha256: String? = null
 )
 
 data class Part(val idx: Int, val start: Long, val end: Long, val done: Long)

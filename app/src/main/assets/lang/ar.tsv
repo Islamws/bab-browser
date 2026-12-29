@@ -875,3 +875,13 @@ Go back	ارجع
 HTTPS-Only: ask first	HTTPS بس: اسأل الأول
 When a site has no https, Bab asks before opening it	لما موقع ميكونش فيه https، باب بيسألك قبل ما يفتحه
 Taking the whole page… this takes a few seconds	بصوّر الصفحة كلها… ده بياخد كام ثانية
+Category	الفئة
+Wi-Fi only for this file	واي فاي بس للملف ده
+You already have this file. Downloading again saves a second copy.	الملف ده عندك أصلًا. التنزيل تاني هيحفظ نسخة تانية.
+Download this first	نزّل ده الأول
+Ahead of everything else waiting	قبل كل اللي مستني
+This one goes first	ده هيتنزّل الأول
+SHA-256 fingerprint	بصمة SHA-256
+Tap to work it out	دوس عشان نحسبها
+Working out the fingerprint…	بنحسب البصمة…
+Bab could not read the file to fingerprint it	باب معرفش يقرا الملف عشان يحسب بصمته

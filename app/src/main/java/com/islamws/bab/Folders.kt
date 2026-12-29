@@ -18,6 +18,12 @@ object Folders {
     const val PROGRAMS = "Programs"
     const val OTHERS = "Others"
 
+    /** Every category a file can be put in, in the order the card offers. */
+    val all = listOf(VIDEOS, MUSIC, PHOTOS, DOCUMENTS, COMPRESSED, PROGRAMS, OTHERS)
+
+    /** The category he picked, if it is one Bab knows; otherwise null (auto). */
+    fun valid(category: String?): String? = category?.takeIf { all.contains(it) }
+
     private val video = listOf("mp4", "mkv", "webm", "mov", "avi", "3gp", "ts", "m4v", "flv", "wmv", "mpg", "mpeg")
     private val music = listOf("mp3", "m4a", "aac", "ogg", "opus", "flac", "wav", "amr", "wma")
     private val photo = listOf("jpg", "jpeg", "png", "gif", "webp", "bmp", "heic", "avif", "svg")

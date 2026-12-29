@@ -368,6 +368,11 @@ object Prefs {
         }
     }
 
+    /** Connection caps learned from hosts that throttled Bab, "host=cap" lines. */
+    var serverCaps: String
+        get() = sp.getString("server_caps", "") ?: ""
+        set(value) = sp.edit().putString("server_caps", value).apply()
+
     /** Times he set for downloads to start by themselves, one line each. */
     var schedules: String
         get() = sp.getString("schedules", "") ?: ""

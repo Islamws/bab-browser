@@ -4601,6 +4601,11 @@ class MainActivity : AppCompatActivity() {
                 DownloadAsk.Choice.ASK -> Unit
             }
         }
+        // The same name already finished, even from another link, is a
+        // duplicate worth saying out loud on the card.
+        val sameName = db.jobs().any {
+            it.status == Jobs.DONE && it.name.trim().lowercase() == name.trim().lowercase()
+        }
         showPrompt(
             DownloadPrompt.ask(
                 this,
@@ -4608,7 +4613,19 @@ class MainActivity : AppCompatActivity() {
                 subtitle = if (already) "You already have this one. Download it again?" else "Download this file?",
                 size = sizeLabel(length),
                 warning = safety?.let { DownloadSafety.warning(it) },
-                onCopy = { copy(url) }
+                onCopy = { copy(url) },
+                editableName = name,
+                category = Folders.folder(name, mime, url),
+                duplicate = if (already || sameName) {
+                    "You already have this file. Downloading again saves a second copy."
+                } else null,
+                onChoices = { choices ->
+                    startDownload(
+                        url, userAgent, mime,
+                        choices.name.ifBlank { name },
+                        choices.category, choices.wifiOnly, choices.scheduleAt
+                    )
+                }
             ) { startDownload(url, userAgent, mime, name) }
         )
     }
@@ -4822,7 +4839,15 @@ class MainActivity : AppCompatActivity() {
         null
     }
 
-    private fun startDownload(url: String, userAgent: String?, mime: String?, name: String) {
+    private fun startDownload(
+        url: String,
+        userAgent: String?,
+        mime: String?,
+        name: String,
+        category: String? = null,
+        wifiOnly: Boolean = false,
+        scheduleAt: Long = 0L
+    ) {
         // The status-bar row is worth asking for once, at the first download.
         askForNotificationPermission()
         val problem = try {
@@ -4831,14 +4856,17 @@ class MainActivity : AppCompatActivity() {
                 referer = pageReferer(url),
                 agent = userAgent ?: mobileUa,
                 cookie = pageCookie(url),
-                pageAgent = pageAgentNow()
+                pageAgent = pageAgentNow(),
+                category = category,
+                wifiOnly = wifiOnly,
+                scheduleAt = scheduleAt
             )
         } catch (e: Throwable) {
             CrashLog.record(this, "starting a download", e)
             e.message ?: e.javaClass.simpleName
         }
         if (problem == null) {
-            toast("Saving $name - the list is in the three dots, Downloads")
+            toast(if (scheduleAt > System.currentTimeMillis()) "Set to start later - $name" else "Saving $name - the list is in the three dots, Downloads")
         } else {
             toast(problem)
         }
