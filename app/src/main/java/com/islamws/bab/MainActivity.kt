@@ -983,6 +983,8 @@ class MainActivity : AppCompatActivity() {
         // lands at once and nothing waits on a gesture to finish.
         pillSwipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+                // A pull that bent the bar is settled when the finger lifts, not here.
+                if (pullDrag != null) return false
                 // Up and down do what he picked in Settings, and nothing by default.
                 if (kotlin.math.abs(velocityY) > kotlin.math.abs(velocityX) && kotlin.math.abs(velocityY) >= 600f) {
                     val action = if (velocityY < 0) Prefs.swipeUpAction else Prefs.swipeDownAction
@@ -996,10 +998,222 @@ class MainActivity : AppCompatActivity() {
                 return true
             }
         })
-        pillTitle.setOnTouchListener { _, event ->
+        pillTitle.setOnTouchListener { view, event ->
             pillSwipe.onTouchEvent(event)
-            false
+            pullTouch(view, event)
         }
+    }
+
+    // ---- Pulling the bar up ---------------------------------------------------
+
+    /** One pull of the bar, from the moment it starts to bend until it is let go. */
+    private class PullDrag(
+        val layer: FrameLayout,
+        val scrim: View,
+        val warp: PillWarp.WarpView,
+        val bubble: TextView,
+        val hint: TextView,
+        val bubbleX: Float,
+        val bubbleY: Float,
+        val warpLeft: Float
+    ) {
+        var onBubble = false
+        var done = false
+    }
+
+    private var pullDrag: PullDrag? = null
+    private var pullDownX = 0f
+    private var pullDownY = 0f
+    private var pullTracker: android.view.VelocityTracker? = null
+
+    /**
+     * Watches the finger on the bar. Nothing is taken from the tap, the hold
+     * or the sideways swipe until the finger has clearly gone up; from then
+     * the bar bends under it.
+     */
+    private fun pullTouch(view: View, event: MotionEvent): Boolean {
+        try {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    pullDownX = event.rawX
+                    pullDownY = event.rawY
+                    pullTracker?.recycle()
+                    pullTracker = android.view.VelocityTracker.obtain().also { it.addMovement(event) }
+                    return false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    pullTracker?.addMovement(event)
+                    val up = pullDownY - event.rawY
+                    val side = kotlin.math.abs(event.rawX - pullDownX)
+                    val drag = pullDrag
+                    if (drag == null) {
+                        if (!Prefs.pullForNewTab || tabsOpen || addressOpen()) return false
+                        if (up < dp(16) || up < side * 1.3f) return false
+                        // From here the bar is his: no tap, no hold.
+                        view.cancelLongPress()
+                        view.isPressed = false
+                        startPull() ?: return false
+                    }
+                    movePull(event.rawX, up)
+                    return true
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    pullTracker?.addMovement(event)
+                    pullTracker?.computeCurrentVelocity(1000)
+                    val speed = pullTracker?.yVelocity ?: 0f
+                    pullTracker?.recycle()
+                    pullTracker = null
+                    val drag = pullDrag ?: return false
+                    val chosen = event.actionMasked == MotionEvent.ACTION_UP && drag.onBubble
+                    endPull(drag, chosen)
+                    // A quick flick up that missed the + still runs his swipe-up choice.
+                    if (!chosen && event.actionMasked == MotionEvent.ACTION_UP && speed < -900f) {
+                        val action = Prefs.swipeUpAction
+                        if (action.isNotEmpty() && BarActions.find(action) != null) runBarAction(action)
+                    }
+                    return true
+                }
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "pulling the bar", e)
+            pullDrag?.let { endPull(it, false) }
+        }
+        return false
+    }
+
+    private fun addressOpen(): Boolean =
+        findViewById<View>(R.id.addressWrap)?.visibility == View.VISIBLE
+
+    /** Pictures the bar, hides it, and puts the bendable picture in its place. */
+    private fun startPull(): PullDrag? {
+        val root = findViewById<ViewGroup>(R.id.root) ?: return null
+        if (pill.width <= 0 || pill.height <= 0) return null
+        val pad = dp(70)
+        val picture = android.graphics.Bitmap.createBitmap(pill.width, pill.height, android.graphics.Bitmap.Config.ARGB_8888)
+        pill.draw(android.graphics.Canvas(picture))
+        val rootAt = IntArray(2)
+        val pillAt = IntArray(2)
+        root.getLocationInWindow(rootAt)
+        pill.getLocationInWindow(pillAt)
+        val left = (pillAt[0] - rootAt[0]).toFloat()
+        val top = (pillAt[1] - rootAt[1]).toFloat()
+
+        val layer = FrameLayout(this)
+        layer.isClickable = false
+        val scrim = View(this)
+        scrim.setBackgroundColor(Color.BLACK)
+        scrim.alpha = 0f
+        layer.addView(scrim, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+
+        val warp = PillWarp.WarpView(this, picture, pad)
+        warp.elevation = pill.elevation + dp(2)
+        layer.addView(warp, FrameLayout.LayoutParams(picture.width + pad * 2, picture.height + pad * 2))
+        warp.x = left - pad
+        warp.y = top - pad
+
+        val size = dp(48)
+        val bubble = TextView(this)
+        bubble.text = "+"
+        bubble.gravity = Gravity.CENTER
+        bubble.setTextSize(TypedValue.COMPLEX_UNIT_SP, 24f)
+        bubble.setTextColor(getColor(R.color.text_primary))
+        bubble.background = android.graphics.drawable.GradientDrawable().apply {
+            shape = android.graphics.drawable.GradientDrawable.OVAL
+            setColor(getColor(R.color.panel_solid))
+        }
+        bubble.elevation = dp(6).toFloat()
+        bubble.contentDescription = "New tab"
+        layer.addView(bubble, FrameLayout.LayoutParams(size, size))
+        val bubbleX = left + dp(28)
+        val bubbleY = top - dp(118)
+        bubble.x = bubbleX - size / 2f
+        bubble.y = bubbleY - size / 2f
+        bubble.scaleX = 0.2f
+        bubble.scaleY = 0.2f
+        bubble.alpha = 0f
+
+        val hint = TextView(this)
+        hint.text = "Slide to +  ·  release to cancel"
+        hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+        hint.setTypeface(hint.typeface, android.graphics.Typeface.BOLD)
+        hint.setTextColor(getColor(R.color.text_primary))
+        hint.setPadding(dp(14), dp(7), dp(14), dp(7))
+        hint.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(getColor(R.color.panel_solid))
+            cornerRadius = dp(16).toFloat()
+        }
+        hint.elevation = dp(4).toFloat()
+        hint.alpha = 0f
+        layer.addView(hint, FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT))
+        hint.post {
+            hint.x = left + pill.width / 2f - hint.width / 2f
+            hint.y = bubbleY - size / 2f - dp(44)
+        }
+
+        root.addView(layer, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        pill.alpha = 0f
+        if (Motion.haptics()) warp.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+        val drag = PullDrag(layer, scrim, warp, bubble, hint, bubbleX, bubbleY, left - pad)
+        pullDrag = drag
+        return drag
+    }
+
+    private fun movePull(rawX: Float, up: Float) {
+        val drag = pullDrag ?: return
+        if (drag.done) return
+        val root = findViewById<ViewGroup>(R.id.root) ?: return
+        val rootAt = IntArray(2)
+        root.getLocationInWindow(rootAt)
+        val x = rawX - rootAt[0]
+        val y = pullDownY - up - rootAt[1]
+        val most = dp(64).toFloat()
+        val lift = PillWarp.lift(up, most)
+        val share = (lift / most).coerceIn(0f, 1f)
+        drag.warp.focusX = x - drag.warpLeft
+        drag.warp.lift = lift
+        drag.scrim.alpha = 0.32f * share
+        val grow = 0.2f + 0.8f * share
+        val over = PillWarp.onBubble(x, y, drag.bubbleX, drag.bubbleY, dp(46).toFloat())
+        if (over != drag.onBubble) {
+            drag.onBubble = over
+            if (over && Motion.haptics()) drag.bubble.performHapticFeedback(android.view.HapticFeedbackConstants.KEYBOARD_TAP)
+            drag.hint.text = if (over) "Release for a new tab" else "Slide to +  ·  release to cancel"
+        }
+        val target = if (over) 1.3f else grow
+        drag.bubble.animate().scaleX(target).scaleY(target).alpha(share.coerceAtLeast(0.15f) + 0.25f)
+            .setInterpolator(PillWarp.Spring(0.55f, 16f)).setDuration(Motion.ms(260)).start()
+        drag.hint.alpha = share
+    }
+
+    /** Lets go: a new tab if he was on the +, and the bar springs back either way. */
+    private fun endPull(drag: PullDrag, chosen: Boolean) {
+        if (drag.done) return
+        drag.done = true
+        pullDrag = null
+        val from = drag.warp.lift
+        val settle = android.animation.ValueAnimator.ofFloat(0f, 1f)
+        settle.duration = Motion.ms(620)
+        settle.interpolator = PillWarp.Spring(0.32f, 15f)
+        settle.addUpdateListener {
+            // Past 1 the bar dips below its place and comes back: the wobble.
+            drag.warp.lift = from * (1f - it.animatedValue as Float)
+        }
+        val fade = Motion.ms(220)
+        drag.scrim.animate().alpha(0f).setDuration(fade).start()
+        drag.hint.animate().alpha(0f).setDuration(fade).start()
+        if (chosen) {
+            drag.bubble.animate().scaleX(2.2f).scaleY(2.2f).alpha(0f).setDuration(Motion.ms(260)).start()
+            newTab(null)
+        } else {
+            drag.bubble.animate().scaleX(0.2f).scaleY(0.2f).alpha(0f).setDuration(fade).start()
+        }
+        settle.addListener(object : android.animation.AnimatorListenerAdapter() {
+            override fun onAnimationEnd(animation: android.animation.Animator) {
+                pill.alpha = 1f
+                (drag.layer.parent as? ViewGroup)?.removeView(drag.layer)
+            }
+        })
+        settle.start()
     }
 
     private fun wireFind() {
@@ -2895,7 +3109,9 @@ class MainActivity : AppCompatActivity() {
         overlay.animate()
             .translationY(target)
             .alpha(if (open) 1f else 0f)
-            .setDuration(Motion.ms(200))
+            // Up with a spring that lands a hair past and settles; down quickly.
+            .setInterpolator(if (open) PillWarp.Spring(0.78f, 13f) else android.view.animation.AccelerateInterpolator(1.4f))
+            .setDuration(Motion.ms(if (open) 380 else 200))
             .withEndAction {
                 tabsAnimating = false
                 if (open) {
@@ -2936,13 +3152,23 @@ class MainActivity : AppCompatActivity() {
     /** The cards arrive one under the other rather than all at once. */
     private fun settleCards() {
         val cards = tabsCards ?: return
-        for (index in 0 until cards.childCount) {
+        val count = cards.childCount
+        for (index in 0 until count) {
             val card = cards.getChildAt(index)
-            card.translationY = dp(18).toFloat()
+            // Where the fan put it is where it lands.
+            val endY = card.translationY
+            val endScale = card.scaleX
+            val endAlpha = card.alpha.takeIf { it > 0f } ?: 1f
+            // The ones further down start further down, so the stack opens
+            // upward like a deck being fanned, each landing on a soft spring.
+            card.translationY = endY + (dp(40) + dp(14) * index.coerceAtMost(10)).toFloat()
+            card.scaleX = endScale * 0.94f
+            card.scaleY = 0.94f
             card.alpha = 0f
-            card.animate().translationY(0f).alpha(1f)
-                .setStartDelay((index * 22).toLong().coerceAtMost(220))
-                .setDuration(Motion.ms(170))
+            card.animate().translationY(endY).scaleX(endScale).scaleY(1f).alpha(endAlpha)
+                .setStartDelay(Motion.ms((index * 30).coerceAtMost(240)))
+                .setInterpolator(PillWarp.Spring(0.62f, 14f))
+                .setDuration(Motion.ms(460))
                 .start()
         }
     }

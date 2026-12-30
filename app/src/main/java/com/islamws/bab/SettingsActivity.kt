@@ -249,6 +249,9 @@ class SettingsActivity : AppCompatActivity() {
         switchRow(R.drawable.ic_reader, "Page title on the bar", "Instead of the site's name", Prefs.barShowsTitle) { on ->
             Prefs.barShowsTitle = on
         }
+        switchRow(R.drawable.ic_plus, "Pull the bar up for a new tab", "The bar bends under your finger; let go on the + above it", Prefs.pullForNewTab) { on ->
+            Prefs.pullForNewTab = on
+        }
         row(R.drawable.ic_bookmarks, "Tabs screen shortcuts", shortcutsLine()) { chooseTabShortcuts() }
         switchRow(R.drawable.ic_moon, "Reduce motion", "Bab's animations end at once, and the bar does not buzz", Prefs.reduceMotion) { on ->
             Prefs.reduceMotion = on

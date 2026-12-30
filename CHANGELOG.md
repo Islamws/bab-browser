@@ -9,6 +9,13 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Rubber bar**: pull the bar up and it bends under the finger like jelly,
+  the page dims and a + rises above it; let go on the + for a new tab, or
+  anywhere else and the bar springs back with a wobble (Settings › Bar &
+  gestures › Pull the bar up for a new tab).
+- **Springier tabs screen**: it rises on a spring, and the cards come up from
+  below one after another and land softly.
+
 - **Bar & gestures (Settings), ideas from Osiris 1.2.** Up to three buttons
   of his choice on the bar (presets: as it was, Classic, Reading, Power user,
   or his own), a swipe up and a swipe down on the bar that do what he picks,
