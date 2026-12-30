@@ -1022,3 +1022,26 @@ On any site they lead to, without saving it for that site	على أي موقع �
 There is no text to choose here	مفيش كلام يتحدد هنا
 Select the whole page	حدّد الصفحة كلها
 Page 	صفحة 
+What's new	الجديد
+what changed lately	اللي اتغيّر مؤخراً
+Downloads, PDFs and sharing	التحميلات والـ PDF والمشاركة
+This update lets you choose text in PDFs, download from the share menu without opening Bab, take only part of a stream, grab the files of a whole site, and resume downloads more safely.	التحديث ده بيخلّيك تحدد الكلام في ملفات الـ PDF، وتحمّل من قايمة المشاركة من غير ما تفتح باب، وتاخد جزء بس من البث، وتجمّع ملفات موقع كامل، وتكمّل التحميلات بأمان أكتر.
+New	الجديد
+Select text in PDFs	تحديد الكلام في الـ PDF
+On Android 15 or newer, hold a word and drag, then Copy, Select the whole page or Share.	على أندرويد 15 وأحدث، دوس دوسة طويلة على كلمة واسحب، وبعدها انسخ أو حدّد الصفحة كلها أو شارك.
+Share a link to "Download with Bab": a small window over the app you're in, with the size and one tap to download.	شارك أي لينك لـ «حمّل بباب»: شباك صغير فوق التطبيق اللي انت فيه، فيه الحجم ودوسة واحدة للتحميل.
+Part of a stream	جزء من البث
+Downloads › a stream's menu › Download a part only: type the start and the end.	التحميلات › قايمة البث › حمّل جزء بس: اكتب البداية والنهاية.
+Walks a site's pages and lists its pictures, videos and documents to tick and download. Settings › Downloads.	بيلف على صفحات الموقع ويطلعلك الصور والفيديوهات والملفات تعلّم عليها وتحمّلها. الإعدادات › التحميلات.
+Safer downloads	تحميلات أأمن
+Resuming checks the file did not change, progress is saved only once it is on the disk, and free space is checked first.	لما تكمّل تحميل بيتأكد إن الملف متغيّرش، وبيحفظ مكان الوقوف بعد ما البيانات تتكتب فعلاً، وبيشوف المساحة الفاضية الأول.
+A stopped download can take a new link and carry on from where it stopped.	التحميل الواقف ممكن تديله لينك جديد ويكمّل من مكان ما وقف.
+Real file endings	امتداد الملف الحقيقي
+Files like .md, .yml or .apk keep their own ending instead of gaining .txt or .zip.	ملفات زي .md و.yml و.apk بتفضل بامتدادها بدل ما يتزوّد عليها .txt أو .zip.
+Desktop mode through links	نسخة الكمبيوتر في اللينكات
+If you want: links from a computer page stay as on a computer. Settings › Browsing.	لو عايز: اللينكات من صفحة بنسخة الكمبيوتر تفضل بنسخة الكمبيوتر. الإعدادات › التصفح.
+Earlier changes	التغييرات اللي قبل كده
+more	كمان
+Every change	كل التغييرات
+The full list, on GitHub	القايمة كاملة على GitHub
+Let's go	يلا بينا
