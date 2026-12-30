@@ -484,7 +484,10 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Throwable) {
                 plan.tabs.map { Spaces.MAIN }
             }
-            plan.tabs.forEachIndexed { index, url ->
+            plan.tabs.forEachIndexed { index, saved ->
+                // A tab left on Google's sign-in comes back as a new tab: inside
+                // Bab that page can only be Google's refusal, kept from last time.
+                val url = saved.takeUnless { !Prefs.googleInside && GoogleSignIn.isSignIn(it) }
                 try {
                     newTab(url, select = false, sleeping = index > 0, inSpace = spaceOf.getOrElse(index) { Spaces.MAIN })
                 } catch (e: Throwable) {
@@ -2652,12 +2655,19 @@ class MainActivity : AppCompatActivity() {
         // here assumes Chrome: he does not have it.
         try {
             val provider = androidx.browser.customtabs.CustomTabsClient.getPackageName(this, null)
-            if (provider != null) {
-                val builder = androidx.browser.customtabs.CustomTabsIntent.Builder()
+            if (provider != null && provider != packageName) {
+                // The plain tab, as it always was. The ⬇ button is never put on a
+                // sign-in: from there it could only bring Google back into Bab,
+                // which Google refuses.
+                val tab = androidx.browser.customtabs.CustomTabsIntent.Builder()
                     .setShowTitle(true)
                     .setUrlBarHidingEnabled(true)
-                downloadButton()?.let { (icon, tap) -> builder.setActionButton(icon, Lang.t("Download with Bab"), tap, true) }
-                val tab = builder.build()
+                    .apply {
+                        if (!GoogleSignIn.isSignIn(url)) {
+                            downloadButton()?.let { (icon, tap) -> setActionButton(icon, Lang.t("Download with Bab"), tap, true) }
+                        }
+                    }
+                    .build()
                 tab.intent.setPackage(provider)
                 tab.launchUrl(this, uri)
                 return true
@@ -2665,11 +2675,16 @@ class MainActivity : AppCompatActivity() {
         } catch (e: Throwable) {
             CrashLog.record(this, "opening sign-in in a custom tab", e)
         }
-        // No Custom Tabs support: the phone's own browser still does the job.
+        // No Custom Tabs support: the phone's own browser still does the job,
+        // as long as it is not Bab itself (Bab set as the phone's browser would
+        // only take the page straight back in).
         try {
             val plain = Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (plain.resolveActivity(packageManager) != null) {
-                startActivity(plain)
+            val other = packageManager.queryIntentActivities(plain, 0)
+                .map { it.activityInfo.packageName }
+                .firstOrNull { it != packageName }
+            if (other != null) {
+                startActivity(plain.setPackage(other))
                 return true
             }
         } catch (e: Throwable) {
@@ -6374,6 +6389,15 @@ class MainActivity : AppCompatActivity() {
                     startedByTap = true
                 )
                 FileNav.Route.PAGE -> {
+                    // Google sign-in handed back to Bab from outside goes to the
+                    // browser again instead of being refused here.
+                    if (!Prefs.googleInside && GoogleSignIn.isSignIn(url)) {
+                        GoogleSignIn.note(url, true, "handed to Bab from outside")
+                        lastHandoffAt = 0L
+                        showSignInNotice(url)
+                        openInBrowser(url)
+                        return
+                    }
                     val tab = currentTab()
                     if (tab != null && (tab.address().isNullOrEmpty() || tab.address() == "about:blank")) {
                         tab.web.loadUrl(url)

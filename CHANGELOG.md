@@ -7,6 +7,14 @@ All notable changes to Bab are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+
+- Google sign-in could end up inside Bab and be refused ("Couldn't sign you
+  in"): the browser tab for a sign-in no longer carries the ⬇ button, a
+  sign-in handed back to Bab goes out to the browser again, and the fallback
+  never picks Bab itself as the browser. A tab left on Google's sign-in
+  comes back as a new tab, not as Google's refusal kept from last time.
+
 ### Added
 
 - **Small player:** leave a tab whose video is playing and the video goes on
