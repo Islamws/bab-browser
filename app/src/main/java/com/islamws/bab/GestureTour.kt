@@ -41,7 +41,7 @@ object GestureTour {
         layer.elevation = 100f
         var index = 0
         fun finish() {
-            layer.animate().alpha(0f).setDuration(180).withEndAction {
+            layer.animate().alpha(0f).setDuration(Motion.ms(180)).withEndAction {
                 root.removeView(layer)
                 done()
             }.start()
@@ -55,7 +55,7 @@ object GestureTour {
             layer.showStep(usable[i], i, usable.size, onNext = { go(index + 1) }, onSkip = { finish() })
         }
         layer.alpha = 0f
-        layer.animate().alpha(1f).setDuration(220).start()
+        layer.animate().alpha(1f).setDuration(Motion.ms(220)).start()
         layer.post { go(0) }
     }
 
@@ -171,7 +171,7 @@ object GestureTour {
             card.layoutParams = params
             card.alpha = 0f
             card.translationY = dp(14f)
-            card.animate().alpha(1f).translationY(0f).setDuration(240).start()
+            card.animate().alpha(1f).translationY(0f).setDuration(Motion.ms(240)).start()
             invalidate()
         }
 

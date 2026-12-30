@@ -75,6 +75,7 @@ class SettingsActivity : AppCompatActivity() {
         db = Db.get(this)
         setContentView(R.layout.activity_settings)
         container = findViewById(R.id.settingsList)
+        addSearchBox()
         findViewById<ImageView>(R.id.back)?.setOnClickListener { finish() }
         findViewById<TextView>(R.id.screenTitle)?.let { Grouped.bigTitle(this, it) }
         findViewById<BackdropView>(R.id.backdrop)?.refresh()
@@ -237,6 +238,22 @@ class SettingsActivity : AppCompatActivity() {
         }
         row(R.drawable.ic_doc, getString(R.string.settings_which_lists), getString(R.string.settings_which_lists_sub)) { showLists() }
 
+        section("Bar & gestures")
+        row(R.drawable.ic_grid, "Bar buttons", barButtonsLine()) { chooseBarButtons() }
+        row(R.drawable.ic_forward, "Swipe up on the bar", BarActions.label(Prefs.swipeUpAction.ifEmpty { null })) {
+            chooseSwipe(up = true)
+        }
+        row(R.drawable.ic_later, "Swipe down on the bar", BarActions.label(Prefs.swipeDownAction.ifEmpty { null })) {
+            chooseSwipe(up = false)
+        }
+        switchRow(R.drawable.ic_reader, "Page title on the bar", "Instead of the site's name", Prefs.barShowsTitle) { on ->
+            Prefs.barShowsTitle = on
+        }
+        row(R.drawable.ic_bookmarks, "Tabs screen shortcuts", shortcutsLine()) { chooseTabShortcuts() }
+        switchRow(R.drawable.ic_moon, "Reduce motion", "Bab's animations end at once, and the bar does not buzz", Prefs.reduceMotion) { on ->
+            Prefs.reduceMotion = on
+        }
+
         section(getString(R.string.settings_section_downloads))
         switchRow(
             R.drawable.ic_wifi,
@@ -375,6 +392,7 @@ class SettingsActivity : AppCompatActivity() {
             crashLine(crash)
         ) { showCrash(crash) }
         row("Bab ${BuildConfig.VERSION_NAME}", "Build ${BuildConfig.VERSION_CODE}") {}
+        if (settingsQuery.isNotBlank()) applySearch()
     }
 
     /** A new rounded card, with its name over it; the rows after it go inside. */
@@ -616,6 +634,148 @@ class SettingsActivity : AppCompatActivity() {
             toast("All saved logins deleted")
         }
         sheet.show()
+    }
+
+    private fun barButtonsLine(): String {
+        val keys = BarActions.decode(Prefs.barButtons, BarActions.MAX_BUTTONS)
+        return if (keys.isEmpty()) "None, the bar as it was" else keys.joinToString(", ") { BarActions.label(it) }
+    }
+
+    private fun shortcutsLine(): String {
+        val keys = BarActions.decode(Prefs.tabShortcuts, BarActions.MAX_SHORTCUTS)
+        return if (keys.isEmpty()) "None" else keys.joinToString(", ") { BarActions.label(it) }
+    }
+
+    /** Ready-made sets first, then each button with a tick, up to three. */
+    private fun chooseBarButtons() {
+        val sheet = Panel.sheet(this).title("Bar buttons")
+        val now = BarActions.decode(Prefs.barButtons, BarActions.MAX_BUTTONS)
+        BarActions.PRESETS.forEach { (name, keys) ->
+            sheet.row(
+                name,
+                sub = if (keys.isEmpty()) "No extra buttons" else keys.joinToString(", ") { BarActions.label(it) },
+                trailing = if (keys == now) "Used" else null
+            ) {
+                Prefs.barButtons = BarActions.encode(keys)
+                build()
+            }
+        }
+        sheet.row("Choose your own", sub = "Up to " + BarActions.MAX_BUTTONS + " buttons, in the order you tick them") {
+            pickActions("Bar buttons", BarActions.MAX_BUTTONS, { Prefs.barButtons }) { Prefs.barButtons = it }
+        }
+        sheet.show()
+    }
+
+    private fun chooseTabShortcuts() {
+        pickActions("Tabs screen shortcuts", BarActions.MAX_SHORTCUTS, { Prefs.tabShortcuts }) { Prefs.tabShortcuts = it }
+    }
+
+    /** A list with ticks; a tap adds or takes away, and the sheet opens again to show it. */
+    private fun pickActions(title: String, most: Int, read: () -> String, write: (String) -> Unit) {
+        val sheet = Panel.sheet(this).title(title)
+        val now = BarActions.decode(read(), most)
+        sheet.row("Clear", sub = "None") {
+            write("")
+            build()
+        }
+        BarActions.CHOICES.forEach { choice ->
+            val at = now.indexOf(choice.key)
+            sheet.row(choice.label, trailing = if (at >= 0) "✓ " + (at + 1) else null) {
+                val next = BarActions.toggle(now, choice.key, most)
+                if (next == now && at < 0) toast("Up to $most. Take one away first.")
+                write(BarActions.encode(next))
+                build()
+                pickActions(title, most, read, write)
+            }
+        }
+        sheet.show()
+    }
+
+    private fun chooseSwipe(up: Boolean) {
+        val sheet = Panel.sheet(this).title(if (up) "Swipe up on the bar" else "Swipe down on the bar")
+        val now = if (up) Prefs.swipeUpAction else Prefs.swipeDownAction
+        sheet.row("Off", sub = "As it was", trailing = if (now.isEmpty()) "Used" else null) {
+            if (up) Prefs.swipeUpAction = "" else Prefs.swipeDownAction = ""
+            build()
+        }
+        BarActions.CHOICES.forEach { choice ->
+            sheet.row(choice.label, trailing = if (now == choice.key) "Used" else null) {
+                if (up) Prefs.swipeUpAction = choice.key else Prefs.swipeDownAction = choice.key
+                build()
+            }
+        }
+        sheet.show()
+    }
+
+    // ---- Searching the settings --------------------------------------------
+
+    private var settingsQuery = ""
+
+    /** The box over the list; what he types narrows it to the rows that say it. */
+    private fun addSearchBox() {
+        val parent = container.parent as? LinearLayout ?: return
+        val box = android.widget.EditText(this)
+        box.hint = if (Lang.arabic()) "دوّر في الإعدادات" else "Search settings"
+        box.setSingleLine(true)
+        box.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 15f)
+        box.setTextColor(getColor(R.color.text_primary))
+        box.setHintTextColor(getColor(R.color.text_secondary))
+        box.background = android.graphics.drawable.GradientDrawable().apply {
+            setColor(0x14000000)
+            cornerRadius = 16f * resources.displayMetrics.density
+        }
+        val pad = (14 * resources.displayMetrics.density).toInt()
+        box.setPadding(pad, pad * 3 / 4, pad, pad * 3 / 4)
+        box.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun onTextChanged(t: CharSequence?, a: Int, b: Int, c: Int) = Unit
+            override fun afterTextChanged(t: android.text.Editable?) {
+                settingsQuery = t?.toString().orEmpty()
+                applySearch()
+            }
+        })
+        val params = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        params.setMargins(pad + pad / 7, pad / 3, pad + pad / 7, pad / 2)
+        parent.addView(box, parent.indexOfChild(container), params)
+    }
+
+    private fun textOf(view: View): String {
+        if (view is TextView) return view.text?.toString().orEmpty()
+        if (view !is android.view.ViewGroup) return ""
+        val out = StringBuilder()
+        for (i in 0 until view.childCount) out.append(textOf(view.getChildAt(i))).append(' ')
+        return out.toString()
+    }
+
+    /** Rows that do not say what he typed are hidden, and a card left empty goes with its name. */
+    private fun applySearch() {
+        val query = settingsQuery.trim()
+        var label: View? = null
+        for (i in 0 until container.childCount) {
+            val child = container.getChildAt(i)
+            if (child is TextView) {
+                label = child
+                continue
+            }
+            val card = child as? LinearLayout ?: continue
+            val labelHit = query.isNotEmpty() && SettingsSearch.matches(textOf(label ?: card), query)
+            var any = false
+            for (r in 0 until card.childCount) {
+                val row = card.getChildAt(r)
+                val text = textOf(row)
+                val show = when {
+                    query.isEmpty() -> true
+                    text.isBlank() -> false
+                    else -> labelHit || SettingsSearch.matches(text, query)
+                }
+                row.visibility = if (show) View.VISIBLE else View.GONE
+                if (show && text.isNotBlank()) any = true
+            }
+            val showCard = query.isEmpty() || any
+            card.visibility = if (showCard) View.VISIBLE else View.GONE
+            label?.visibility = if (showCard) View.VISIBLE else View.GONE
+            label = null
+        }
     }
 
     /** Logins for servers that ask before handing over a file. */

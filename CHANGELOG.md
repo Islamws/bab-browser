@@ -9,6 +9,15 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Bar & gestures (Settings), ideas from Osiris 1.2.** Up to three buttons
+  of his choice on the bar (presets: as it was, Classic, Reading, Power user,
+  or his own), a swipe up and a swipe down on the bar that do what he picks,
+  the page title instead of the site's name, up to three shortcuts on the tabs
+  screen, and Reduce motion (Bab's animations end at once, no buzz). All of
+  it starts off, so the bar is as it was.
+- **Search settings**: a box over the settings narrows the list to the rows
+  that say every word he typed, in English or Arabic.
+
 - **Grab media sees what the page fetched**, not only what is written in it:
   the browser's own list of loaded files (resource timing) joins the links,
   so a song or video a script loaded shows up too. Stream pieces and tiny
