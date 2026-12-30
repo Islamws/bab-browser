@@ -3101,23 +3101,34 @@ class MainActivity : AppCompatActivity() {
         tabsAnimating = true
         val height = overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
         val target = if (open) 0f else height.toFloat()
-        // The page grows back as the switcher leaves, in the same motion it
-        // shrank with.
+        // Opened from the bar (not dragged up by hand): the cards rise with the
+        // screen in the same motion, rather than vanishing and coming back
+        // once it has landed.
+        val fromBottom = open && overlay.translationY >= height * 0.9f
+        if (open) {
+            fanCards(1f)
+            if (fromBottom) settleCards()
+        }
+        // One curve for the page and the screen, so they move as one: a spring
+        // up, and a smooth ease down that is moving from the first frame.
+        val curve: android.animation.TimeInterpolator =
+            if (open) PillWarp.Spring(0.82f, 12f) else android.view.animation.PathInterpolator(0.35f, 0f, 0.65f, 1f)
+        val length = Motion.ms(if (open) 420 else 240)
         webContainer.animate().scaleX(if (open) 0.94f else 1f).scaleY(if (open) 0.94f else 1f)
             .alpha(if (open) 0.45f else 1f)
-            .setDuration(Motion.ms(200)).start()
+            .setInterpolator(curve)
+            .setDuration(length).start()
         overlay.animate()
             .translationY(target)
-            .alpha(if (open) 1f else 0f)
-            // Up with a spring that lands a hair past and settles; down quickly.
-            .setInterpolator(if (open) PillWarp.Spring(0.78f, 13f) else android.view.animation.AccelerateInterpolator(1.4f))
-            .setDuration(Motion.ms(if (open) 380 else 200))
+            // The screen stays solid on the way down: fading it over the page
+            // is what made the closing look muddy.
+            .alpha(if (open) 1f else overlay.alpha)
+            .setInterpolator(curve)
+            .setDuration(length)
             .withEndAction {
                 tabsAnimating = false
                 if (open) {
                     tabsOpen = true
-                    fanCards(1f)
-                    settleCards()
                 } else {
                     tabsOpen = false
                     overlay.visibility = View.GONE
@@ -3138,11 +3149,9 @@ class MainActivity : AppCompatActivity() {
             val height = overlay.height.takeIf { it > 0 } ?: resources.displayMetrics.heightPixels
             overlay.visibility = View.VISIBLE
             overlay.translationY = height.toFloat()
-            overlay.alpha = 0f
-            // The page steps back as the cards come forward, which is what makes
-            // the switcher feel like it opened rather than appeared.
-            webContainer.animate().scaleX(0.94f).scaleY(0.94f).alpha(0.45f)
-                .setDuration(Motion.ms(200)).start()
+            overlay.alpha = 1f
+            // The page steps back as the cards come forward (in finishTabsSheet,
+            // on the same curve), which is what makes the switcher feel opened.
             finishTabsSheet(true)
         } catch (e: Throwable) {
             CrashLog.record(this, "opening the tabs screen", e)
@@ -3161,14 +3170,14 @@ class MainActivity : AppCompatActivity() {
             val endAlpha = card.alpha.takeIf { it > 0f } ?: 1f
             // The ones further down start further down, so the stack opens
             // upward like a deck being fanned, each landing on a soft spring.
-            card.translationY = endY + (dp(40) + dp(14) * index.coerceAtMost(10)).toFloat()
+            card.translationY = endY + (dp(24) + dp(18) * index.coerceAtMost(10)).toFloat()
             card.scaleX = endScale * 0.94f
             card.scaleY = 0.94f
-            card.alpha = 0f
+            card.alpha = endAlpha * 0.3f
             card.animate().translationY(endY).scaleX(endScale).scaleY(1f).alpha(endAlpha)
-                .setStartDelay(Motion.ms((index * 30).coerceAtMost(240)))
-                .setInterpolator(PillWarp.Spring(0.62f, 14f))
-                .setDuration(Motion.ms(460))
+                .setStartDelay(Motion.ms((40 + index * 28).coerceAtMost(260)))
+                .setInterpolator(PillWarp.Spring(0.7f, 13f))
+                .setDuration(Motion.ms(480))
                 .start()
         }
     }

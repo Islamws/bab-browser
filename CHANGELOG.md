@@ -9,6 +9,11 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Smoother tabs screen**: the cards now rise with the screen in one motion
+  instead of vanishing for a moment once it lands, and closing eases out from
+  the first frame instead of starting slowly; the screen no longer fades over
+  the page on the way down.
+
 - **Customize bar** (Settings › Bar & gestures): one page with a small bar
   at the top that changes the moment a choice does, and every choice under
   it: presets, the buttons with their order, swipes, pull for a new tab, page
