@@ -112,6 +112,7 @@
             android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|keyboardHidden|density"
             android:windowSoftInputMode="adjustResize" />
         <activity android:name=".SettingsActivity" android:exported="false" />
+        <activity android:name=".BarCustomizeActivity" android:exported="false" />
         <!-- A site from the Home screen, as an app: each one its own card in
              Recents, opened by the shortcut Bab pinned for it. -->
         <activity

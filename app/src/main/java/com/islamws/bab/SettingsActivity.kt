@@ -239,22 +239,8 @@ class SettingsActivity : AppCompatActivity() {
         row(R.drawable.ic_doc, getString(R.string.settings_which_lists), getString(R.string.settings_which_lists_sub)) { showLists() }
 
         section("Bar & gestures")
-        row(R.drawable.ic_grid, "Bar buttons", barButtonsLine()) { chooseBarButtons() }
-        row(R.drawable.ic_forward, "Swipe up on the bar", BarActions.label(Prefs.swipeUpAction.ifEmpty { null })) {
-            chooseSwipe(up = true)
-        }
-        row(R.drawable.ic_later, "Swipe down on the bar", BarActions.label(Prefs.swipeDownAction.ifEmpty { null })) {
-            chooseSwipe(up = false)
-        }
-        switchRow(R.drawable.ic_reader, "Page title on the bar", "Instead of the site's name", Prefs.barShowsTitle) { on ->
-            Prefs.barShowsTitle = on
-        }
-        switchRow(R.drawable.ic_plus, "Pull the bar up for a new tab", "The bar bends under your finger; let go on the + above it", Prefs.pullForNewTab) { on ->
-            Prefs.pullForNewTab = on
-        }
-        row(R.drawable.ic_bookmarks, "Tabs screen shortcuts", shortcutsLine()) { chooseTabShortcuts() }
-        switchRow(R.drawable.ic_moon, "Reduce motion", "Bab's animations end at once, and the bar does not buzz", Prefs.reduceMotion) { on ->
-            Prefs.reduceMotion = on
+        row(R.drawable.ic_grid, "Customize bar", "Buttons, presets, swipes, pull for a new tab, page title, tabs shortcuts, motion") {
+            startActivity(Intent(this, BarCustomizeActivity::class.java))
         }
 
         section(getString(R.string.settings_section_downloads))
@@ -635,77 +621,6 @@ class SettingsActivity : AppCompatActivity() {
             Passwords.clear(this)
             build()
             toast("All saved logins deleted")
-        }
-        sheet.show()
-    }
-
-    private fun barButtonsLine(): String {
-        val keys = BarActions.decode(Prefs.barButtons, BarActions.MAX_BUTTONS)
-        return if (keys.isEmpty()) "None, the bar as it was" else keys.joinToString(", ") { BarActions.label(it) }
-    }
-
-    private fun shortcutsLine(): String {
-        val keys = BarActions.decode(Prefs.tabShortcuts, BarActions.MAX_SHORTCUTS)
-        return if (keys.isEmpty()) "None" else keys.joinToString(", ") { BarActions.label(it) }
-    }
-
-    /** Ready-made sets first, then each button with a tick, up to three. */
-    private fun chooseBarButtons() {
-        val sheet = Panel.sheet(this).title("Bar buttons")
-        val now = BarActions.decode(Prefs.barButtons, BarActions.MAX_BUTTONS)
-        BarActions.PRESETS.forEach { (name, keys) ->
-            sheet.row(
-                name,
-                sub = if (keys.isEmpty()) "No extra buttons" else keys.joinToString(", ") { BarActions.label(it) },
-                trailing = if (keys == now) "Used" else null
-            ) {
-                Prefs.barButtons = BarActions.encode(keys)
-                build()
-            }
-        }
-        sheet.row("Choose your own", sub = "Up to " + BarActions.MAX_BUTTONS + " buttons, in the order you tick them") {
-            pickActions("Bar buttons", BarActions.MAX_BUTTONS, { Prefs.barButtons }) { Prefs.barButtons = it }
-        }
-        sheet.show()
-    }
-
-    private fun chooseTabShortcuts() {
-        pickActions("Tabs screen shortcuts", BarActions.MAX_SHORTCUTS, { Prefs.tabShortcuts }) { Prefs.tabShortcuts = it }
-    }
-
-    /** A list with ticks; a tap adds or takes away, and the sheet opens again to show it. */
-    private fun pickActions(title: String, most: Int, read: () -> String, write: (String) -> Unit) {
-        val sheet = Panel.sheet(this).title(title)
-        val now = BarActions.decode(read(), most)
-        sheet.row("Clear", sub = "None") {
-            write("")
-            build()
-        }
-        BarActions.CHOICES.forEach { choice ->
-            val at = now.indexOf(choice.key)
-            sheet.row(choice.label, trailing = if (at >= 0) "✓ " + (at + 1) else null) {
-                val next = BarActions.toggle(now, choice.key, most)
-                if (next == now && at < 0) toast("Up to $most. Take one away first.")
-                write(BarActions.encode(next))
-                build()
-                pickActions(title, most, read, write)
-            }
-        }
-        sheet.show()
-    }
-
-    private fun chooseSwipe(up: Boolean) {
-        val sheet = Panel.sheet(this).title(if (up) "Swipe up on the bar" else "Swipe down on the bar")
-        val now = if (up) Prefs.swipeUpAction else Prefs.swipeDownAction
-        sheet.row("Off", sub = "As it was", trailing = if (now.isEmpty()) "Used" else null) {
-            if (up) Prefs.swipeUpAction = "" else Prefs.swipeDownAction = ""
-            build()
-        }
-        BarActions.CHOICES.forEach { choice ->
-            sheet.row(choice.label, trailing = if (now == choice.key) "Used" else null) {
-                if (up) Prefs.swipeUpAction = choice.key else Prefs.swipeDownAction = choice.key
-                build()
-            }
         }
         sheet.show()
     }
