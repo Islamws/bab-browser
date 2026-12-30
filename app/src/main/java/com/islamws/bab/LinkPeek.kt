@@ -252,10 +252,10 @@ class LinkPeek(
                 MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
                     val down = event.rawY - startY
                     if (moving && PeekDrag.closes(down, card.height.toFloat())) {
-                        card.animate().translationY(card.height.toFloat()).setDuration(160)
+                        card.animate().translationY(card.height.toFloat()).setDuration(Motion.ms(160))
                             .withEndAction { dialog.dismiss() }.start()
                     } else {
-                        card.animate().translationY(0f).setDuration(160).start()
+                        card.animate().translationY(0f).setDuration(Motion.ms(160)).start()
                         if (!moving && event.actionMasked == MotionEvent.ACTION_UP) view.performClick()
                     }
                     return true

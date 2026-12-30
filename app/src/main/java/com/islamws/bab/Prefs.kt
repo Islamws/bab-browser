@@ -198,6 +198,38 @@ object Prefs {
         get() = sp.getInt("max_speed_kb", 0)
         set(value) = sp.edit().putInt("max_speed_kb", value.coerceAtLeast(0)).apply()
 
+    /** The bar's extra buttons, as [BarActions] keys; empty is the bar as it always was. */
+    var barButtons: String
+        get() = sp.getString("bar_buttons", "") ?: ""
+        set(value) = sp.edit().putString("bar_buttons", value).apply()
+
+    /** What a swipe up / down on the bar does; empty is nothing, as before. */
+    var swipeUpAction: String
+        get() = sp.getString("swipe_up_action", "") ?: ""
+        set(value) = sp.edit().putString("swipe_up_action", value).apply()
+
+    var swipeDownAction: String
+        get() = sp.getString("swipe_down_action", "") ?: ""
+        set(value) = sp.edit().putString("swipe_down_action", value).apply()
+
+    /** The bar shows the page's title instead of the site's name. */
+    var barShowsTitle: Boolean
+        get() = sp.getBoolean("bar_shows_title", false)
+        set(value) = sp.edit().putBoolean("bar_shows_title", value).apply()
+
+    /** Shortcuts on the tabs screen, as [BarActions] keys. */
+    var tabShortcuts: String
+        get() = sp.getString("tab_shortcuts", "") ?: ""
+        set(value) = sp.edit().putString("tab_shortcuts", value).apply()
+
+    /** Bab's own animations end at once and the bar does not buzz. */
+    var reduceMotion: Boolean
+        get() = sp.getBoolean("reduce_motion", false)
+        set(value) = sp.edit().putBoolean("reduce_motion", value).apply()
+
+    /** [reduceMotion], false before Prefs is ready (a test, an early view). */
+    fun reduceMotionSafe(): Boolean = ::sp.isInitialized && reduceMotion
+
     /** A ceiling for one file alone, in KB per second; 0 means only the general one. */
     fun jobSpeedKb(id: Long): Int = if (!::sp.isInitialized) 0 else sp.getInt("job_speed_" + id, 0)
 

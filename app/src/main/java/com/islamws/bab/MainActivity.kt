@@ -174,6 +174,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var linkBadge: ImageView
     private lateinit var siteIcon: ImageView
     private lateinit var pill: LinearLayout
+
+    /** The buttons he chose for the bar, in front of the tab count. */
+    private var barExtra: LinearLayout? = null
+    private var barExtraShown = ""
     private lateinit var pillRow: LinearLayout
     private lateinit var arcPrev: ArcView
     private lateinit var arcNext: ArcView
@@ -979,6 +983,13 @@ class MainActivity : AppCompatActivity() {
         // lands at once and nothing waits on a gesture to finish.
         pillSwipe = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
             override fun onFling(e1: MotionEvent?, e2: MotionEvent, velocityX: Float, velocityY: Float): Boolean {
+                // Up and down do what he picked in Settings, and nothing by default.
+                if (kotlin.math.abs(velocityY) > kotlin.math.abs(velocityX) && kotlin.math.abs(velocityY) >= 600f) {
+                    val action = if (velocityY < 0) Prefs.swipeUpAction else Prefs.swipeDownAction
+                    if (action.isEmpty() || BarActions.find(action) == null) return false
+                    runBarAction(action)
+                    return true
+                }
                 if (kotlin.math.abs(velocityX) < 450f) return false
                 if (kotlin.math.abs(velocityX) <= kotlin.math.abs(velocityY)) return false
                 switchTab(if (velocityX < 0) 1 else -1)
@@ -1024,7 +1035,13 @@ class MainActivity : AppCompatActivity() {
         val url = tab.web.url ?: tab.url
         val host = Urls.host(url)
         pageHost = host
-        pillTitle.text = if (host.isEmpty()) "Search" else host
+        pillTitle.text = when {
+            host.isEmpty() -> "Search"
+            Prefs.barShowsTitle && tab.title.isNotBlank() -> tab.title
+            else -> host
+        }
+        pillTitle.ellipsize = if (Prefs.barShowsTitle && host.isNotEmpty()) android.text.TextUtils.TruncateAt.END else android.text.TextUtils.TruncateAt.MIDDLE
+        fillBarButtons()
         val icon = tab.icon ?: Favicons.cached(this, host)
         if (host.isEmpty()) {
             siteIcon.visibility = View.GONE
@@ -1726,7 +1743,7 @@ class MainActivity : AppCompatActivity() {
         addressWrap.animate()
             .translationY(0f)
             .alpha(1f)
-            .setDuration(170)
+            .setDuration(Motion.ms(170))
             .withEndAction {
                 addressReveal.done()
                 raiseKeyboard()
@@ -1825,13 +1842,13 @@ class MainActivity : AppCompatActivity() {
         val manager = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         manager.setPrimaryClip(ClipData.newPlainText("Bab", text))
         try {
-            addressCopy.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
+            if (Motion.haptics()) addressCopy.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP)
         } catch (e: Throwable) {
             // A phone that cannot buzz still copies.
         }
         addressCopy.setColorFilter(getColor(R.color.accent))
-        addressCopy.animate().scaleX(1.15f).scaleY(1.15f).setDuration(90).withEndAction {
-            addressCopy.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+        addressCopy.animate().scaleX(1.15f).scaleY(1.15f).setDuration(Motion.ms(90)).withEndAction {
+            addressCopy.animate().scaleX(1f).scaleY(1f).setDuration(Motion.ms(120)).start()
             addressCopy.postDelayed({ addressCopy.clearColorFilter() }, 450)
         }.start()
         toast("Copied")
@@ -1863,6 +1880,66 @@ class MainActivity : AppCompatActivity() {
      * It reads the page's own state, so desktop, reader, the bookmark and the
      * pin show whether they are on rather than just sitting there.
      */
+    /** A bar button, a bar swipe or a tabs-screen shortcut, by its [BarActions] key. */
+    private fun runBarAction(key: String) {
+        try {
+            when (key) {
+                BarActions.FORWARD -> {
+                    val web = currentTab()?.web
+                    if (web != null && web.canGoForward()) web.goForward() else toast("Nothing to go forward to")
+                }
+                BarActions.TOOLS -> showQuickPanel()
+                else -> quickAction(key)
+            }
+        } catch (e: Throwable) {
+            CrashLog.record(this, "running a bar action", e)
+        }
+    }
+
+    /**
+     * The buttons he chose, in front of the tab count. None chosen leaves the
+     * bar exactly as it always was. Built again only when the choice changed.
+     */
+    private fun fillBarButtons() {
+        try {
+            val keys = BarActions.decode(Prefs.barButtons, BarActions.MAX_BUTTONS)
+            val shown = BarActions.encode(keys)
+            val forwardState = if (BarActions.FORWARD in keys) (currentTab()?.web?.canGoForward() == true).toString() else ""
+            if (shown == barExtraShown && barExtra != null) {
+                barExtra?.findViewWithTag<View>(BarActions.FORWARD)?.alpha = if (forwardState == "true") 1f else 0.35f
+                return
+            }
+            barExtraShown = shown
+            val box = barExtra ?: LinearLayout(this).also { made ->
+                made.orientation = LinearLayout.HORIZONTAL
+                made.gravity = Gravity.CENTER_VERTICAL
+                pill.addView(made, pill.indexOfChild(tabCount))
+                barExtra = made
+            }
+            box.removeAllViews()
+            keys.forEach { key ->
+                val choice = BarActions.find(key) ?: return@forEach
+                val button = ImageView(this)
+                button.setImageResource(choice.icon)
+                button.imageTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.text_primary))
+                button.setPadding(dp(9), dp(10), dp(9), dp(10))
+                button.contentDescription = choice.label
+                button.tag = key
+                button.setOnClickListener { runBarAction(key) }
+                button.setOnLongClickListener {
+                    toast(choice.label)
+                    true
+                }
+                if (key == BarActions.FORWARD) button.alpha = if (forwardState == "true") 1f else 0.35f
+                box.addView(button, LinearLayout.LayoutParams(dp(36), dp(40)))
+            }
+            box.visibility = if (keys.isEmpty()) View.GONE else View.VISIBLE
+            pillTitle.maxWidth = dp(BarActions.titleRoom(keys.size))
+        } catch (e: Throwable) {
+            CrashLog.record(this, "building the bar buttons", e)
+        }
+    }
+
     private fun showQuickPanel() {
         try {
             val tab = currentTab() ?: return
@@ -2668,7 +2745,7 @@ class MainActivity : AppCompatActivity() {
             pillRow.animate()
                 .translationY(pillRow.height + dp(24).toFloat())
                 .alpha(0f)
-                .setDuration(180)
+                .setDuration(Motion.ms(180))
                 .start()
         } catch (e: Throwable) {
             // Leave it where it is.
@@ -2679,7 +2756,7 @@ class MainActivity : AppCompatActivity() {
         if (!pillHidden) return
         pillHidden = false
         try {
-            pillRow.animate().translationY(0f).alpha(1f).setDuration(180).start()
+            pillRow.animate().translationY(0f).alpha(1f).setDuration(Motion.ms(180)).start()
         } catch (e: Throwable) {
             // Leave it where it is.
         }
@@ -2814,11 +2891,11 @@ class MainActivity : AppCompatActivity() {
         // shrank with.
         webContainer.animate().scaleX(if (open) 0.94f else 1f).scaleY(if (open) 0.94f else 1f)
             .alpha(if (open) 0.45f else 1f)
-            .setDuration(200).start()
+            .setDuration(Motion.ms(200)).start()
         overlay.animate()
             .translationY(target)
             .alpha(if (open) 1f else 0f)
-            .setDuration(200)
+            .setDuration(Motion.ms(200))
             .withEndAction {
                 tabsAnimating = false
                 if (open) {
@@ -2849,7 +2926,7 @@ class MainActivity : AppCompatActivity() {
             // The page steps back as the cards come forward, which is what makes
             // the switcher feel like it opened rather than appeared.
             webContainer.animate().scaleX(0.94f).scaleY(0.94f).alpha(0.45f)
-                .setDuration(200).start()
+                .setDuration(Motion.ms(200)).start()
             finishTabsSheet(true)
         } catch (e: Throwable) {
             CrashLog.record(this, "opening the tabs screen", e)
@@ -2865,7 +2942,7 @@ class MainActivity : AppCompatActivity() {
             card.alpha = 0f
             card.animate().translationY(0f).alpha(1f)
                 .setStartDelay((index * 22).toLong().coerceAtMost(220))
-                .setDuration(170)
+                .setDuration(Motion.ms(170))
                 .start()
         }
     }
@@ -2991,6 +3068,37 @@ class MainActivity : AppCompatActivity() {
             tabAction("Look ▾", true) { chooseTabsLook() },
             LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         )
+        fillTabShortcuts(row)
+    }
+
+    /** The shortcuts he picked for this screen, in a row of their own under the actions. */
+    private var tabShortcutRow: LinearLayout? = null
+
+    private fun fillTabShortcuts(actions: LinearLayout) {
+        try {
+            val keys = BarActions.decode(Prefs.tabShortcuts, BarActions.MAX_SHORTCUTS)
+            val parent = actions.parent as? LinearLayout ?: return
+            val row = tabShortcutRow ?: LinearLayout(this).also { made ->
+                made.orientation = LinearLayout.HORIZONTAL
+                made.setPadding(dp(2), 0, dp(2), dp(10))
+                parent.addView(made, parent.indexOfChild(actions) + 1)
+                tabShortcutRow = made
+            }
+            row.removeAllViews()
+            keys.forEach { key ->
+                val choice = BarActions.find(key) ?: return@forEach
+                row.addView(
+                    tabAction(choice.label, true) {
+                        closeTabsSheet()
+                        runBarAction(key)
+                    },
+                    LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                )
+            }
+            row.visibility = if (keys.isEmpty()) View.GONE else View.VISIBLE
+        } catch (e: Throwable) {
+            CrashLog.record(this, "showing the tabs shortcuts", e)
+        }
     }
 
     /**
@@ -3010,7 +3118,7 @@ class MainActivity : AppCompatActivity() {
                     dragging = false
                     // The card under his finger lifts a little, so the stack
                     // answers him before he has decided anything.
-                    view.animate().scaleX(1.015f).scaleY(1.015f).setDuration(90).start()
+                    view.animate().scaleX(1.015f).scaleY(1.015f).setDuration(Motion.ms(90)).start()
                     // The pull down that spreads the cards still gets the gesture.
                     pullDown.onTouch(view, event)
                     false
@@ -3029,7 +3137,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 android.view.MotionEvent.ACTION_UP -> {
-                    view.animate().scaleX(1f).scaleY(1f).setDuration(120).start()
+                    view.animate().scaleX(1f).scaleY(1f).setDuration(Motion.ms(120)).start()
                     val dx = event.rawX - downX
                     val dy = event.rawY - downY
                     if (!dragging) {
@@ -3043,7 +3151,7 @@ class MainActivity : AppCompatActivity() {
                             view.animate()
                                 .translationX(if (dx > 0) view.width.toFloat() else -view.width.toFloat())
                                 .alpha(0f)
-                                .setDuration(160)
+                                .setDuration(Motion.ms(160))
                                 .withEndAction {
                                     // The place is looked up now, not when the
                                     // card was built: another tab may have gone
@@ -3058,7 +3166,7 @@ class MainActivity : AppCompatActivity() {
                                 }
                                 .start()
                         } else {
-                            view.animate().translationX(0f).alpha(1f).setDuration(120).start()
+                            view.animate().translationX(0f).alpha(1f).setDuration(Motion.ms(120)).start()
                         }
                         true
                     }
@@ -3066,7 +3174,7 @@ class MainActivity : AppCompatActivity() {
                 android.view.MotionEvent.ACTION_CANCEL -> {
                     if (dragging) {
                         dragging = false
-                        view.animate().translationX(0f).alpha(1f).setDuration(120).start()
+                        view.animate().translationX(0f).alpha(1f).setDuration(Motion.ms(120)).start()
                         true
                     } else {
                         false
@@ -3623,7 +3731,7 @@ class MainActivity : AppCompatActivity() {
         leaving.forEach { card ->
             if (card.alpha > 0.05f) {
                 fading++
-                card.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(120)
+                card.animate().alpha(0f).scaleX(0.96f).scaleY(0.96f).setDuration(Motion.ms(120))
                     .withEndAction {
                         fading--
                         if (fading <= 0) rebuildStack(cards, wanted, oldTop, gen)
@@ -3682,7 +3790,7 @@ class MainActivity : AppCompatActivity() {
                     child.scaleY = 0.96f
                     child.translationY = dp(10).toFloat()
                     child.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f)
-                        .setDuration(200)
+                        .setDuration(Motion.ms(200))
                         .setInterpolator(DecelerateInterpolator())
                         .start()
                 } else {
@@ -3690,7 +3798,7 @@ class MainActivity : AppCompatActivity() {
                     child.translationY = travel.toFloat()
                     if (travel != 0) {
                         child.animate().translationY(0f)
-                            .setDuration(180)
+                            .setDuration(Motion.ms(180))
                             .setInterpolator(DecelerateInterpolator())
                             .start()
                     }
@@ -3743,7 +3851,7 @@ class MainActivity : AppCompatActivity() {
             // The card opens into the page: it grows and fades while the tab is
             // chosen, so the change of screen has a direction.
             card.animate().scaleX(1.04f).scaleY(1.04f).alpha(0f)
-                .setDuration(150)
+                .setDuration(Motion.ms(150))
                 .withEndAction { onOpen() }
                 .start()
         }
@@ -6025,6 +6133,12 @@ class MainActivity : AppCompatActivity() {
                     CrashLog.record(app, "checking the ad lists", e)
                 }
             }.start()
+        }
+        // The bar's own choices may have changed in Settings.
+        try {
+            if (::pill.isInitialized) updateChrome()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "refreshing the bar", e)
         }
         // Settings and the extension list are their own screens; whatever
         // changed there reaches the open tabs here.

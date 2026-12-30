@@ -182,7 +182,7 @@ object TabScreens {
         private fun opens(view: View, tab: Info) {
             view.isClickable = true
             view.setOnClickListener {
-                view.animate().scaleX(1.04f).scaleY(1.04f).alpha(0f).setDuration(140)
+                view.animate().scaleX(1.04f).scaleY(1.04f).alpha(0f).setDuration(Motion.ms(140))
                     .withEndAction { open(tab.id) }.start()
             }
         }
@@ -436,10 +436,10 @@ object TabScreens {
                         if (lifting) {
                             lifting = false
                             if (v.translationY < -height * 0.25f && e.actionMasked == MotionEvent.ACTION_UP) {
-                                v.animate().translationY(-height.toFloat()).alpha(0f).setDuration(160)
+                                v.animate().translationY(-height.toFloat()).alpha(0f).setDuration(Motion.ms(160))
                                     .withEndAction { close(tab.id) }.start()
                             } else {
-                                v.animate().translationY(0f).alpha(1f).setDuration(140).start()
+                                v.animate().translationY(0f).alpha(1f).setDuration(Motion.ms(140)).start()
                             }
                             true
                         } else false
