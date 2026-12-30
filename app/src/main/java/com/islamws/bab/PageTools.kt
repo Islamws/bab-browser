@@ -66,6 +66,91 @@ object PageTools {
         }
     }
 
+    // ---- Waiting for the page to settle -----------------------------------
+
+    /**
+     * How busy the page is: how many files it has fetched so far, how many of
+     * its pictures are still coming, and whether the document says it is done.
+     */
+    const val SETTLE_JS =
+        "(function(){var r=0;try{r=performance.getEntriesByType('resource').length}catch(e){}" +
+            "var p=0,im=document.images;for(var i=0;i<im.length;i++){var x=im[i];" +
+            "if((x.currentSrc||x.src)&&!x.complete)p++;}" +
+            "return [r,p,document.readyState==='complete'?1:0].join(',')})()"
+
+    /** One reading of [SETTLE_JS]. */
+    data class Busy(val fetched: Int, val picturesComing: Int, val loaded: Boolean)
+
+    fun parseBusy(answer: String?): Busy? {
+        val parts = (answer ?: return null).trim('"').split(',')
+        if (parts.size != 3) return null
+        val fetched = parts[0].toIntOrNull() ?: return null
+        val coming = parts[1].toIntOrNull() ?: return null
+        return Busy(fetched, coming, parts[2] == "1")
+    }
+
+    /**
+     * Quiet means loaded, no picture still coming, and nothing new fetched
+     * since the last look: the same idea as "network idle" in headless
+     * browsers, read from inside the page.
+     */
+    fun quiet(before: Busy?, now: Busy): Boolean =
+        now.loaded && now.picturesComing == 0 && before != null && before.fetched == now.fetched
+
+    /**
+     * Calls [then] once the page has been quiet for two looks in a row
+     * (about half a second), or after [mostMs] whatever it is doing, so a page
+     * that never stops (a live feed, an ad that keeps polling) still goes.
+     */
+    fun whenSettled(web: WebView, mostMs: Long = 6000L, then: () -> Unit) {
+        val main = Handler(Looper.getMainLooper())
+        val started = System.currentTimeMillis()
+        var last: Busy? = null
+        var quietLooks = 0
+        var called = false
+        fun go() {
+            if (called) return
+            called = true
+            then()
+        }
+        fun look() {
+            if (System.currentTimeMillis() - started > mostMs) {
+                go()
+                return
+            }
+            try {
+                web.evaluateJavascript(SETTLE_JS) { answer ->
+                    val now = parseBusy(answer)
+                    if (now == null) {
+                        go()
+                        return@evaluateJavascript
+                    }
+                    quietLooks = if (quiet(last, now)) quietLooks + 1 else 0
+                    last = now
+                    if (quietLooks >= 2) go() else main.postDelayed({ look() }, 250)
+                }
+            } catch (e: Throwable) {
+                go()
+            }
+        }
+        look()
+    }
+
+    /** Walks the page once so what loads on sight loads, then waits for it to settle. */
+    fun warmThenSettle(web: WebView, then: () -> Unit) {
+        val main = Handler(Looper.getMainLooper())
+        web.evaluateJavascript(WARM_UP, null)
+        var waited = 0
+        fun waitWarm() {
+            web.evaluateJavascript("window.__babWarm===true") { ready ->
+                waited++
+                if (ready == "true" || waited > 90) whenSettled(web) { then() }
+                else main.postDelayed({ waitWarm() }, 300)
+            }
+        }
+        main.postDelayed({ waitWarm() }, 300)
+    }
+
     // ---- Full-page screenshot ---------------------------------------------
 
     /** The most screens one picture takes, so a never-ending page still ends. */
@@ -184,8 +269,9 @@ object PageTools {
             web.evaluateJavascript("window.__babWarm===true") { ready ->
                 waited++
                 if (ready == "true" || waited > 90) {
-                    // Back at the top: a moment for it to settle, then the pictures.
-                    main.postDelayed({ capture(activity, web, main, done) }, 700)
+                    // Back at the top: once nothing is loading any more (or six
+                    // seconds at most), a short beat for the scroll, then the pictures.
+                    whenSettled(web) { main.postDelayed({ capture(activity, web, main, done) }, 300) }
                 } else main.postDelayed({ waitWarm() }, 300)
             }
         }

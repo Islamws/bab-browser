@@ -2121,8 +2121,12 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val title = Urls.displayName(tab.title, Urls.host(url)).ifBlank { Urls.host(url) }
-        PageTools.saveOffline(this, tab.web, title) { file ->
-            if (file == null) toast("This page could not be kept") else toast("Saved for offline reading")
+        // Pictures that load only on sight are loaded first, so the saved copy has them.
+        toast("Loading the whole page first…")
+        PageTools.warmThenSettle(tab.web) {
+            PageTools.saveOffline(this, tab.web, title) { file ->
+                if (file == null) toast("This page could not be kept") else toast("Saved for offline reading")
+            }
         }
     }
 
@@ -2497,8 +2501,17 @@ class MainActivity : AppCompatActivity() {
         val tab = currentTab() ?: return
         try {
             val name = tab.web.title?.ifBlank { null } ?: Urls.host(tab.web.url ?: "").ifBlank { "Bab page" }
-            val manager = getSystemService(Context.PRINT_SERVICE) as PrintManager
-            manager.print(name, tab.web.createPrintDocumentAdapter(name), null)
+            // The pictures further down load first, or the PDF has holes where they go.
+            toast("Loading the whole page first…")
+            PageTools.warmThenSettle(tab.web) {
+                try {
+                    val manager = getSystemService(Context.PRINT_SERVICE) as PrintManager
+                    manager.print(name, tab.web.createPrintDocumentAdapter(name), null)
+                } catch (e: Throwable) {
+                    CrashLog.record(this, "opening the print screen", e)
+                    toast("Bab could not open the print screen")
+                }
+            }
         } catch (e: Throwable) {
             CrashLog.record(this, "opening the print screen", e)
             toast("Bab could not open the print screen")

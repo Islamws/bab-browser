@@ -9,6 +9,16 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Grab media sees what the page fetched**, not only what is written in it:
+  the browser's own list of loaded files (resource timing) joins the links,
+  so a song or video a script loaded shows up too. Stream pieces and tiny
+  pictures stay out.
+- **Captures wait for the page to settle.** The whole-page screenshot, Save
+  offline and Save as PDF walk the page so what loads on sight loads, then
+  wait until it is loaded, no picture is still coming and nothing new has
+  been fetched for half a second (six seconds at most), the way headless
+  browsers wait for "network idle".
+
 - **Download manager, IDM-inspired phase 2.** Add link reads a numbered
   pattern (`pic[01-20].jpg` is twenty links, brackets multiply) and takes a
   text file of links. The queue can be told to stop at a time, as well as to
