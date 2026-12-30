@@ -193,6 +193,21 @@ object Prefs {
         get() = sp.getInt("max_concurrent", 2)
         set(value) = sp.edit().putInt("max_concurrent", value.coerceIn(1, 4)).apply()
 
+    /** Finished downloads leave the list at once; their files stay. */
+    var removeFinished: Boolean
+        get() = sp.getBoolean("remove_finished", false)
+        set(value) = sp.edit().putBoolean("remove_finished", value).apply()
+
+    /** When Bab opens with a file link on the clipboard, it offers to download it. */
+    var clipboardLinks: Boolean
+        get() = sp.getBoolean("clipboard_links", false)
+        set(value) = sp.edit().putBoolean("clipboard_links", value).apply()
+
+    /** The last copied link Bab offered, so the same one is not offered twice. */
+    var clipboardOffered: String
+        get() = sp.getString("clipboard_offered", "") ?: ""
+        set(value) = sp.edit().putString("clipboard_offered", value).apply()
+
     /** The ceiling for all downloads together, in KB per second; 0 means none. */
     var maxSpeedKb: Int
         get() = sp.getInt("max_speed_kb", 0)

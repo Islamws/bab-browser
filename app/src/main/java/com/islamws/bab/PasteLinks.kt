@@ -40,6 +40,9 @@ object PasteLinks {
 
     private val RANGE = Regex("\\[(\\d{1,6})-(\\d{1,6})]")
 
+    /** A run of letters, `[a-z]` or `[A-Z]`, one letter to one letter. */
+    private val LETTERS = Regex("\\[([a-zA-Z])-([a-zA-Z])]")
+
     /**
      * A numbered pattern, the way IDM writes it: `pic[01-20].jpg` is twenty
      * addresses, pic01.jpg to pic20.jpg, with the zeros kept when the first
@@ -47,7 +50,31 @@ object PasteLinks {
      * not a pattern comes back as it was.
      */
     fun expand(raw: String): List<String> {
-        val match = RANGE.find(raw) ?: return listOf(raw)
+        val numbered = RANGE.find(raw)
+        val letters = LETTERS.find(raw)?.takeIf { m ->
+            val (a, b) = m.destructured
+            // Both small or both capital: "[a-Z]" is not a run.
+            a[0].isLowerCase() == b[0].isLowerCase()
+        }
+        if (letters != null && (numbered == null || letters.range.first < numbered.range.first)) {
+            val (a, b) = letters.destructured
+            val from = a[0]
+            val to = b[0]
+            val step = if (to >= from) 1 else -1
+            val out = ArrayList<String>()
+            var c = from
+            while (true) {
+                val one = raw.substring(0, letters.range.first) + c + raw.substring(letters.range.last + 1)
+                for (each in expand(one)) {
+                    out.add(each)
+                    if (out.size >= MAX_EXPANDED) return out
+                }
+                if (c == to) break
+                c += step
+            }
+            return out
+        }
+        val match = numbered ?: return listOf(raw)
         val (fromText, toText) = match.destructured
         val from = fromText.toInt()
         val to = toText.toInt()

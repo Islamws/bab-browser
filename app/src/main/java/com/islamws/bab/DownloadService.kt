@@ -269,6 +269,26 @@ class DownloadService : Service() {
 
     private class NoRangesException : Exception("The server does not serve pieces")
 
+    /** The server's file is no longer the one this download began. */
+    private class ChangedException : Exception("The file changed on the server")
+
+    /**
+     * Notes what the server says the file is, the first time. When [check] is
+     * set (the first answer after carrying on from an earlier run) it is
+     * cleared and the answer is compared with what was noted then.
+     */
+    private fun fileChanged(job: Job, connection: HttpURLConnection, check: java.util.concurrent.atomic.AtomicBoolean): Boolean {
+        val now = Validators.Seen(connection.getHeaderField("ETag"), connection.getHeaderField("Last-Modified"))
+        if (now.empty) return false
+        val before = Validators.get(this, job.id)
+        if (before == null) {
+            Validators.save(this, job.id, now)
+            return false
+        }
+        if (!check.compareAndSet(true, false)) return false
+        return Validators.changed(before, now)
+    }
+
     /** A plain no from the server: no retry and no cutting will change it. */
     private class RefusedException(val code: Int) : Exception("The server answered " + code)
 
@@ -636,6 +656,7 @@ class DownloadService : Service() {
             // The address is not remembered as a finished file: what he saved is
             // the sound out of it, so the film itself is still his to download.
             notifyFinished(job)
+            afterDone(job)
             return
         }
         // A joined stream is a video file, not a playlist: a picture-only HLS
@@ -668,6 +689,22 @@ class DownloadService : Service() {
         )
         Prefs.rememberFinished(job.url)
         notifyFinished(job)
+        afterDone(job)
+    }
+
+    /**
+     * A finished download: its check is no longer needed, and when he asked
+     * for it the row leaves the list. The file itself stays where it went.
+     */
+    private fun afterDone(job: Job) {
+        Validators.clear(this, job.id)
+        if (Prefs.removeFinished) {
+            try {
+                db.deleteJob(job.id)
+            } catch (e: Throwable) {
+                CrashLog.record(this, "taking a finished download off the list", e)
+            }
+        }
     }
 
     // ------------------------------------------------------------- a plain file
@@ -691,6 +728,9 @@ class DownloadService : Service() {
         }
         val ready = mintFirst(job)
         if (ready.url != job.url) {
+            // Another address may be another server, with its own way of
+            // naming the file: nothing to compare against.
+            Validators.clear(this, job.id)
             // A new address for the same file: the offsets already written stay,
             // and are only thrown away if the size says it is another file.
             if (ready.total > 0 && job.total > 0 && ready.total != job.total) {
@@ -725,6 +765,21 @@ class DownloadService : Service() {
             pieces.addAll(stored)
         } else {
             pieces.add(Piece(0, 0, total - 1, 0))
+            // A new start: what an earlier file under this row said is not this one.
+            Validators.clear(this, job.id)
+        }
+
+        // Room for what is still to come, checked now rather than found out
+        // when the phone fills up halfway.
+        val stillToCome = Space.needed(total, pieces.sumOf { it.done })
+        val free = try {
+            (temp.parentFile ?: filesDir).usableSpace
+        } catch (e: Throwable) {
+            -1L
+        }
+        if (!Space.enough(free, stillToCome)) {
+            db.setJobStatus(job.id, Jobs.FAILED, Space.note(free, stillToCome))
+            return false
         }
 
         val file = RandomAccessFile(temp, "rw")
@@ -751,11 +806,28 @@ class DownloadService : Service() {
         var failed = false
         var noRanges = false
         var refused = false
+        var changedOnServer = false
+        // Carrying on from an earlier run: the first answer says whether the
+        // file is still the one begun. Within one run nothing is compared, as
+        // a site's servers may each describe the same file a little differently.
+        val resumeCheck = java.util.concurrent.atomic.AtomicBoolean(pieces.any { it.done > 0 })
         // One count per worker thread: each counts down as it ends, so the
         // wait below is over only when every connection is.
         val workers = wanted.coerceAtLeast(1)
         val latch = CountDownLatch(workers)
-        saveOffsets(job.id) { db.saveParts(job.id, all.map { it.toPart() }) }
+        // What is written down as arrived is only what is surely on the disk:
+        // the offsets are read first, the file is flushed, and only then are
+        // they saved. A phone that dies in between loses a moment, never
+        // claims bytes it does not have.
+        saveOffsets(job.id) {
+            val snapshot = synchronized(all) { all.map { it.toPart() } }
+            try {
+                file.fd.sync()
+            } catch (e: Throwable) {
+                // Saved anyway: the next pass flushes again.
+            }
+            db.saveParts(job.id, snapshot)
+        }
         val monitor = startMonitor(job, done, total, activity)
 
         repeat(workers) { _ ->
@@ -826,6 +898,7 @@ class DownloadService : Service() {
                                     job.id, Urls.encodedRequest(job.url), code, null,
                                     summary(job, "bytes=$from-${piece.end}")
                                 )
+                                if (fileChanged(job, connection, resumeCheck)) throw ChangedException()
                                 rememberPlainWorked(job)
                                 if (looksLikeAPage(connection.contentType)) {
                                     db.setJobStatus(
@@ -898,6 +971,12 @@ class DownloadService : Service() {
                                 } catch (ignored: InterruptedException) {
                                     break
                                 }
+                            } catch (e: ChangedException) {
+                                rangesGone = true
+                                changedOnServer = true
+                                stopAll.set(true)
+                                dropConnections(job.id)
+                                break
                             } catch (e: NoRangesException) {
                                 rangesGone = true
                                 noRanges = true
@@ -1007,6 +1086,19 @@ class DownloadService : Service() {
         }
         db.saveParts(job.id, all.map { it.toPart() })
         if (paused(job.id) || cancelled(job.id)) return false
+        if (changedOnServer) {
+            // The file on the server is not the one begun: what is on the disk
+            // belongs to the old one. Start again, once, from the top.
+            db.saveParts(job.id, emptyList())
+            Validators.clear(this, job.id)
+            try {
+                temp.delete()
+            } catch (ignored: Throwable) {
+                // Overwritten anyway.
+            }
+            db.setJobStatus(job.id, Jobs.RUNNING, "The file changed on the server, so Bab started it again from the beginning")
+            return downloadFile(job.copy(total = 0L), temp, allowSingle, relinks)
+        }
         if (noRanges) {
             // This server will not serve pieces: one connection, from the top.
             connections[job.id] = 1
@@ -1048,6 +1140,7 @@ class DownloadService : Service() {
                     }
                 }
                 connections[job.id] = 1
+                Validators.clear(this, job.id)
                 return downloadFile(
                     job.copy(
                         url = fresh.url,
@@ -1147,8 +1240,33 @@ class DownloadService : Service() {
                 return false
             }
             val append = already > 0 && wholeCode == 206
+            if (!append) {
+                // From the top: this answer is the file from now on.
+                Validators.clear(this, job.id)
+            }
+            if (append && fileChanged(job, connection, java.util.concurrent.atomic.AtomicBoolean(true))) {
+                // The rest of a different file would not fit the start on disk.
+                connection.disconnect()
+                Validators.clear(this, job.id)
+                temp.delete()
+                return downloadWhole(job, temp, retry, relinks)
+            }
+            if (!append) fileChanged(job, connection, java.util.concurrent.atomic.AtomicBoolean(false))
             val total = learnedTotal(connection, append, already, job.total)
             if (total > 0 && job.total != total) db.setJobProgress(job.id, if (append) already else 0L, total)
+            if (total > 0) {
+                val stillToCome = Space.needed(total, if (append) already else 0L)
+                val free = try {
+                    (temp.parentFile ?: filesDir).usableSpace
+                } catch (e: Throwable) {
+                    -1L
+                }
+                if (!Space.enough(free, stillToCome)) {
+                    connection.disconnect()
+                    db.setJobStatus(job.id, Jobs.FAILED, Space.note(free, stillToCome))
+                    return false
+                }
+            }
             var written = if (append) already else 0L
             // The list and the notification are told twice a second, not on
             // every read: a write to the database and a new notification for
@@ -2152,8 +2270,9 @@ class DownloadService : Service() {
         // and a plain request with no referer is what answered 200 elsewhere.
         referer?.let { connection.setRequestProperty("Referer", it) }
         cookie?.let { connection.setRequestProperty("Cookie", it) }
-        // A site login he saved for this server (https only, that site only).
-        SiteLogins.headerFor(this, target)?.let { connection.setRequestProperty("Authorization", it) }
+        // A site login he saved for this server (https only, that site only),
+        // Basic or Digest, whichever the server asks for.
+        SiteLogins.authorization(this, target, agent)?.let { connection.setRequestProperty("Authorization", it) }
         connection.setRequestProperty("Accept", "*/*")
         return connection
     }

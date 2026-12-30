@@ -166,6 +166,7 @@ class DownloadsActivity : AppCompatActivity() {
     }
 
     private fun reload() {
+        showSpeedChip()
         val rows = db?.jobs() ?: emptyList()
         allJobs = rows
         selection.keepOnly(rows.map { it.id })
@@ -643,6 +644,12 @@ class DownloadsActivity : AppCompatActivity() {
                     } catch (e: Throwable) {
                         toast("Nothing to paste")
                     }
+                },
+                "From a site" to {
+                    startActivity(
+                        android.content.Intent(this, GrabberActivity::class.java)
+                            .putExtra(GrabberActivity.EXTRA_URL, field.text?.toString()?.trim().orEmpty())
+                    )
                 },
                 "From a file" to {
                     try {
@@ -1237,6 +1244,87 @@ class DownloadsActivity : AppCompatActivity() {
     private fun speedText(kb: Int): String = if (kb >= 1024 && kb % 1024 == 0) (kb / 1024).toString() + " MB/s" else kb.toString() + " KB/s"
 
     /** A ceiling for one file alone, on top of the one for everything. */
+    /**
+     * A new address for a download that stopped: the same size carries on
+     * from the bytes already here, another size asks before starting over.
+     */
+    private fun changeLinkSheet(job: Job) {
+        val sheet = Panel.sheet(this).title("Change the download link")
+        sheet.row(job.name, sub = Urls.pretty(job.url))
+        sheet.input("Paste the new link", "") { typed ->
+            val url = typed.trim()
+            if (!url.startsWith("http://") && !url.startsWith("https://")) {
+                toast("That is not a link")
+                return@input
+            }
+            toast("Checking the new link…")
+            val app = applicationContext
+            Thread {
+                val size = LinkProbe.size(app, url, job.agent ?: Prefs.pageAgent, job.cookie)
+                runOnUiThread {
+                    if (isFinishing) return@runOnUiThread
+                    when (LinkProbe.verdict(job.total, size)) {
+                        LinkProbe.Verdict.NO_ANSWER -> toast("The new link did not answer with a file")
+                        LinkProbe.Verdict.SAME_FILE -> {
+                            db?.setJobUrl(job.id, url, if (size > 0) size else job.total)
+                            Validators.clear(this, job.id)
+                            DownloadService.resume(this, job.id)
+                            reload()
+                            toast("New link set, carrying on from where it stopped")
+                        }
+                        LinkProbe.Verdict.OTHER_SIZE -> {
+                            val ask = Panel.sheet(this).title("This link is another size")
+                            ask.row(
+                                "Start over with it",
+                                sub = JobText.size(job.total) + " before, " + JobText.size(size) + " now: what arrived does not fit"
+                            ) {
+                                db?.setJobUrl(job.id, url, size)
+                                db?.saveParts(job.id, emptyList())
+                                db?.setJobProgress(job.id, 0L, size)
+                                Validators.clear(this, job.id)
+                                DownloadService.resume(this, job.id)
+                                reload()
+                            }
+                            ask.row("Keep the old link") {}
+                            ask.show()
+                        }
+                    }
+                }
+            }.start()
+        }
+        sheet.show()
+    }
+
+    /** A chip by the title while a speed limit is on, so a slow list is not a mystery. */
+    private fun showSpeedChip() {
+        try {
+            val title = findViewById<TextView>(R.id.title) ?: return
+            val row = title.parent as? LinearLayout ?: return
+            var chip = row.findViewWithTag<TextView>("speedChip")
+            val kb = Prefs.maxSpeedKb
+            if (kb <= 0) {
+                chip?.visibility = View.GONE
+                return
+            }
+            if (chip == null) {
+                chip = TextView(this)
+                chip.tag = "speedChip"
+                chip.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 11f)
+                chip.setTextColor(getColor(R.color.accent))
+                chip.setBackgroundResource(R.drawable.bg_chip)
+                val pad = (8 * resources.displayMetrics.density).toInt()
+                chip.setPadding(pad, pad / 2, pad, pad / 2)
+                chip.setOnClickListener { startActivity(android.content.Intent(this, SettingsActivity::class.java)) }
+                row.addView(chip, row.indexOfChild(title) + 1)
+            }
+            chip.text = "⚡ " + speedText(kb)
+            chip.contentDescription = "Speed limit on: " + speedText(kb)
+            chip.visibility = View.VISIBLE
+        } catch (e: Throwable) {
+            // Only the reminder is missing.
+        }
+    }
+
     private fun jobSpeedSheet(job: Job) {
         val sheet = Panel.sheet(this).title("Speed for this file")
         val now = Prefs.jobSpeedKb(job.id)
@@ -1367,6 +1455,13 @@ class DownloadsActivity : AppCompatActivity() {
                     reload()
                 }
                 else -> Unit
+            }
+            if (job.status == Jobs.PAUSED || job.status == Jobs.FAILED || job.status == Jobs.QUEUED) {
+                sheet.rowIcon(
+                    "Change the download link",
+                    "A new link to the same file carries on from where it stopped",
+                    R.drawable.ic_link
+                ) { changeLinkSheet(job) }
             }
             if (!done) {
                 sheet.rowIcon("Start it later", null, R.drawable.ic_history) { scheduleSheet(job) }

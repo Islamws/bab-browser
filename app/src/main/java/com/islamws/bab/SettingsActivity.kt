@@ -273,6 +273,15 @@ class SettingsActivity : AppCompatActivity() {
             SiteLogins.list(this).size.let { if (it == 0) "For servers that ask for a user name and password" else "$it saved" }
         ) { showSiteLogins() }
         row(R.drawable.ic_share, "Export download links", "A text file, one link a line, to bring back with Add link") { exportLinks() }
+        row(R.drawable.ic_globe, "Grab files from a site", "Walks a site's pages and lists its pictures, videos, documents and more") {
+            startActivity(Intent(this, GrabberActivity::class.java))
+        }
+        switchRow(R.drawable.ic_copy, "Offer copied file links", "When Bab opens with a file link on the clipboard, it asks whether to download it", Prefs.clipboardLinks) { on ->
+            Prefs.clipboardLinks = on
+        }
+        switchRow(R.drawable.ic_check, "Take finished downloads off the list", "The files stay where they went", Prefs.removeFinished) { on ->
+            Prefs.removeFinished = on
+        }
         row(
             R.drawable.ic_folder,
             getString(R.string.settings_save_downloads_in),

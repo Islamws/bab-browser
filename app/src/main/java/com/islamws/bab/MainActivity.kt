@@ -6346,6 +6346,30 @@ class MainActivity : AppCompatActivity() {
         handleIntent(intent)
     }
 
+    /**
+     * Back in Bab with a file link copied: offered once, when he turned it on.
+     * The clipboard is only readable while Bab has the focus, so this is where.
+     */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus || !Prefs.clipboardLinks) return
+        try {
+            val clip = getSystemService(android.content.ClipboardManager::class.java)
+                ?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(this)?.toString()
+            val link = ClipOffer.pick(clip, Prefs.clipboardOffered) ?: return
+            Prefs.clipboardOffered = link
+            val name = Urls.fileNameFrom(link, null, null)
+            val sheet = Panel.sheet(this).title("Download the copied link?")
+            sheet.row(name, sub = Urls.pretty(link))
+            sheet.rowIcon("Download", null, R.drawable.ic_download) { startDownload(link, null, null, name) }
+            sheet.rowIcon("Open it", null, R.drawable.ic_globe) { load(link) }
+            sheet.row("Not now") {}
+            sheet.show()
+        } catch (e: Throwable) {
+            CrashLog.record(this, "offering a copied link", e)
+        }
+    }
+
     override fun onResume() {
         super.onResume()
         if (!ringWatching) {
