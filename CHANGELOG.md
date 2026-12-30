@@ -9,6 +9,25 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Downloads, ideas from Prism (MIT):**
+  - A download carried on later checks that the file on the server is still
+    the same one (its ETag / Last-Modified, compared once on resuming); if it
+    changed, Bab starts it again from the top instead of joining two files.
+  - Progress is saved only after the bytes are flushed to the disk, so a
+    phone that dies mid-download never resumes with a hole in the file.
+  - Free space is checked before a download starts.
+  - "Change the download link" on a stopped download: the same size carries
+    on, another size asks before starting over.
+  - Settings › Downloads: offer copied file links (off), take finished
+    downloads off the list (off), and "Grab files from a site".
+  - Numbered links take letters too: `[a-z]`, `[A-Z]`.
+  - Site logins work with servers that ask for Digest as well as Basic.
+  - A speed chip by the Downloads title while a limit is on.
+- **Grab files from a site** (Settings › Downloads, or Add link › From a
+  site): walks a site's pages as far as he says, with the browser's cookies,
+  and lists its pictures, videos, sound, documents and archives (or only the
+  endings he types) to tick and download.
+
 - **Smoother tabs screen**: the cards now rise with the screen in one motion
   instead of vanishing for a moment once it lands, and closing eases out from
   the first frame instead of starting slowly; the screen no longer fades over

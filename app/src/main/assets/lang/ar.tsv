@@ -954,3 +954,47 @@ The bar as it was, gestures off	الشريط زي ما كان، والحركات
 Try the preview  ·  taps are only shown, not done	جرّب الشكل  ·  الدوسات هنا للعرض بس
 Opens the address	بيفتح العنوان
 Defaults restored	رجع الافتراضي
+Grab files from a site	جمّع ملفات من موقع
+Walks a site's pages and lists its pictures, videos, documents and more	بيلف على صفحات الموقع ويطلعلك الصور والفيديوهات والملفات اللي فيه
+Offer copied file links	اعرض تحميل اللينكات المنسوخة
+When Bab opens with a file link on the clipboard, it asks whether to download it	لما تفتح باب وعندك لينك ملف منسوخ، بيسألك تحمّله ولا لأ
+Take finished downloads off the list	شيل التحميلات اللي خلصت من القايمة
+The files stay where they went	الملفات نفسها بتفضل مكانها
+Change the download link	غيّر لينك التحميل
+A new link to the same file carries on from where it stopped	لينك جديد لنفس الملف بيكمّل من مكان ما وقف
+Paste the new link	الصق اللينك الجديد
+That is not a link	ده مش لينك
+Checking the new link…	بتأكد من اللينك الجديد…
+The new link did not answer with a file	اللينك الجديد مرجّعش ملف
+New link set, carrying on from where it stopped	اتحط اللينك الجديد، وهيكمّل من مكان ما وقف
+This link is another size	اللينك ده حجمه مختلف
+Start over with it	ابدأ بيه من الأول
+Keep the old link	خلّي اللينك القديم
+Download the copied link?	تحمّل اللينك المنسوخ؟
+Open it	افتحه
+From a site	من موقع
+How far	لحد فين
+Pages to walk	الصفحات اللي يلف عليها
+Files on other sites too	ملفات من مواقع تانية كمان
+Off: only files on the same site	مقفول: ملفات نفس الموقع بس
+What to look for	يدوّر على إيه
+Music and sound	موسيقى وصوت
+Archives and apps	ملفات مضغوطة وتطبيقات
+Only these endings	الامتدادات دي بس
+Any of the kinds above	أي نوع من اللي فوق
+Start	ابدأ
+Bab opens the pages one by one, slowly	باب بيفتح الصفحات واحدة واحدة على مهله
+Tick all	علّم الكل
+Tick none	شيل العلامات
+They go to Downloads, like any other	هتروح للتحميلات زي أي تحميل
+Tick all includes them	علّم الكل بيشملهم
+This page only	الصفحة دي بس
+This page and the pages it links to	الصفحة دي والصفحات اللي بتودّي ليها
+For example: pdf, zip, mp3	مثلاً: pdf, zip, mp3
+Empty means the kinds you ticked	لو فاضية يبقى الأنواع اللي علّمت عليها
+Type the address of a site first	اكتب عنوان الموقع الأول
+Tick at least one kind of file	علّم على نوع ملف واحد على الأقل
+No files of those kinds were found	ملقيتش ملفات من الأنواع دي
+Tick the files you want first	علّم على الملفات اللي عايزها الأول
+The file changed on the server, so Bab started it again from the beginning	الملف اتغيّر على الموقع، فباب بدأه من الأول
+The file keeps changing on the server, so Bab stopped	الملف بيتغيّر كل شوية على الموقع، فباب وقّف

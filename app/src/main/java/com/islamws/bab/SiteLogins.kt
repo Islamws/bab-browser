@@ -45,6 +45,73 @@ object SiteLogins {
         null
     }
 
+    /** The login that fits this address, https only. */
+    fun entryFor(url: String, entries: List<Entry>): Entry? {
+        if (!url.trim().lowercase().startsWith("https://")) return null
+        val host = site(url)
+        if (host.isEmpty()) return null
+        return entries.firstOrNull { it.host == host || host.endsWith("." + it.host) }
+    }
+
+    /** What a server asked for, learned once and kept a while: Digest's challenge, or plain Basic. */
+    private class Asked(val digest: DigestAuth.Challenge?, val at: Long) {
+        val count = java.util.concurrent.atomic.AtomicInteger(0)
+    }
+
+    private val asked = java.util.concurrent.ConcurrentHashMap<String, Asked>()
+    private const val KEEP_MS = 10 * 60 * 1000L
+
+    /**
+     * The Authorization header for a request: Basic, or Digest when the server
+     * asks for that. The first request to a server with a saved login asks it
+     * once, without the password, which kind it wants. Runs off the main thread.
+     */
+    fun authorization(context: Context, url: String, agent: String?): String? {
+        val entry = try {
+            entryFor(url, list(context))
+        } catch (e: Throwable) {
+            null
+        } ?: return null
+        val host = site(url)
+        val now = System.currentTimeMillis()
+        var known = asked[host]
+        if (known == null || now - known.at > KEEP_MS) {
+            known = Asked(probe(url, agent), now)
+            asked[host] = known
+        }
+        val challenge = known.digest ?: return basic(entry.user, entry.password)
+        val cnonce = java.lang.Long.toHexString(java.security.SecureRandom().nextLong())
+        return DigestAuth.header(
+            entry.user, entry.password, "GET", DigestAuth.uriOf(url), challenge,
+            known.count.incrementAndGet(), cnonce
+        )
+    }
+
+    /** Forgets what a server asked for, so a stale Digest number is asked for again. */
+    fun forget(url: String) {
+        asked.remove(site(url))
+    }
+
+    private fun probe(url: String, agent: String?): DigestAuth.Challenge? = try {
+        val c = Net.open(Urls.encodedRequest(url))
+        c.connectTimeout = 10000
+        c.readTimeout = 10000
+        c.instanceFollowRedirects = true
+        c.setRequestProperty("Range", "bytes=0-0")
+        agent?.takeIf { it.isNotBlank() }?.let { c.setRequestProperty("User-Agent", it) }
+        val code = c.responseCode
+        val found = if (code == 401) {
+            (c.headerFields["WWW-Authenticate"] ?: c.headerFields["www-authenticate"] ?: emptyList())
+                .firstNotNullOfOrNull { DigestAuth.parse(it) }
+        } else {
+            null
+        }
+        c.disconnect()
+        found
+    } catch (e: Throwable) {
+        null
+    }
+
     fun list(context: Context): List<Entry> {
         val out = ArrayList<Entry>()
         try {
