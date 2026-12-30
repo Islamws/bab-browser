@@ -69,7 +69,19 @@ object MediaGrabber {
           document.querySelectorAll('a[href]').forEach(function(el){
             add(el.getAttribute('href'), el.getAttribute('download') || el.textContent || '');
           });
-          return JSON.stringify(out.slice(0, 600));
+          // What the page really fetched, including what its scripts loaded
+          // and never wrote into the page: the browser keeps the list.
+          // Pieces of a stream (.ts, .m4s) and tiny pictures are left out.
+          try {
+            (performance.getEntriesByType('resource') || []).forEach(function(e){
+              var n = e.name || '';
+              if (/\.(ts|m4s|m4f|cmfv|cmfa)([?#]|$)/i.test(n)) return;
+              var size = e.decodedBodySize || 0;
+              if (e.initiatorType === 'img' && size > 0 && size < 6000) return;
+              add(n, '');
+            });
+          } catch (err) {}
+          return JSON.stringify(out.slice(0, 900));
         })();
     """
 
