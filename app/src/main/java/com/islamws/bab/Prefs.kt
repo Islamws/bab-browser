@@ -222,6 +222,11 @@ object Prefs {
         get() = sp.getString("tab_shortcuts", "") ?: ""
         set(value) = sp.edit().putString("tab_shortcuts", value).apply()
 
+    /** Pulling the bar up bends it and offers a new tab on a + above it. */
+    var pullForNewTab: Boolean
+        get() = sp.getBoolean("pull_for_new_tab", true)
+        set(value) = sp.edit().putBoolean("pull_for_new_tab", value).apply()
+
     /** Bab's own animations end at once and the bar does not buzz. */
     var reduceMotion: Boolean
         get() = sp.getBoolean("reduce_motion", false)
