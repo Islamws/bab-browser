@@ -1248,6 +1248,58 @@ class DownloadsActivity : AppCompatActivity() {
      * A new address for a download that stopped: the same size carries on
      * from the bytes already here, another size asks before starting over.
      */
+    private fun clipSheet(job: Job) {
+        toast("Reading the stream…")
+        Thread {
+            val length = streamLength(job)
+            runOnUiThread {
+                if (isFinishing) return@runOnUiThread
+                val now = StreamClip.get(this, job.id)
+                val sheet = Panel.sheet(this).title("Download a part only")
+                sheet.row(
+                    if (length > 0) Lang.t("Length: ") + StreamClip.format(length) else "The stream does not say how long it is",
+                    sub = "Type the start and the end, like 1:30 - 4:00"
+                )
+                sheet.input("1:30 - 4:00", now?.let { StreamClip.format(it.start) + " - " + StreamClip.format(it.end) } ?: "") { typed ->
+                    val span = StreamClip.span(typed)
+                    when {
+                        span == null -> toast("Write it like 1:30 - 4:00")
+                        length > 0 && span.start >= length -> toast("That starts after the stream ends")
+                        else -> {
+                            StreamClip.save(this, job.id, span)
+                            toast(Lang.t("Only this part will be downloaded: ") + StreamClip.label(span))
+                            if (job.status != Jobs.QUEUED) DownloadService.resume(this, job.id)
+                            reload()
+                        }
+                    }
+                }
+                sheet.row("It may start a few seconds before the time chosen, where the stream's piece begins")
+                if (now != null) {
+                    sheet.row("The whole stream again") {
+                        StreamClip.clear(this, job.id)
+                        toast("The whole stream will be downloaded")
+                        reload()
+                    }
+                }
+                sheet.show()
+            }
+        }.start()
+    }
+
+    /** How long the stream plays, from its playlist (the best quality's, for a master list). */
+    private fun streamLength(job: Job): Double = try {
+        var url = job.url
+        var text = LinkSniffer.fetchText(url, job.agent, job.cookie)
+        if (text != null && StreamPlaylist.isMaster(text)) {
+            val variant = StreamPlaylist.choose(StreamPlaylist.parseMaster(text)).first
+            url = variant?.let { java.net.URL(java.net.URL(url), it.uri).toString() } ?: url
+            text = variant?.let { LinkSniffer.fetchText(url, job.agent, job.cookie) }
+        }
+        text?.let { StreamClip.length(StreamPlaylist.parts(it)) } ?: 0.0
+    } catch (e: Throwable) {
+        0.0
+    }
+
     private fun changeLinkSheet(job: Job) {
         val sheet = Panel.sheet(this).title("Change the download link")
         sheet.row(job.name, sub = Urls.pretty(job.url))
@@ -1455,6 +1507,16 @@ class DownloadsActivity : AppCompatActivity() {
                     reload()
                 }
                 else -> Unit
+            }
+            if (job.status != Jobs.DONE && job.status != Jobs.RUNNING && LinkSniffer.isStream(job.url) &&
+                !job.url.substringBefore('?').lowercase().endsWith(".mpd")
+            ) {
+                val clip = StreamClip.get(this, job.id)
+                sheet.rowIcon(
+                    "Download a part only",
+                    clip?.let { StreamClip.label(it) } ?: "Choose where it starts and ends",
+                    R.drawable.ic_play
+                ) { clipSheet(job) }
             }
             if (job.status == Jobs.PAUSED || job.status == Jobs.FAILED || job.status == Jobs.QUEUED) {
                 sheet.rowIcon(

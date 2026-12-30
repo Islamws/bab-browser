@@ -698,6 +698,7 @@ class DownloadService : Service() {
      */
     private fun afterDone(job: Job) {
         Validators.clear(this, job.id)
+        StreamClip.clear(this, job.id)
         if (Prefs.removeFinished) {
             try {
                 db.deleteJob(job.id)
@@ -1546,9 +1547,13 @@ class DownloadService : Service() {
             refuseEncrypted(job, chosenClosed)
             return false
         }
-        val parts = StreamPlaylist.parts(chosen)
-        if (parts.isEmpty()) {
-            db.setJobStatus(job.id, Jobs.FAILED, "The stream's playlist listed no parts to fetch")
+        val clip = StreamClip.get(this, job.id)
+        val parts = StreamPlaylist.parts(chosen).let { all -> clip?.let { StreamClip.pick(all, it) } ?: all }
+        if (parts.none { !it.init }) {
+            db.setJobStatus(
+                job.id, Jobs.FAILED,
+                if (clip != null) "The part chosen starts after the stream ends" else "The stream's playlist listed no parts to fetch"
+            )
             return false
         }
 
@@ -1559,7 +1564,8 @@ class DownloadService : Service() {
             val soundPlaylist = fetch(url)
             val soundBlock = soundPlaylist?.let { StreamPlaylist.block(it) }
             val soundParts = soundPlaylist?.takeIf { soundBlock == null }
-                ?.let { StreamPlaylist.parts(it) } ?: emptyList()
+                ?.let { StreamPlaylist.parts(it) }
+                ?.let { all -> clip?.let { StreamClip.pick(all, it) } ?: all } ?: emptyList()
             if (soundParts.isEmpty()) {
                 // A sound track Bab cannot open is left out and said so, rather
                 // than the picture he can have being thrown away with it.

@@ -998,3 +998,22 @@ No files of those kinds were found	ملقيتش ملفات من الأنواع �
 Tick the files you want first	علّم على الملفات اللي عايزها الأول
 The file changed on the server, so Bab started it again from the beginning	الملف اتغيّر على الموقع، فباب بدأه من الأول
 The file keeps changing on the server, so Bab stopped	الملف بيتغيّر كل شوية على الموقع، فباب وقّف
+Download with Bab	حمّل بباب
+There is no link in what was shared	مفيش لينك في اللي اتشارك
+It goes to Bab's downloads, and you stay where you are	هيروح لتحميلات باب وانت فاضل مكانك
+Downloading in Bab	بيتحمّل في باب
+This is a web page, not a file	ده صفحة ويب مش ملف
+Open it in Bab and download what you want from it	افتحها في باب وحمّل منها اللي انت عايزه
+Download a part only	حمّل جزء بس
+Choose where it starts and ends	اختار يبدأ منين ويخلص فين
+Reading the stream…	بقرأ البث…
+Length: 	المدة: 
+The stream does not say how long it is	البث مش قايل مدته قد إيه
+Type the start and the end, like 1:30 - 4:00	اكتب البداية والنهاية، زي 1:30 - 4:00
+Write it like 1:30 - 4:00	اكتبها كده: 1:30 - 4:00
+That starts after the stream ends	ده بيبدأ بعد ما البث يخلص
+Only this part will be downloaded: 	هيتحمّل الجزء ده بس: 
+It may start a few seconds before the time chosen, where the stream's piece begins	ممكن يبدأ قبل الوقت اللي اخترته بكام ثانية، من أول الحتة اللي فيها
+The whole stream again	رجّع البث كله
+The whole stream will be downloaded	البث كله هيتحمّل
+The part chosen starts after the stream ends	الجزء اللي اخترته بيبدأ بعد ما البث يخلص

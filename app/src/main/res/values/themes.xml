@@ -13,6 +13,14 @@
         <item name="android:textColorHint">@color/text_secondary</item>
     </style>
 
+    <!-- The small window over another app: only its sheet shows. -->
+    <style name="Theme.Bab.Quick" parent="Theme.MedioraBrowser">
+        <item name="android:windowIsTranslucent">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:windowAnimationStyle">@null</item>
+        <item name="android:backgroundDimEnabled">false</item>
+    </style>
+
     <style name="RowTitle">
         <item name="android:textColor">@color/text_primary</item>
         <item name="android:textSize">16sp</item>

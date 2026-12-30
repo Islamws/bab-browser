@@ -9,6 +9,14 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Download with Bab** in the share menu: a small window over the app he is
+  in, with the file's name and size and one tap to download, without opening
+  Bab. A web page is offered to open in Bab instead.
+- A ⬇ button at the top of the phone's browser tab (the one Bab hands
+  sign-ins to) sends the page back to Bab the same way.
+- **Download a part only** of an HLS stream (Downloads › the stream's menu):
+  type the start and end, and only the pieces that play then are fetched.
+
 - **Downloads, ideas from Prism (MIT):**
   - A download carried on later checks that the file on the server is still
     the same one (its ETag / Last-Modified, compared once on resuming); if it

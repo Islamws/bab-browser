@@ -30,7 +30,7 @@ object StreamPlaylist {
      * One part of a stream: where it is, the part number that names it, the key
      * over it, and whether it is the decoder setup rather than film.
      */
-    class Part(val uri: String, val sequence: Long, val key: Key?, val init: Boolean = false)
+    class Part(val uri: String, val sequence: Long, val key: Key?, val init: Boolean = false, val seconds: Double = 0.0)
 
     /** Why a stream cannot be opened. */
     enum class Block {
@@ -147,11 +147,14 @@ object StreamPlaylist {
             ?.substringAfter(':', "")?.trim()?.toLongOrNull() ?: 0L
         var key: Key? = null
         var init: Part? = null
+        var playing = 0.0
         val out = ArrayList<Part>()
 
         for (line in lines) {
             when {
                 line.startsWith("#EXT-X-KEY") -> key = keyIn(line)
+                line.startsWith("#EXTINF:") ->
+                    playing = line.substringAfter(':').substringBefore(',').trim().toDoubleOrNull() ?: 0.0
                 line.startsWith("#EXT-X-MAP") -> {
                     val uri = Regex("URI=\"([^\"]+)\"").find(line)?.groupValues?.get(1)
                     // The init section has no number of its own, so the first
@@ -160,7 +163,8 @@ object StreamPlaylist {
                 }
                 line.isEmpty() || line.startsWith("#") -> Unit
                 else -> {
-                    out.add(Part(line, sequence, key))
+                    out.add(Part(line, sequence, key, seconds = playing))
+                    playing = 0.0
                     sequence++
                 }
             }
