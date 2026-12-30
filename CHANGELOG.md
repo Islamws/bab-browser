@@ -25,6 +25,10 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **A new download notification:** a ring with the percent, the file's name,
+  the size, speed and time left as three small cards, and a bar for each
+  connection, with Pause, Cancel and Stop all under it.
+
 - **Small player:** leave a tab whose video is playing and the video goes on
   in a small window in a corner, picture and sound, while he uses other tabs.
   Tap it to go back, drag it anywhere, pause or close it. The page itself is
