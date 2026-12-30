@@ -193,6 +193,14 @@ object Prefs {
         get() = sp.getInt("max_concurrent", 2)
         set(value) = sp.edit().putInt("max_concurrent", value.coerceIn(1, 4)).apply()
 
+    /**
+     * A link from a page shown as on a computer opens as on a computer too,
+     * on any site, without saving that choice for the site it goes to.
+     */
+    var carryDesktop: Boolean
+        get() = sp.getBoolean("carry_desktop", false)
+        set(value) = sp.edit().putBoolean("carry_desktop", value).apply()
+
     /** Finished downloads leave the list at once; their files stay. */
     var removeFinished: Boolean
         get() = sp.getBoolean("remove_finished", false)

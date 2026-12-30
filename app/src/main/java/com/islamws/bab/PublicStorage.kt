@@ -51,7 +51,7 @@ object PublicStorage {
         url: String? = null,
         category: String? = null
     ): String? {
-        val type = mime ?: guessMime(name)
+        val type = StorageMime.forPhone(name, mime ?: guessMime(name))
         // One folder per type, decided in one place: a file never lands in two
         // places or in none, and nothing already on disk is moved. A category
         // he picked on the download card wins over the automatic one.
@@ -105,7 +105,7 @@ object PublicStorage {
      * archive, so an extracted set stays together.
      */
     fun saveBytes(context: Context, subfolder: String, name: String, mime: String?, bytes: ByteArray): String? {
-        val type = mime ?: guessMime(name)
+        val type = StorageMime.forPhone(name, mime ?: guessMime(name))
         val chosen = Prefs.saveFolder
         if (chosen.isNotEmpty()) {
             val saved = saveBytesIntoTree(context, chosen, subfolder, name, type, bytes)

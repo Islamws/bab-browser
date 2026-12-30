@@ -9,6 +9,16 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Ideas from Osiris 1.2.1:**
+  - Text can be chosen in a PDF (Android 15 and later): hold a word and drag;
+    then Copy, Select the whole page or Share.
+  - Settings › Links from a computer page stay as on a computer (off): a
+    link, new tab, preview or pop-up from a desktop page opens as desktop on
+    any site, without saving that for the site. An address he types uses the
+    site's own setting.
+  - A saved file keeps its ending when the server names another type, so
+    README.md no longer lands as README.md.txt (or an .apk as .apk.zip).
+
 - **Download with Bab** in the share menu: a small window over the app he is
   in, with the file's name and size and one tap to download, without opening
   Bab. A web page is offered to open in Bab instead.
