@@ -372,7 +372,7 @@ class MainActivity : AppCompatActivity() {
 
         backdrop = findViewById(R.id.backdrop)
         webContainer = findViewById(R.id.webContainer)
-        mini = MiniPlayer(this, findViewById(android.R.id.content)) { page ->
+        mini = MiniPlayer(this, webContainer) { page ->
             tabOf(page)?.let { back -> tabs.indexOf(back).takeIf { it >= 0 }?.let { selectTab(it) } }
         }
         pullRefresh = findViewById(R.id.pullRefresh)
@@ -1750,21 +1750,29 @@ class MainActivity : AppCompatActivity() {
         }
         tab.lastSeen = System.currentTimeMillis()
         wakeTab(tab)
-        // A video playing in the tab he leaves goes on in a small window.
-        if (leaving != null && leaving !== tab && leaving.sound && Prefs.miniPlayer &&
-            leaving.web.parent === webContainer
-        ) {
+        // The tab he goes to may be the one in the small window: it is simply
+        // given back its full size where it already is.
+        if (mini?.web === tab.web) mini?.release()
+        // A video playing in the tab he leaves goes on in a small window. The
+        // page is left in place (taking it out is what makes a site pause).
+        val small = leaving?.web as? BabWebView
+        if (leaving !== tab && small != null && Prefs.miniPlayer && small.parent === webContainer) {
             try {
-                mini?.show(leaving.web, leaving.web.width, leaving.web.height)
+                mini?.offer(small)
             } catch (e: Throwable) {
                 CrashLog.record(this, "opening the small player", e)
                 mini?.hide()
             }
         }
-        webContainer.removeAllViews()
-        if (mini?.web === tab.web) mini?.hide()
-        (tab.web.parent as? ViewGroup)?.removeView(tab.web)
-        webContainer.addView(tab.web)
+        for (i in webContainer.childCount - 1 downTo 0) {
+            val child = webContainer.getChildAt(i)
+            if (child !== tab.web && mini?.owns(child) != true) webContainer.removeViewAt(i)
+        }
+        if (tab.web.parent !== webContainer) {
+            (tab.web.parent as? ViewGroup)?.removeView(tab.web)
+            // Under the small window, which stays on top.
+            webContainer.addView(tab.web, 0)
+        }
         tab.web.requestFocus()
         updateChrome()
         applyStrip(null)
