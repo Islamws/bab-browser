@@ -9,6 +9,10 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **A new What's new sheet:** a summary card with the version, the new things
+  in one rounded group with coloured icons, the earlier list folded away,
+  and one wide "Let's go" button. It rises like the tabs screen.
+
 - **Ideas from Osiris 1.2.1:**
   - Text can be chosen in a PDF (Android 15 and later): hold a word and drag;
     then Copy, Select the whole page or Share.

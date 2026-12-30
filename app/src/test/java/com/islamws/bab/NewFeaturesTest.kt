@@ -274,7 +274,7 @@ class NewFeaturesTest {
         assertTrue(WhatsNew.due())
         Prefs.whatsNewSeen = WhatsNew.VERSION
         assertFalse(WhatsNew.due())
-        assertNotNull(WhatsNew.items.firstOrNull { it.first == "Spaces" })
+        assertNotNull(WhatsNew.earlier.firstOrNull { it.first == "Spaces" })
         assertEquals(0, Prefs.tourSeen)
     }
 
