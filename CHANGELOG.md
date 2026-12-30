@@ -15,6 +15,14 @@ All notable changes to Bab are recorded here. The format follows
   never picks Bab itself as the browser. A tab left on Google's sign-in
   comes back as a new tab, not as Google's refusal kept from last time.
 
+### Fixed
+
+- The small player never showed and the video paused when he opened another
+  tab: it waited for a sound signal that does not come in that case, and it
+  took the page out of the window, which is what makes a site pause. Now the
+  page stays in place, cut down to the video and shrunk into the corner, so
+  it plays on; a paused video or a page with no video is left as before.
+
 ### Added
 
 - **Small player:** leave a tab whose video is playing and the video goes on

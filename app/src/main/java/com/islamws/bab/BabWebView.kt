@@ -30,7 +30,15 @@ class BabWebView(context: Context) : WebView(context) {
         return super.onTouchEvent(event)
     }
 
+    /**
+     * True while this page is the small player's: it is drawn shrunk in a
+     * corner over the tab he is using, and every touch goes to that tab (the
+     * small player's own cover takes the ones on the window).
+     */
+    var passTouches: Boolean = false
+
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (passTouches) return false
         if (event.actionMasked == MotionEvent.ACTION_DOWN) {
             pulledPastTop = false
             innerScrolled = false
