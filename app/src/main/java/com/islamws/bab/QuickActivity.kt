@@ -92,6 +92,11 @@ class QuickActivity : Activity() {
     }
 
     private fun openInBab(link: String) {
+        // Google will not sign in inside Bab: the page stays in the browser.
+        if (!Prefs.googleInside && GoogleSignIn.isSignIn(link)) {
+            Toast.makeText(this, Lang.t("Google sign-in stays in the browser"), Toast.LENGTH_LONG).show()
+            return
+        }
         try {
             startActivity(
                 Intent(Intent.ACTION_VIEW, Uri.parse(link), this, MainActivity::class.java)

@@ -13,6 +13,12 @@
             <action android:name="android.intent.action.SEND" />
             <data android:mimeType="text/plain" />
         </intent>
+        <!-- The other browsers on the phone, for a sign-in Bab hands out. -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
         <package android:name="com.islamws.all_in_one" />
         <package android:name="com.islamws.mediora" />
         <package android:name="com.islamws.mymediaapp" />
