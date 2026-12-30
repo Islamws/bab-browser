@@ -829,7 +829,9 @@ class DownloadService : Service() {
             }
             db.saveParts(job.id, snapshot)
         }
-        val monitor = startMonitor(job, done, total, activity)
+        val monitor = startMonitor(job, done, total, activity) {
+            synchronized(all) { all.map { ShadeCard.Bit(it.start, it.length, it.done) } }
+        }
 
         repeat(workers) { _ ->
             Thread {
@@ -2145,7 +2147,13 @@ class DownloadService : Service() {
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
     )
 
-    private fun startMonitor(job: Job, done: AtomicLong, total: Long, activity: AtomicLong): Thread {
+    private fun startMonitor(
+        job: Job,
+        done: AtomicLong,
+        total: Long,
+        activity: AtomicLong,
+        pieces: () -> List<ShadeCard.Bit>
+    ): Thread {
         val monitor = Thread {
             var lastBytes = done.get()
             var lastTime = System.currentTimeMillis()
@@ -2165,7 +2173,9 @@ class DownloadService : Service() {
                     } catch (e: Throwable) {
                         // The offsets are saved again a second later.
                     }
-                    foreground(job.name, speedLine(now, total, speed))
+                    if (!cardForeground(job, now, total, speed, pieces)) {
+                        foreground(job.name, speedLine(now, total, speed))
+                    }
                     summaryIfBusy()
                     // Slow is not dead. This host gives about 100 KB/s per
                     // connection and drops the ones that stall, so the only thing
@@ -2200,6 +2210,80 @@ class DownloadService : Service() {
         }
         monitor.start()
         return monitor
+    }
+
+    /**
+     * The download as a card in the shade: a ring with the percent, the name,
+     * the size, speed and time left as three small cards, and a bar for each
+     * connection, with Pause, Cancel and Stop all under it. False when it
+     * could not be made, and the plain row is shown instead.
+     */
+    private fun cardForeground(
+        job: Job,
+        done: Long,
+        total: Long,
+        speed: Long,
+        pieces: () -> List<ShadeCard.Bit>
+    ): Boolean {
+        if (paused(job.id) || cancelled(job.id)) return true
+        return try {
+            val permille = ShadeCard.permille(done, total)
+            val percent = if (total > 0) (permille / 10).toString() + "%" else "…"
+            val big = android.widget.RemoteViews(packageName, R.layout.notif_download)
+            big.setProgressBar(R.id.ring, 1000, permille, false)
+            big.setTextViewText(R.id.percent, percent)
+            big.setTextViewText(R.id.name, job.name)
+            big.setTextViewText(R.id.size, ShadeCard.size(done, total))
+            big.setTextViewText(R.id.speed, ShadeCard.speed(speed))
+            val left = ShadeCard.left(done, total, speed)
+            if (left != null) {
+                big.setTextViewText(R.id.left, left)
+                big.setViewVisibility(R.id.left, android.view.View.VISIBLE)
+            } else {
+                big.setViewVisibility(R.id.left, android.view.View.GONE)
+            }
+            big.removeAllViews(R.id.segments)
+            val bars = ShadeCard.bars(pieces())
+            bars.forEach { share ->
+                val bar = android.widget.RemoteViews(packageName, R.layout.notif_segment)
+                bar.setProgressBar(R.id.seg, 1000, share, false)
+                big.addView(R.id.segments, bar)
+            }
+            big.setViewVisibility(R.id.segments, if (bars.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE)
+
+            val small = android.widget.RemoteViews(packageName, R.layout.notif_download_small)
+            small.setProgressBar(R.id.ring, 1000, permille, false)
+            small.setTextViewText(R.id.percent, if (total > 0) (permille / 10).toString() else "…")
+            small.setTextViewText(R.id.name, job.name)
+            small.setTextViewText(R.id.line, speedLine(done, total, speed))
+
+            val open = PendingIntent.getActivity(
+                this, 0, Intent(this, DownloadsActivity::class.java),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            val notification = NotificationCompat.Builder(this, CHANNEL)
+                .setSmallIcon(R.drawable.ic_stat_download)
+                .setContentTitle(job.name)
+                .setContentText(speedLine(done, total, speed))
+                .setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                .setCustomContentView(small)
+                .setCustomBigContentView(big)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setAutoCancel(false)
+                .setContentIntent(open)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .addAction(0, "Pause", command(ACTION_PAUSE, job.id))
+                .addAction(0, "Cancel", command(ACTION_CANCEL, job.id))
+                .addAction(0, "Stop all", command(ACTION_PAUSE_ALL, -1L))
+                .build()
+            if (paused(job.id) || cancelled(job.id)) return true
+            startForegroundNow(notification)
+            true
+        } catch (e: Throwable) {
+            CrashLog.record(this, "showing the download card", e)
+            false
+        }
     }
 
     /** One line for the whole queue when several downloads are going at once. */
