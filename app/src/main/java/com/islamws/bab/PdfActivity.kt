@@ -551,6 +551,7 @@ class PdfActivity : AppCompatActivity() {
             view.setPadding(dp(8), dp(5), dp(8), dp(5))
             view.setBackgroundColor(getColor(R.color.bg_default))
             view.tag = position
+            markPage(view, position)
             val ready = cache.get(position)
             if (ready != null) {
                 view.setImageBitmap(ready)
@@ -617,9 +618,35 @@ class PdfActivity : AppCompatActivity() {
                 setZoom(if (zoom > 1.2f) 1f else 2f, e.x)
                 return true
             }
+
+            override fun onLongPress(e: MotionEvent) {
+                if (android.os.Build.VERSION.SDK_INT < 35) return
+                val at = pageAt(e.rawX, e.rawY) ?: return
+                // The list lets go of the finger, which now drags the selection.
+                val cancel = MotionEvent.obtain(e)
+                cancel.action = MotionEvent.ACTION_CANCEL
+                super@PinchFrame.dispatchTouchEvent(cancel)
+                cancel.recycle()
+                selecting = true
+                performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+                beginSelection(at)
+            }
         })
 
+        /** True while a held finger is choosing text, after a long press on a page. */
+        var selecting = false
+
         override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+            if (selecting) {
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_MOVE -> pageAt(ev.rawX, ev.rawY, selPage)?.let { extendSelection(it) }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        selecting = false
+                        selectionDone()
+                    }
+                }
+                return true
+            }
             taps.onTouchEvent(ev)
             return super.dispatchTouchEvent(ev)
         }
@@ -635,6 +662,205 @@ class PdfActivity : AppCompatActivity() {
         override fun onTouchEvent(event: MotionEvent): Boolean {
             scaler.onTouchEvent(event)
             return true
+        }
+    }
+
+    // ---- choosing text (Android 15 and later) ----------------------------------
+
+    private var selPage = -1
+    private var selFrom: android.graphics.Point? = null
+    private var selRects: List<android.graphics.RectF> = emptyList()
+    private var selText = ""
+    private var selBusy = false
+    private var selNext: android.graphics.Point? = null
+    private var keepSelection = false
+
+    /** The page under a point on the screen, and the point in the page's own units. */
+    private fun pageAt(rawX: Float, rawY: Float, only: Int = -1): Pair<Int, android.graphics.Point>? {
+        val spot = IntArray(2)
+        for (i in 0 until list.childCount) {
+            val view = list.getChildAt(i) as? ImageView ?: continue
+            val index = view.tag as? Int ?: continue
+            if (only >= 0 && index != only) continue
+            view.getLocationOnScreen(spot)
+            val left = spot[0] + view.paddingLeft
+            val top = spot[1] + view.paddingTop
+            val w = view.width - view.paddingLeft - view.paddingRight
+            val h = view.height - view.paddingTop - view.paddingBottom
+            if (w <= 0 || h <= 0) continue
+            val inside = rawY >= top && rawY <= top + h
+            if (!inside && only < 0) continue
+            val (pw, ph) = sizes.getOrNull(index) ?: continue
+            val x = ((rawX - left) / w * pw).coerceIn(0f, pw.toFloat())
+            val y = ((rawY - top) / h * ph).coerceIn(0f, ph.toFloat())
+            return index to android.graphics.Point(x.toInt(), y.toInt())
+        }
+        return null
+    }
+
+    private fun beginSelection(at: Pair<Int, android.graphics.Point>) {
+        selPage = at.first
+        selFrom = at.second
+        select(at.second)
+    }
+
+    private fun extendSelection(at: Pair<Int, android.graphics.Point>) {
+        if (at.first != selPage) return
+        select(at.second)
+    }
+
+    /** From where the finger first held to [to]; one at a time, the newest point winning. */
+    private fun select(to: android.graphics.Point) {
+        if (selBusy) {
+            selNext = to
+            return
+        }
+        val from = selFrom ?: return
+        val index = selPage
+        selBusy = true
+        worker.execute {
+            var text = ""
+            var rects: List<android.graphics.RectF> = emptyList()
+            val r = renderer
+            if (r != null && !closed && android.os.Build.VERSION.SDK_INT >= 35) {
+                try {
+                    val page = r.openPage(index)
+                    val chosen = page.selectContent(
+                        android.graphics.pdf.models.selection.SelectionBoundary(from),
+                        android.graphics.pdf.models.selection.SelectionBoundary(to)
+                    )
+                    val parts = chosen?.selectedTextContents.orEmpty()
+                    text = parts.joinToString("") { it.text }
+                    rects = parts.flatMap { it.bounds }
+                    page.close()
+                } catch (e: Throwable) {
+                    // A page with no text layer gives nothing to choose.
+                }
+            }
+            runOnUiThread {
+                selBusy = false
+                if (index != selPage) return@runOnUiThread
+                selText = text
+                selRects = rects
+                refreshMarks()
+                selNext?.let { next ->
+                    selNext = null
+                    select(next)
+                }
+            }
+        }
+    }
+
+    private fun selectWholePage() {
+        val index = selPage
+        worker.execute {
+            var text = ""
+            var rects: List<android.graphics.RectF> = emptyList()
+            val r = renderer
+            if (r != null && !closed && android.os.Build.VERSION.SDK_INT >= 35) {
+                try {
+                    val page = r.openPage(index)
+                    val parts = page.textContents
+                    text = parts.joinToString("\n") { it.text }
+                    rects = parts.flatMap { it.bounds }
+                    page.close()
+                } catch (e: Throwable) {
+                    // Nothing to read on this page.
+                }
+            }
+            runOnUiThread {
+                if (index != selPage) return@runOnUiThread
+                selText = text
+                selRects = rects
+                refreshMarks()
+                selectionDone()
+            }
+        }
+    }
+
+    /** The finger lifted: what to do with the words chosen. */
+    private fun selectionDone() {
+        if (selBusy) {
+            list.postDelayed({ selectionDone() }, 60)
+            return
+        }
+        val text = selText.trim()
+        if (text.isEmpty()) {
+            Toast.makeText(this, Lang.t("There is no text to choose here"), Toast.LENGTH_SHORT).show()
+            clearSelection()
+            return
+        }
+        val sheet = Panel.sheet(this)
+        sheet.row(if (text.length > 140) text.take(140) + "…" else text, sub = Lang.t("Page ") + (selPage + 1))
+        sheet.rowIcon("Copy", null, R.drawable.ic_copy) {
+            val clip = getSystemService(android.content.ClipboardManager::class.java)
+            clip?.setPrimaryClip(android.content.ClipData.newPlainText("PDF", text))
+            Toast.makeText(this, Lang.t("Copied"), Toast.LENGTH_SHORT).show()
+        }
+        sheet.rowIcon("Select the whole page", null, R.drawable.ic_file) {
+            keepSelection = true
+            selectWholePage()
+        }
+        sheet.rowIcon("Share", null, R.drawable.ic_share) {
+            try {
+                startActivity(
+                    Intent.createChooser(
+                        Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), null
+                    )
+                )
+            } catch (e: Throwable) {
+                // Nothing here takes text.
+            }
+        }
+        sheet.onClosed {
+            if (keepSelection) keepSelection = false else clearSelection()
+        }
+        sheet.show()
+    }
+
+    private fun clearSelection() {
+        selPage = -1
+        selFrom = null
+        selRects = emptyList()
+        selText = ""
+        selNext = null
+        refreshMarks()
+    }
+
+    private fun refreshMarks() {
+        for (i in 0 until list.childCount) {
+            val view = list.getChildAt(i) as? ImageView ?: continue
+            markPage(view, view.tag as? Int ?: continue)
+        }
+    }
+
+    /** The chosen words, tinted over the page they are on. */
+    private fun markPage(view: ImageView, index: Int) {
+        if (index != selPage || selRects.isEmpty()) {
+            if (view.foreground != null) view.foreground = null
+            return
+        }
+        val (pw, ph) = sizes.getOrNull(index) ?: return
+        val rects = selRects
+        val paint = android.graphics.Paint().apply { color = 0x553D8BFF }
+        view.foreground = object : android.graphics.drawable.Drawable() {
+            override fun draw(canvas: android.graphics.Canvas) {
+                val w = (view.width - view.paddingLeft - view.paddingRight).toFloat()
+                val h = (view.height - view.paddingTop - view.paddingBottom).toFloat()
+                val sx = w / pw
+                val sy = h / ph
+                rects.forEach { r ->
+                    canvas.drawRect(
+                        view.paddingLeft + r.left * sx, view.paddingTop + r.top * sy,
+                        view.paddingLeft + r.right * sx, view.paddingTop + r.bottom * sy, paint
+                    )
+                }
+            }
+
+            override fun setAlpha(alpha: Int) = Unit
+            override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) = Unit
+            @Deprecated("Deprecated in Java")
+            override fun getOpacity(): Int = android.graphics.PixelFormat.TRANSLUCENT
         }
     }
 

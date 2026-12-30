@@ -1823,6 +1823,8 @@ class MainActivity : AppCompatActivity() {
         val tab = currentTab() ?: newTab(url)
         inReader = false
         val target = upgradeTyped(tab, url)
+        // An address he goes to himself takes that site's own setting.
+        Urls.host(target).takeIf { it.isNotEmpty() }?.let { carriedDesktop.remove(DesktopSite.key(it)) }
         applyUserAgent(tab.web, target)
         tab.web.loadUrl(target)
     }
@@ -1895,7 +1897,18 @@ class MainActivity : AppCompatActivity() {
 
     private fun desktopHere(url: String?): Boolean {
         val host = Urls.host(url)
-        return host.isNotEmpty() && db.isDesktop(host)
+        return host.isNotEmpty() && (db.isDesktop(host) || DesktopSite.key(host) in carriedDesktop)
+    }
+
+    /** Sites shown as on a computer only because a link from such a page led there. Never saved. */
+    private val carriedDesktop = HashSet<String>()
+
+    /** A link followed from a desktop page keeps the page's layout, when he wants that. */
+    private fun carryDesktop(from: String?, to: String?) {
+        if (!Prefs.carryDesktop) return
+        val host = Urls.host(to)
+        if (host.isEmpty() || desktopHere(to) || !desktopHere(from)) return
+        carriedDesktop.add(DesktopSite.key(host))
     }
 
     private fun goBack() {
@@ -4471,7 +4484,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val tab = currentTab() ?: return
-        val on = !db.isDesktop(host)
+        val on = !(db.isDesktop(host) || DesktopSite.key(host) in carriedDesktop)
+        carriedDesktop.remove(DesktopSite.key(host))
         db.setDesktop(host, on)
         val url = tab.web.url ?: tab.url
         applyUserAgent(tab.web, url)
@@ -5669,6 +5683,7 @@ class MainActivity : AppCompatActivity() {
                         }
                     }
                 }
+                if (request.isForMainFrame && !request.isRedirect) carryDesktop(view.url, url)
                 if (AgentSwitch.needsFreshLoad(
                         request.isForMainFrame, view.settings.userAgentString, agentFor(url)
                     )
@@ -6010,9 +6025,11 @@ class MainActivity : AppCompatActivity() {
                                 Popups.isHis(System.currentTimeMillis() - opener.tapAt)
                             if (his) {
                                 NavLog.record(target, "opened", "a window he tapped")
+                                carryDesktop(view.url, target)
                                 newTab(target)
                             } else if (isUserGesture && !popupIsAd(view, target)) {
                                 NavLog.record(target, "opened", "a window the page asked for")
+                                carryDesktop(view.url, target)
                                 newTab(target)
                             } else {
                                 NavLog.record(target, "stopped", popupWhy(view, target))
@@ -6230,7 +6247,10 @@ class MainActivity : AppCompatActivity() {
             }
         }
         sheet.rowIcon("Open in this tab", null, R.drawable.ic_forward) { load(url) }
-        sheet.rowIcon("Open in a new tab", null, R.drawable.ic_open_tab) { newTab(url) }
+        sheet.rowIcon("Open in a new tab", null, R.drawable.ic_open_tab) {
+            carryDesktop(currentTab()?.web?.url, url)
+            newTab(url)
+        }
         sheet.rowIcon("Copy link address", null, R.drawable.ic_copy) { copy(LinkCleaner.forSharing(url)) }
         sheet.rowIcon("Download link", null, R.drawable.ic_download) {
             askDownload(
@@ -6248,6 +6268,7 @@ class MainActivity : AppCompatActivity() {
 
     /** The link in a card over the page: see LinkPeek. */
     private fun peek(url: String) {
+        carryDesktop(currentTab()?.web?.url, url)
         try {
             LinkPeek(
                 this,
