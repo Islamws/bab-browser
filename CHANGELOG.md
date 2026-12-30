@@ -9,6 +9,11 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Customize bar** (Settings › Bar & gestures): one page with a small bar
+  at the top that changes the moment a choice does, and every choice under
+  it: presets, the buttons with their order, swipes, pull for a new tab, page
+  title, tabs-screen shortcuts, reduce motion and restore defaults.
+
 - **Rubber bar**: pull the bar up and it bends under the finger like jelly,
   the page dims and a + rises above it; let go on the + for a new tab, or
   anywhere else and the bar springs back with a wobble (Settings › Bar &
