@@ -121,6 +121,9 @@ class SettingsActivity : AppCompatActivity() {
         switchRow(R.drawable.ic_desktop, getString(R.string.settings_desktop_site), getString(R.string.settings_desktop_site_sub), Prefs.desktopDefault) { on ->
             Prefs.desktopDefault = on
         }
+        switchRow(R.drawable.ic_play, "Small player when you leave a video", "The video goes on in a corner, picture and sound, while you use other tabs", Prefs.miniPlayer) { on ->
+            Prefs.miniPlayer = on
+        }
         switchRow(R.drawable.ic_link, "Links from a computer page stay as on a computer", "On any site they lead to, without saving it for that site", Prefs.carryDesktop) { on ->
             Prefs.carryDesktop = on
         }
