@@ -82,6 +82,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var db: Db
     private lateinit var backdrop: BackdropView
     private lateinit var webContainer: FrameLayout
+    private var mini: MiniPlayer? = null
     private lateinit var pullRefresh: androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 
     /** The QR scanner: a link opens in a new tab, anything else is shown to copy or search. */
@@ -371,6 +372,9 @@ class MainActivity : AppCompatActivity() {
 
         backdrop = findViewById(R.id.backdrop)
         webContainer = findViewById(R.id.webContainer)
+        mini = MiniPlayer(this, findViewById(android.R.id.content)) { page ->
+            tabOf(page)?.let { back -> tabs.indexOf(back).takeIf { it >= 0 }?.let { selectTab(it) } }
+        }
         pullRefresh = findViewById(R.id.pullRefresh)
         setUpPullRefresh()
         progress = findViewById(R.id.progress)
@@ -1582,7 +1586,7 @@ class MainActivity : AppCompatActivity() {
         val here = currentTab()
         val ids = TabSleep.toSleep(tabs.map {
             TabSleep.Candidate(
-                it.id, it === here, it.hasSound(), it.asleep,
+                it.id, it === here || mini?.web === it.web, it.hasSound(), it.asleep,
                 !(it.web.url ?: it.url).let { u -> u.isBlank() || u == "about:blank" }, it.lastSeen
             )
         }, now, all)
@@ -1730,8 +1734,9 @@ class MainActivity : AppCompatActivity() {
         if (index < 0 || index >= tabs.size) return
         dismissPrompt()
         dismissBlankCard()
+        val leaving = tabs.getOrNull(current)
         // The page he is leaving is remembered before it is taken away.
-        tabs.getOrNull(current)?.takeIf { it !== tabs.getOrNull(index) }?.let { rememberPreview(it) }
+        leaving?.takeIf { it !== tabs.getOrNull(index) }?.let { rememberPreview(it) }
         tabs.getOrNull(current)?.lastSeen = System.currentTimeMillis()
         current = index
         inReader = false
@@ -1742,7 +1747,19 @@ class MainActivity : AppCompatActivity() {
         }
         tab.lastSeen = System.currentTimeMillis()
         wakeTab(tab)
+        // A video playing in the tab he leaves goes on in a small window.
+        if (leaving != null && leaving !== tab && leaving.sound && Prefs.miniPlayer &&
+            leaving.web.parent === webContainer
+        ) {
+            try {
+                mini?.show(leaving.web, leaving.web.width, leaving.web.height)
+            } catch (e: Throwable) {
+                CrashLog.record(this, "opening the small player", e)
+                mini?.hide()
+            }
+        }
         webContainer.removeAllViews()
+        if (mini?.web === tab.web) mini?.hide()
         (tab.web.parent as? ViewGroup)?.removeView(tab.web)
         webContainer.addView(tab.web)
         tab.web.requestFocus()
@@ -1762,6 +1779,7 @@ class MainActivity : AppCompatActivity() {
             PlaybackService.stop(this)
         }
         soundTabs.remove(tab.id)
+        if (mini?.web === tab.web) mini?.hide()
         (tab.web.parent as? ViewGroup)?.removeView(tab.web)
         tab.web.stopLoading()
         tab.web.destroy()
@@ -3522,6 +3540,7 @@ class MainActivity : AppCompatActivity() {
         }
         tabs.forEach { tab ->
             tab.address()?.takeIf { !Tabs.isBlank(it) }?.let { closedTabs.add(it) }
+            if (mini?.web === tab.web) mini?.hide()
             (tab.web.parent as? ViewGroup)?.removeView(tab.web)
             try {
                 tab.web.stopLoading()
@@ -3558,6 +3577,7 @@ class MainActivity : AppCompatActivity() {
                 soundTabs.remove(tab.id)
                 tabs.removeAt(at)
                 if (at < current) current--
+                if (mini?.web === tab.web) mini?.hide()
                 (tab.web.parent as? ViewGroup)?.removeView(tab.web)
                 try {
                     tab.web.stopLoading()
@@ -4911,6 +4931,7 @@ class MainActivity : AppCompatActivity() {
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         bottomColumn.visibility = if (isInPictureInPictureMode) View.GONE else View.VISIBLE
+        mini?.setHidden(isInPictureInPictureMode)
         findWrap.visibility = View.GONE
     }
 

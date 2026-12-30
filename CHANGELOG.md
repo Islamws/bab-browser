@@ -9,6 +9,12 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Small player:** leave a tab whose video is playing and the video goes on
+  in a small window in a corner, picture and sound, while he uses other tabs.
+  Tap it to go back, drag it anywhere, pause or close it. The page itself is
+  not changed: it is only moved and scaled so the video fills the window.
+  Settings › Browsing › Small player when you leave a video (on).
+
 - **A new What's new sheet:** a summary card with the version, the new things
   in one rounded group with coloured icons, the earlier list folded away,
   and one wide "Let's go" button. It rises like the tabs screen.

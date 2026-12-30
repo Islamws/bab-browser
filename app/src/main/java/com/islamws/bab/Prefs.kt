@@ -197,6 +197,11 @@ object Prefs {
      * A link from a page shown as on a computer opens as on a computer too,
      * on any site, without saving that choice for the site it goes to.
      */
+    /** A video playing in a tab he leaves goes on in a small window in a corner. */
+    var miniPlayer: Boolean
+        get() = sp.getBoolean("mini_player", true)
+        set(value) = sp.edit().putBoolean("mini_player", value).apply()
+
     var carryDesktop: Boolean
         get() = sp.getBoolean("carry_desktop", false)
         set(value) = sp.edit().putBoolean("carry_desktop", value).apply()
