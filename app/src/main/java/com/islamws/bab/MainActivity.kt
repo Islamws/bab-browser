@@ -2622,10 +2622,11 @@ class MainActivity : AppCompatActivity() {
         try {
             val provider = androidx.browser.customtabs.CustomTabsClient.getPackageName(this, null)
             if (provider != null) {
-                val tab = androidx.browser.customtabs.CustomTabsIntent.Builder()
+                val builder = androidx.browser.customtabs.CustomTabsIntent.Builder()
                     .setShowTitle(true)
                     .setUrlBarHidingEnabled(true)
-                    .build()
+                downloadButton()?.let { (icon, tap) -> builder.setActionButton(icon, Lang.t("Download with Bab"), tap, true) }
+                val tab = builder.build()
                 tab.intent.setPackage(provider)
                 tab.launchUrl(this, uri)
                 return true
@@ -2645,6 +2646,27 @@ class MainActivity : AppCompatActivity() {
         }
         showNoBrowser(url)
         return false
+    }
+
+    /**
+     * The ⬇ at the top of the phone's browser tab: the browser hands back the
+     * page it is on, and Bab offers to download it (or open it in Bab).
+     */
+    private fun downloadButton(): Pair<android.graphics.Bitmap, android.app.PendingIntent>? = try {
+        val drawable = androidx.core.content.ContextCompat.getDrawable(this, R.drawable.ic_download)!!.mutate()
+        drawable.setTint(android.graphics.Color.WHITE)
+        val side = (24 * resources.displayMetrics.density).toInt()
+        val bitmap = android.graphics.Bitmap.createBitmap(side, side, android.graphics.Bitmap.Config.ARGB_8888)
+        drawable.setBounds(0, 0, side, side)
+        drawable.draw(android.graphics.Canvas(bitmap))
+        // Mutable, so the browser can fill in the address of the page it is on.
+        val flags = android.app.PendingIntent.FLAG_UPDATE_CURRENT or
+            (if (android.os.Build.VERSION.SDK_INT >= 31) android.app.PendingIntent.FLAG_MUTABLE else 0)
+        val tap = android.app.PendingIntent.getActivity(this, 41, Intent(this, QuickActivity::class.java), flags)
+        bitmap to tap
+    } catch (e: Throwable) {
+        CrashLog.record(this, "making the browser tab's download button", e)
+        null
     }
 
     /** Nothing on this phone can do it, and that is said plainly. */

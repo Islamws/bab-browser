@@ -114,6 +114,22 @@
         <activity android:name=".SettingsActivity" android:exported="false" />
         <activity android:name=".BarCustomizeActivity" android:exported="false" />
         <activity android:name=".GrabberActivity" android:exported="false" />
+        <!-- "Download with Bab" in the share menu: a small window over the app
+             he is in. The ⬇ button in the phone's browser tab comes here too. -->
+        <activity
+            android:name=".QuickActivity"
+            android:exported="true"
+            android:label="Download with Bab"
+            android:theme="@style/Theme.Bab.Quick"
+            android:excludeFromRecents="true"
+            android:taskAffinity=""
+            android:noHistory="true">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+            </intent-filter>
+        </activity>
         <!-- A site from the Home screen, as an app: each one its own card in
              Recents, opened by the shortcut Bab pinned for it. -->
         <activity

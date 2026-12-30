@@ -276,6 +276,12 @@ object Panel {
             return this
         }
 
+        /** Runs once the sheet has gone, however it was closed. */
+        fun onClosed(action: () -> Unit): Sheet {
+            dialog.setOnDismissListener { action() }
+            return this
+        }
+
         fun dismiss() {
             if (dialog.isShowing) dialog.dismiss()
         }
