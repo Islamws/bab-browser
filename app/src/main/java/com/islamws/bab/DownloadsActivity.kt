@@ -189,6 +189,12 @@ class DownloadsActivity : AppCompatActivity() {
 
     private fun picked(): List<Job> = allJobs.filter { selection.contains(it.id) }
 
+    /** " · 1.2 GB": what the chosen downloads come to together. */
+    private fun pickedSize(): String {
+        val bytes = picked().sumOf { maxOf(it.total, it.done).coerceAtLeast(0L) }
+        return if (bytes > 0) "  ·  " + ShadeCard.bytes(bytes) else ""
+    }
+
     /** The header and the bar follow the pick; the rows redraw with their marks. */
     private fun showSelection() {
         showSelectionChrome()
@@ -198,7 +204,7 @@ class DownloadsActivity : AppCompatActivity() {
     private fun showSelectionChrome() {
         val picking = selection.active
         findViewById<TextView>(R.id.title)?.text =
-            if (picking) getString(R.string.downloads_selected_count, selection.size)
+            if (picking) getString(R.string.downloads_selected_count, selection.size) + pickedSize()
             else getString(R.string.downloads_title)
         findViewById<View>(R.id.pauseAll)?.visibility = if (picking) View.GONE else View.VISIBLE
         findViewById<View>(R.id.later)?.visibility = if (picking) View.GONE else View.VISIBLE
@@ -1465,6 +1471,18 @@ class DownloadsActivity : AppCompatActivity() {
         try {
             val sheet = Panel.sheet(this).title(Urls.displayName(job.name, Urls.host(job.url)))
             val done = job.status == Jobs.DONE
+            val times = JobTimes.lines(
+                job.created, JobTimes.started(this, job.id), JobTimes.finished(this, job.id)
+            ) { at ->
+                android.text.format.DateUtils.formatDateTime(
+                    this, at,
+                    android.text.format.DateUtils.FORMAT_SHOW_DATE or android.text.format.DateUtils.FORMAT_SHOW_TIME or
+                        android.text.format.DateUtils.FORMAT_ABBREV_MONTH
+                )
+            }
+            if (times.isNotEmpty()) {
+                sheet.rowIcon(times.first(), times.drop(1).joinToString("\n").ifEmpty { null }, R.drawable.ic_history, null)
+            }
             if (done) {
                 sheet.rowIcon("Open", null, R.drawable.ic_forward) { open(job) }
                 val medioraPkg = if (job.target != null && MedioraHandoff.canHandle(job.name, job.mime)) {

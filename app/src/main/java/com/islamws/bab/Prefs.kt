@@ -202,6 +202,16 @@ object Prefs {
         get() = sp.getBoolean("mini_player", true)
         set(value) = sp.edit().putBoolean("mini_player", value).apply()
 
+    /** The phone stays awake while a download is moving. */
+    var keepAwake: Boolean
+        get() = sp.getBoolean("keep_awake", false)
+        set(value) = sp.edit().putBoolean("keep_awake", value).apply()
+
+    /** Downloads go slower while he is browsing in Bab: the ceiling in KB/s, 0 for off. */
+    var browsingSpeedKb: Int
+        get() = sp.getInt("browsing_speed_kb", 0)
+        set(value) = sp.edit().putInt("browsing_speed_kb", value).apply()
+
     var carryDesktop: Boolean
         get() = sp.getBoolean("carry_desktop", false)
         set(value) = sp.edit().putBoolean("carry_desktop", value).apply()

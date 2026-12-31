@@ -25,6 +25,15 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Ideas from AB Download Manager (Apache-2.0), written anew:**
+  - Keep the phone awake while downloading (Settings, off by default).
+  - A full or missing storage stops the download at once with a clear
+    reason, and keeps what it had, instead of retrying as if the line dropped.
+  - Slower while you browse: a ceiling for downloads while Bab is open
+    (Settings, off by default).
+  - When each download was added, started and finished, and how long it
+    took, in its menu; the chosen downloads' total size beside the count.
+
 - **A new download notification:** a ring with the percent, the file's name,
   the size, speed and time left as three small cards, and a bar for each
   connection, with Pause, Cancel and Stop all under it.

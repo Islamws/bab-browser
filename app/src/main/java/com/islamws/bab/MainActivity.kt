@@ -6467,6 +6467,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onResume() {
+        SpeedLimit.browsing = true
         super.onResume()
         if (!ringWatching) {
             ringWatching = true
@@ -6601,6 +6602,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onPause() {
+        SpeedLimit.browsing = false
         super.onPause()
         ringWatching = false
         linkBadge.removeCallbacks(ringTick)

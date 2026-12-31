@@ -274,6 +274,18 @@ class SettingsActivity : AppCompatActivity() {
             else getString(R.string.settings_max_speed_value, Prefs.maxSpeedKb)
         ) { chooseSpeed() }
         row(
+            R.drawable.ic_bolt,
+            "Slower while you browse",
+            if (Prefs.browsingSpeedKb <= 0) "Off: downloads keep their speed while you browse"
+            else "At most " + speedName(Prefs.browsingSpeedKb) + " while Bab is open, so pages load quickly"
+        ) { chooseBrowsingSpeed() }
+        switchRow(
+            R.drawable.ic_bolt,
+            "Keep the phone awake while downloading",
+            "Stops the phone sleeping in the middle of a download with the screen off. Uses more battery",
+            Prefs.keepAwake
+        ) { on -> Prefs.keepAwake = on }
+        row(
             R.drawable.ic_key,
             "Site logins",
             SiteLogins.list(this).size.let { if (it == 0) "For servers that ask for a user name and password" else "$it saved" }
@@ -1126,6 +1138,23 @@ class SettingsActivity : AppCompatActivity() {
                 sub = if (Prefs.maxSpeedKb == option.first) "Used" else null
             ) {
                 Prefs.maxSpeedKb = option.first
+                build()
+            }
+        }
+        sheet.show()
+    }
+
+    private fun speedName(kb: Int): String = if (kb >= 1024) (kb / 1024).toString() + " MB/s" else "$kb KB/s"
+
+    private fun chooseBrowsingSpeed() {
+        val sheet = Panel.sheet(this).title("Slower while you browse")
+        val options = listOf(0 to "Off", 256 to "256 KB/s", 512 to "512 KB/s", 1024 to "1 MB/s", 2048 to "2 MB/s")
+        options.forEach { option ->
+            sheet.row(
+                option.second,
+                sub = if (Prefs.browsingSpeedKb == option.first) "Used" else null
+            ) {
+                Prefs.browsingSpeedKb = option.first
                 build()
             }
         }

@@ -329,6 +329,7 @@ class DownloadService : Service() {
             // ignore
         }
         offsets.clear()
+        Awake.letGo()
         if (running === this) running = null
         super.onDestroy()
     }
@@ -562,6 +563,18 @@ class DownloadService : Service() {
      * A failure that will not pass keeps its reason and stops.
      */
     private fun runJob(job: Job) {
+        // Held only when he asked for it; a hold taken before the setting
+        // changed is still let go, because the count does not look at it.
+        val held = Prefs.keepAwake
+        if (held) Awake.hold(this)
+        try {
+            runJobTries(job)
+        } finally {
+            if (held) Awake.release()
+        }
+    }
+
+    private fun runJobTries(job: Job) {
         var attempt = 0
         while (true) {
             try {
@@ -607,7 +620,11 @@ class DownloadService : Service() {
         val ok = try {
             if (LinkSniffer.isStream(job.url)) downloadStream(job, temp) else downloadFile(job, temp)
         } catch (e: Exception) {
-            db.setJobStatus(job.id, Jobs.FAILED, e.message ?: "The download stopped")
+            db.setJobStatus(
+                job.id, Jobs.FAILED,
+                if (StorageGuard.isStorage(e, temp.parentFile)) StorageGuard.note(e, temp.parentFile)
+                else e.message ?: "The download stopped"
+            )
             false
         }
 
@@ -808,6 +825,7 @@ class DownloadService : Service() {
         var noRanges = false
         var refused = false
         var changedOnServer = false
+        var storageError: Throwable? = null
         // Carrying on from an earlier run: the first answer says whether the
         // file is still the one begun. Within one run nothing is compared, as
         // a site's servers may each describe the same file a little differently.
@@ -927,8 +945,12 @@ class DownloadService : Service() {
                                             val room = piece.remaining
                                             val count = minOf(read.toLong(), room).toInt()
                                             if (count > 0) {
-                                                file.seek(piece.from)
-                                                file.write(buffer, 0, count)
+                                                try {
+                                                    file.seek(piece.from)
+                                                    file.write(buffer, 0, count)
+                                                } catch (e: java.io.IOException) {
+                                                    throw StorageGuard.StorageException(e)
+                                                }
                                             }
                                             count
                                         }
@@ -974,6 +996,14 @@ class DownloadService : Service() {
                                 } catch (ignored: InterruptedException) {
                                     break
                                 }
+                            } catch (e: StorageGuard.StorageException) {
+                                // The phone, not the line: every piece stops
+                                // now and keeps what it wrote.
+                                storageError = e
+                                rangesGone = true
+                                stopAll.set(true)
+                                dropConnections(job.id)
+                                break
                             } catch (e: ChangedException) {
                                 rangesGone = true
                                 changedOnServer = true
@@ -1089,6 +1119,10 @@ class DownloadService : Service() {
         }
         db.saveParts(job.id, all.map { it.toPart() })
         if (paused(job.id) || cancelled(job.id)) return false
+        storageError?.let {
+            db.setJobStatus(job.id, Jobs.FAILED, StorageGuard.note(it, temp.parentFile))
+            return false
+        }
         if (changedOnServer) {
             // The file on the server is not the one begun: what is on the disk
             // belongs to the old one. Start again, once, from the top.
@@ -1317,6 +1351,10 @@ class DownloadService : Service() {
             }
             !paused(job.id) && !cancelled(job.id)
         } catch (e: Exception) {
+            if (!paused(job.id) && !cancelled(job.id) && StorageGuard.isStorage(e, temp.parentFile)) {
+                db.setJobStatus(job.id, Jobs.FAILED, StorageGuard.note(e, temp.parentFile))
+                return false
+            }
             if (!paused(job.id) && !cancelled(job.id) && relinks < MAX_RELINKS && temp.exists() && temp.length() > 0) {
                 val fresh = freshAddress(job)
                 if (fresh != null) {
@@ -1765,6 +1803,10 @@ class DownloadService : Service() {
                         }
                     } catch (e: Exception) {
                         if (paused(job.id) || cancelled(job.id)) return false
+                        if (StorageGuard.isStorage(e, target.parentFile)) {
+                            db.setJobStatus(job.id, Jobs.FAILED, StorageGuard.note(e, target.parentFile))
+                            return false
+                        }
                         attempt++
                         if (attempt > 3) {
                             db.setJobStatus(
