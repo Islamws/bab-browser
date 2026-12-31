@@ -285,7 +285,7 @@ object Panel {
         fun action(label: String, onClick: () -> Unit): Sheet = addRow(label, null, null, false, onClick)
 
         fun row(label: String, sub: String? = null, trailing: String? = null, onClick: (() -> Unit)? = null): Sheet =
-            addRow(label, sub, trailing, true, onClick, null)
+            addRow(label, sub, trailing, true, onClick)
 
         /** A row with one of the app's own icons in front; [danger] for what cannot be undone. */
         fun rowIcon(
