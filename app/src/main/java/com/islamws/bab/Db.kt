@@ -26,6 +26,8 @@ data class DownloadRow(
  * SQLite file, created on first run and never rebuilt.
  */
 class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", null, 3) {
+
+    private val app: Context = ctx.applicationContext
     /**
      * The one-time move of old desktop choices off the main thread. The flag is
      * atomic because two pages can ask at the same moment on two threads, and a
@@ -733,6 +735,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
             cv.put("error", error)
             cv.put("updated", System.currentTimeMillis())
             writableDatabase.update("jobs", cv, "id = ?", arrayOf(id.toString()))
+            JobTimes.mark(app, id, status)
         } catch (e: Exception) {
             // ignore
         }
@@ -795,6 +798,7 @@ class Db private constructor(ctx: Context) : SQLiteOpenHelper(ctx, "bab.db", nul
         try {
             writableDatabase.delete("jobs", "id = ?", arrayOf(id.toString()))
             writableDatabase.delete("parts", "job_id = ?", arrayOf(id.toString()))
+            JobTimes.forget(app, id)
         } catch (e: Exception) {
             // ignore
         }

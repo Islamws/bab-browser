@@ -50,8 +50,27 @@ object SpeedLimit {
         account(bytes)
     }
 
+    /**
+     * True while Bab's browser is in front. With "Slower while you browse" on,
+     * the downloads leave room for the pages; the idea is from AB Download
+     * Manager (Apache-2.0), written anew for Bab.
+     */
+    @Volatile
+    var browsing = false
+
     /** Bytes per second he allowed, or 0 for no limit. */
-    fun perSecond(): Long = Prefs.maxSpeedKb.toLong() * 1024L
+    fun perSecond(): Long = ceiling(Prefs.maxSpeedKb, Prefs.browsingSpeedKb, browsing) * 1024L
+
+    /** The lower of the two ceilings that apply, in KB/s; 0 is no limit. */
+    fun ceiling(maxKb: Int, browsingKb: Int, browsing: Boolean): Long {
+        val always = maxKb.toLong().coerceAtLeast(0)
+        val now = if (browsing) browsingKb.toLong().coerceAtLeast(0) else 0L
+        return when {
+            always <= 0 -> now
+            now <= 0 -> always
+            else -> minOf(always, now)
+        }
+    }
 
     /**
      * Waits until the bytes just read fit under the ceiling. A bucket refilled
