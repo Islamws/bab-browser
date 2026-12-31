@@ -7,6 +7,14 @@ All notable changes to Bab are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+
+- **New menus.** Every menu is a floating sheet with its rows in rounded
+  cards and a round tick on the choice in use. The link menu and a
+  download's menu start with what they are about and four large shortcuts;
+  cancel, delete and remove stand apart in red. Saving a login, installing
+  an extension and downloading a copied link are asked with two buttons.
+
 ### Fixed
 
 - Google sign-in could end up inside Bab and be refused ("Couldn't sign you

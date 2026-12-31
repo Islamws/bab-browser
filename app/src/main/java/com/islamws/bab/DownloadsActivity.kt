@@ -348,7 +348,7 @@ class DownloadsActivity : AppCompatActivity() {
      * A refusal with no reason on screen is what made this take three rounds.
      */
     private fun showRequest(job: Job) {
-        val sheet = Panel.sheet(this).solid()
+        val sheet = Panel.sheet(this)
         sheet.title("What Bab sent")
         sheet.row("The address", sub = job.url) {
             copy(job.url)
@@ -1467,9 +1467,46 @@ class DownloadsActivity : AppCompatActivity() {
     private fun atText(at: Long): String =
         java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.getDefault()).format(java.util.Date(at))
 
+    /** The shortcuts for a file that is on the phone. */
+    private fun doneTiles(job: Job): List<Panel.Tile> = listOf(
+        Panel.Tile("Open", R.drawable.ic_forward) { open(job) },
+        Panel.Tile("Share", R.drawable.ic_share) { share(job) },
+        Panel.Tile("Other app", R.drawable.ic_external, "Open in another app") { openExternal(job) },
+        Panel.Tile("Copy link", R.drawable.ic_copy, "Copy the link") { copy(job.url) }
+    )
+
+    /** The shortcuts for one still coming down, waiting, paused or stopped. */
+    private fun waitingTiles(job: Job): List<Panel.Tile> {
+        val go = when (job.status) {
+            Jobs.RUNNING -> Panel.Tile("Pause", R.drawable.ic_pause) {
+                DownloadService.pause(this, job.id)
+                reload()
+            }
+            Jobs.PAUSED -> resumeTile(job, "Resume", R.drawable.ic_play)
+            Jobs.QUEUED -> resumeTile(job, "Start now", R.drawable.ic_play)
+            Jobs.FAILED -> resumeTile(job, "Try again", R.drawable.ic_retry)
+            else -> null
+        }
+        val own = Prefs.jobSpeedKb(job.id)
+        return listOfNotNull(
+            go,
+            Panel.Tile("Later", R.drawable.ic_history, "Start it later") { scheduleSheet(job) },
+            // A limit he set for this file shows on the tile itself.
+            Panel.Tile(if (own > 0) speedText(own) else "Speed", R.drawable.ic_bolt, "Speed for this file") {
+                jobSpeedSheet(job)
+            },
+            Panel.Tile("Copy link", R.drawable.ic_copy, "Copy the link") { copy(job.url) }
+        )
+    }
+
+    private fun resumeTile(job: Job, label: String, icon: Int) = Panel.Tile(label, icon) {
+        DownloadService.resume(this, job.id)
+        reload()
+    }
+
     private fun showRowMenu(job: Job) {
         try {
-            val sheet = Panel.sheet(this).title(Urls.displayName(job.name, Urls.host(job.url)))
+            val sheet = Panel.sheet(this)
             val done = job.status == Jobs.DONE
             val times = JobTimes.lines(
                 job.created, JobTimes.started(this, job.id), JobTimes.finished(this, job.id)
@@ -1480,11 +1517,15 @@ class DownloadsActivity : AppCompatActivity() {
                         android.text.format.DateUtils.FORMAT_ABBREV_MONTH
                 )
             }
-            if (times.isNotEmpty()) {
-                sheet.rowIcon(times.first(), times.drop(1).joinToString("\n").ifEmpty { null }, R.drawable.ic_history, null)
-            }
+            // What went wrong comes before when it happened.
+            val lines = listOfNotNull(job.error?.takeIf { job.status == Jobs.FAILED && it.isNotBlank() }) + times
+            sheet.header(
+                Urls.displayName(job.name, Urls.host(job.url)),
+                lines.joinToString("\n").ifEmpty { null },
+                iconRes = if (done) R.drawable.ic_file else R.drawable.ic_download
+            )
+            sheet.tiles(if (done) doneTiles(job) else waitingTiles(job))
             if (done) {
-                sheet.rowIcon("Open", null, R.drawable.ic_forward) { open(job) }
                 val medioraPkg = if (job.target != null && MedioraHandoff.canHandle(job.name, job.mime)) {
                     MedioraHandoff.resolvePackage(this)
                 } else null
@@ -1493,11 +1534,9 @@ class DownloadsActivity : AppCompatActivity() {
                         openInMediora(job, medioraPkg)
                     }
                 }
-                sheet.rowIcon("Open in another app", null, R.drawable.ic_external) { openExternal(job) }
-                sheet.rowIcon("Share", null, R.drawable.ic_share) { share(job) }
+                sheet.rowIcon("Start it later", null, R.drawable.ic_history) { scheduleSheet(job) }
                 // The only way to ask for a file he already has: Bab will not
                 // ask him about it again by itself.
-                sheet.rowIcon("Start it later", null, R.drawable.ic_history) { scheduleSheet(job) }
                 sheet.rowIcon("Download it again", "Saves a second copy", R.drawable.ic_download) {
                     // The same page context the first attempt had.
                     DownloadService.enqueue(
@@ -1507,24 +1546,12 @@ class DownloadsActivity : AppCompatActivity() {
                     toast("Added to downloads")
                 }
             }
-            when (job.status) {
-                Jobs.RUNNING -> sheet.rowIcon("Pause", null, R.drawable.ic_pause) {
-                    DownloadService.pause(this, job.id)
+            if (job.status == Jobs.QUEUED || job.status == Jobs.PAUSED) {
+                sheet.rowIcon("Download this first", "Ahead of everything else waiting", R.drawable.ic_play) {
+                    db?.setJobPriorityFirst(job.id)
+                    toast("This one goes first")
                     reload()
                 }
-                Jobs.PAUSED -> sheet.rowIcon("Resume", null, R.drawable.ic_play) {
-                    DownloadService.resume(this, job.id)
-                    reload()
-                }
-                Jobs.QUEUED -> sheet.rowIcon("Start now", null, R.drawable.ic_play) {
-                    DownloadService.resume(this, job.id)
-                    reload()
-                }
-                Jobs.FAILED -> sheet.rowIcon("Try again", job.error, R.drawable.ic_retry) {
-                    DownloadService.resume(this, job.id)
-                    reload()
-                }
-                else -> Unit
             }
             if (job.status != Jobs.DONE && job.status != Jobs.RUNNING && LinkSniffer.isStream(job.url) &&
                 !job.url.substringBefore('?').lowercase().endsWith(".mpd")
@@ -1543,22 +1570,7 @@ class DownloadsActivity : AppCompatActivity() {
                     R.drawable.ic_link
                 ) { changeLinkSheet(job) }
             }
-            if (!done) {
-                sheet.rowIcon("Start it later", null, R.drawable.ic_history) { scheduleSheet(job) }
-                val own = Prefs.jobSpeedKb(job.id)
-                sheet.rowIcon(
-                    "Speed for this file",
-                    if (own > 0) speedText(own) else "Only the general limit",
-                    R.drawable.ic_bolt
-                ) { jobSpeedSheet(job) }
-            }
-            if (job.status == Jobs.QUEUED || job.status == Jobs.PAUSED) {
-                sheet.rowIcon("Download this first", "Ahead of everything else waiting", R.drawable.ic_play) {
-                    db?.setJobPriorityFirst(job.id)
-                    toast("This one goes first")
-                    reload()
-                }
-            }
+            sheet.gap()
             if (done) {
                 sheet.rowIcon(
                     "SHA-256 fingerprint",
@@ -1570,21 +1582,22 @@ class DownloadsActivity : AppCompatActivity() {
                 showRequest(job)
             }
             sheet.rowIcon("Where it went", JobText.location(job, PublicStorage.whereNow(this)), R.drawable.ic_folder) { showPath(job) }
-            sheet.rowIcon("Copy the link", null, R.drawable.ic_copy) { copy(job.url) }
+            sheet.gap()
             if (!done) {
-                sheet.rowIcon("Cancel this download", null, R.drawable.ic_close) {
+                sheet.rowIcon("Cancel this download", null, R.drawable.ic_close, danger = true) {
                     DownloadService.cancel(this, job.id)
                     reload()
                 }
             } else {
-                sheet.rowIcon("Delete the file from the phone", "Also removes it from this list", R.drawable.ic_delete) {
+                sheet.rowIcon("Delete the file from the phone", "Also removes it from this list", R.drawable.ic_delete, danger = true) {
                     deleteFile(job)
                 }
             }
             sheet.rowIcon(
                 "Remove from the list",
                 if (done) "Leaves the file on the phone" else null,
-                R.drawable.ic_close
+                if (done) R.drawable.ic_close else R.drawable.ic_delete,
+                danger = true
             ) {
                 db?.deleteJob(job.id)
                 reload()

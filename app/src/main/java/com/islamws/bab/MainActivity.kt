@@ -3796,10 +3796,12 @@ class MainActivity : AppCompatActivity() {
         Spaces.all().forEach { item ->
             val count = tabs.count { it.space == item.id }
             sheet.row(
-                (if (item.id == space) "● " else "") + item.name,
-                sub = count.toString() + (if (count == 1) " tab" else " tabs") + if (item.isolated) " · own sign-ins" else ""
+                item.name,
+                sub = count.toString() + (if (count == 1) " tab" else " tabs") + if (item.isolated) " · own sign-ins" else "",
+                trailing = if (item.id == space) "✓" else null
             ) { goToSpace(item.id) }
         }
+        sheet.gap()
         val tab = currentTab()
         if (tab != null && Spaces.all().size > 1) {
             sheet.row("Move this tab to…") {
@@ -5471,15 +5473,15 @@ class MainActivity : AppCompatActivity() {
         val known = Passwords.find(this, host)
         if (known != null && known.password == password && known.user == user) return
         val sheet = Panel.sheet(this)
-        sheet.title("Save this login?")
-        sheet.row(
-            Passwords.site(host),
-            sub = if (user.isBlank()) "Password only" else user
-        ) {
+        sheet.header(
+            "Save this login?",
+            Passwords.site(host) + "\n" + (if (user.isBlank()) Lang.t("Password only") else user),
+            iconRes = R.drawable.ic_key
+        )
+        sheet.buttons("Not now", "Save") {
             val saved = Passwords.save(this, host, user, password)
             toast(if (saved) "Saved for " + Passwords.site(host) else "Bab could not save it")
         }
-        sheet.row("Not now") {}
         sheet.show()
     }
 
@@ -6283,19 +6285,20 @@ class MainActivity : AppCompatActivity() {
         val sheet = Panel.sheet(this)
         val host = Urls.host(url)
         val icon = Favicons.cached(this, host) ?: Favicons.letter(host, 48)
-        sheet.rowWithIcon(Urls.pretty(url).take(60), host, icon) {}
-        if (url.startsWith("http")) {
-            sheet.rowIcon("Preview", "Look without leaving this page", R.drawable.ic_peek) {
-                sheet.dismiss()
-                peek(url)
+        sheet.header(Urls.pretty(url).take(60), host, icon)
+        val tiles = arrayListOf(
+            Panel.Tile("New tab", R.drawable.ic_open_tab, "Open in a new tab") {
+                carryDesktop(currentTab()?.web?.url, url)
+                newTab(url)
             }
+        )
+        if (url.startsWith("http")) {
+            tiles.add(Panel.Tile("Preview", R.drawable.ic_peek, "Look without leaving this page") { peek(url) })
         }
+        tiles.add(Panel.Tile("Copy", R.drawable.ic_copy, "Copy link address") { copy(LinkCleaner.forSharing(url)) })
+        tiles.add(Panel.Tile("Share", R.drawable.ic_share, "Share link") { share(url) })
+        sheet.tiles(tiles)
         sheet.rowIcon("Open in this tab", null, R.drawable.ic_forward) { load(url) }
-        sheet.rowIcon("Open in a new tab", null, R.drawable.ic_open_tab) {
-            carryDesktop(currentTab()?.web?.url, url)
-            newTab(url)
-        }
-        sheet.rowIcon("Copy link address", null, R.drawable.ic_copy) { copy(LinkCleaner.forSharing(url)) }
         sheet.rowIcon("Download link", null, R.drawable.ic_download) {
             askDownload(
                 url, currentTab()?.web?.settings?.userAgentString, null, null, -1,
@@ -6305,7 +6308,6 @@ class MainActivity : AppCompatActivity() {
         if (!text.isNullOrBlank()) {
             sheet.rowIcon("Copy link text", null, R.drawable.ic_text) { copy(text) }
         }
-        sheet.rowIcon("Share link", null, R.drawable.ic_share) { share(url) }
         sheet.rowIcon("Open in another app", null, R.drawable.ic_external) { openExternal(url) }
         sheet.show()
     }
@@ -6455,11 +6457,10 @@ class MainActivity : AppCompatActivity() {
             val link = ClipOffer.pick(clip, Prefs.clipboardOffered) ?: return
             Prefs.clipboardOffered = link
             val name = Urls.fileNameFrom(link, null, null)
-            val sheet = Panel.sheet(this).title("Download the copied link?")
-            sheet.row(name, sub = Urls.pretty(link))
-            sheet.rowIcon("Download", null, R.drawable.ic_download) { startDownload(link, null, null, name) }
+            val sheet = Panel.sheet(this)
+            sheet.header("Download the copied link?", name + "\n" + Urls.pretty(link), iconRes = R.drawable.ic_download)
             sheet.rowIcon("Open it", null, R.drawable.ic_globe) { load(link) }
-            sheet.row("Not now") {}
+            sheet.buttons("Not now", "Download") { startDownload(link, null, null, name) }
             sheet.show()
         } catch (e: Throwable) {
             CrashLog.record(this, "offering a copied link", e)
