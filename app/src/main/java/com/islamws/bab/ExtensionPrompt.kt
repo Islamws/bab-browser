@@ -46,7 +46,7 @@ object ExtensionPrompt {
         }
         val meta = Extensions.parse(code)
         val existing = Extensions.existing(activity, code)
-        val sheet = Panel.sheet(activity).solid()
+        val sheet = Panel.sheet(activity)
         sheet.title(if (existing != null) "Update this extension?" else "Install this extension?")
         sheet.row(
             meta.name,
@@ -86,11 +86,10 @@ object ExtensionPrompt {
                 sub = meta.requires.first()
             )
         }
-        sheet.row(if (existing != null) "Update" else "Install", trailing = "✓") {
+        sheet.row("View the code") { showCode(activity, meta.name, code) }
+        sheet.buttons("Cancel", if (existing != null) "Update" else "Install") {
             install(activity, code, source, userAgent, onInstalled)
         }
-        sheet.row("View the code") { showCode(activity, meta.name, code) }
-        sheet.row("Cancel") {}
         sheet.show()
     }
 
@@ -118,7 +117,7 @@ object ExtensionPrompt {
 
     /** The code, read-only and selectable, so he can see what he is installing. */
     fun showCode(activity: Activity, title: String, code: String) {
-        val sheet = Panel.sheet(activity).solid()
+        val sheet = Panel.sheet(activity)
         sheet.title(title)
         val text = TextView(activity)
         val shown = if (code.length > 60000) code.take(60000) + "\n\n…" else code
@@ -137,7 +136,7 @@ object ExtensionPrompt {
      * [onSave] gets the text when he presses Save.
      */
     fun editor(activity: Activity, title: String, initial: String, onSave: (String) -> Unit) {
-        val sheet = Panel.sheet(activity).solid()
+        val sheet = Panel.sheet(activity)
         sheet.title(title)
         val edit = EditText(activity)
         edit.setText(initial)
@@ -156,8 +155,7 @@ object ExtensionPrompt {
         edit.textDirection = View.TEXT_DIRECTION_LTR
         edit.setPadding(sheet.dp(16), sheet.dp(8), sheet.dp(16), sheet.dp(8))
         sheet.view(edit)
-        sheet.row("Save", trailing = "✓") { onSave(edit.text.toString()) }
-        sheet.row("Cancel") {}
+        sheet.buttons("Cancel", "Save") { onSave(edit.text.toString()) }
         sheet.show()
     }
 

@@ -23,4 +23,9 @@
     <color name="quick_label">#6C6C70</color>
     <color name="quick_header">#8E8E93</color>
     <color name="warning">#B3261E</color>
+    <!-- The menus: the sheet, the cards and tiles on it, the line between rows. -->
+    <color name="menu_sheet">#F5F3F8</color>
+    <color name="menu_card">#FFFFFF</color>
+    <color name="menu_line">#ECE9F1</color>
+    <color name="menu_handle">#B9B4C4</color>
 </resources>

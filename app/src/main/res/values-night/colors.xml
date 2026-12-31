@@ -17,4 +17,9 @@
     <color name="page_dark">#121212</color>
     <color name="page_light">#FFFFFF</color>
     <color name="warning">#F2B8B5</color>
+    <!-- The menus: the sheet, the cards and tiles on it, the line between rows. -->
+    <color name="menu_sheet">#221F2A</color>
+    <color name="menu_card">#2F2B39</color>
+    <color name="menu_line">#3D3848</color>
+    <color name="menu_handle">#5A5466</color>
 </resources>

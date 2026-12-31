@@ -845,7 +845,7 @@ class SettingsActivity : AppCompatActivity() {
     }
 
     private fun showCrash(crash: CrashLog.Report?) {
-        val sheet = Panel.sheet(this).solid()
+        val sheet = Panel.sheet(this)
         if (crash == null) {
             sheet.title("Last crash")
             sheet.row("No errors recorded", sub = "Nothing has gone wrong on this phone") {}
