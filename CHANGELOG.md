@@ -33,6 +33,16 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Three download fixes from Prism 1.4.6 (MIT), written anew:**
+  - A server's message sent in place of part of the file ("too many
+    connections") never ends up in the finished file: the start of each
+    answer is held until more of it has come.
+  - A connection that was working and is told to slow down right after is
+    asked again a few times before Bab lowers that server's connections.
+  - Files are asked for as Chrome asks for media
+    (`identity;q=1, *;q=0`), so servers that refuse a bare "identity" serve
+    them.
+
 - **Ideas from AB Download Manager (Apache-2.0), written anew:**
   - Keep the phone awake while downloading (Settings, off by default).
   - A full or missing storage stops the download at once with a clear
