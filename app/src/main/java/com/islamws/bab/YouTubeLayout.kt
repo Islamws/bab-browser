@@ -72,9 +72,46 @@ object YouTubeLayout {
         }
         .__babYtGrid {
           display: grid !important;
-          grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)) !important;
-          gap: 18px 14px !important;
+          grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)) !important;
+          gap: 22px 18px !important;
           align-items: start !important;
+        }
+        /* Four across wherever there is room for four readable cards, which is
+           the width he watches at. Narrower than that the columns fall back to
+           the automatic count above, so a phone still gets one or two. */
+        @media (min-width: 900px) { .__babYtGrid { grid-template-columns: repeat(4, minmax(0, 1fr)) !important; } }
+        /* The card itself, stacked instead of side by side: YouTube lays a
+           list row out with the picture beside the words, which leaves the
+           title a narrow strip. The picture takes the card's width and the
+           words go under it, the way the home page shows them. */
+        .__babYtGrid [class*="ytLockupViewModelHost"] {
+          flex-direction: column !important;
+          align-items: stretch !important;
+        }
+        .__babYtGrid [class*="ytLockupViewModelContentImage"] {
+          width: 100% !important;
+          min-width: 0 !important;
+        }
+        .__babYtGrid yt-thumbnail-view-model,
+        .__babYtGrid [class*="ytThumbnailViewModelImage"] {
+          width: 100% !important;
+          min-width: 0 !important;
+        }
+        .__babYtGrid [class*="ytLockupViewModelMetadata"] {
+          width: 100% !important;
+          min-width: 0 !important;
+          margin-inline-start: 0 !important;
+          margin-block-start: 8px !important;
+        }
+        /* The title, given room to be read: a size of its own and two lines
+           before it is cut, whatever YouTube is using for it this week. */
+        .__babYtGrid h3,
+        .__babYtGrid [class*="lockup-metadata"][class*="title"],
+        .__babYtGrid yt-lockup-metadata-view-model h3 {
+          font-size: 15px !important;
+          line-height: 1.4 !important;
+          white-space: normal !important;
+          -webkit-line-clamp: 2 !important;
         }
         .__babYtGrid > * {
           width: auto !important;
