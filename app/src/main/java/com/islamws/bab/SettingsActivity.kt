@@ -140,6 +140,15 @@ class SettingsActivity : AppCompatActivity() {
         switchRow(R.drawable.ic_copy, getString(R.string.settings_clean_links), getString(R.string.settings_clean_links_sub), Prefs.cleanLinks) { on ->
             Prefs.cleanLinks = on
         }
+        switchRow(
+            R.drawable.ic_video,
+            getString(R.string.settings_youtube_layout),
+            getString(R.string.settings_youtube_layout_sub),
+            Prefs.youtubeLayout
+        ) { on ->
+            Prefs.youtubeLayout = on
+            toast(getString(if (on) R.string.settings_youtube_layout_on else R.string.settings_youtube_layout_off))
+        }
         switchRow(R.drawable.ic_shield, getString(R.string.settings_https_first), getString(R.string.settings_https_first_sub), Prefs.httpsFirst) { on ->
             Prefs.httpsFirst = on
             if (!on) Prefs.clearHttpOnly()
