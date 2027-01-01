@@ -123,29 +123,33 @@ object YouTubeLayout {
           max-width: none !important;
           margin: 0 !important;
         }
-        /* While he reads the videos, the one playing stays with him: once its
-           top edge would leave the page it is shifted down by exactly that
-           much, and drawn smaller so the titles underneath still have room.
-           It is a shift, not a fixed position: the page keeps the room the
-           player had, so nothing jumps and YouTube keeps sizing its own video.
-           The two numbers come from the script; without them this does
-           nothing. */
-        ytd-watch-flexy:has(.__babYtGrid).__babYtPinned .__babYtPlayerBox {
-          position: relative !important;
-          z-index: 2001 !important;
-          transform-origin: top center !important;
-          transform: translateY(var(--babYtPin, 0px)) scale(var(--babYtPinScale, 1)) !important;
-        }
-        /* Nothing around the player may crop it or hide it behind the videos
-           while it is following him. */
-        ytd-watch-flexy:has(.__babYtGrid).__babYtPinned #columns,
-        ytd-watch-flexy:has(.__babYtGrid).__babYtPinned #primary,
-        ytd-watch-flexy:has(.__babYtGrid).__babYtPinned #primary-inner {
+        /* While he reads the videos, the one playing stays with him. This is
+           sticky, inside the page's own scrolling: the browser holds it there
+           itself, so there is no scroll event to miss and nothing for YouTube
+           to undo on its next frame.
+
+           Sticky is only as tall as the box it lives in, so the two column
+           wrappers are turned into plain contents boxes and the player becomes
+           a child of the column that spans the whole page - that is what gives
+           it the whole grid to stay stuck over. The overflow that would crop a
+           stuck element is opened up in the same breath, and the player is
+           lifted over the videos so they pass under it. Logical sides only, so
+           an Arabic page mirrors it. */
+        ytd-watch-flexy:has(.__babYtGrid) #columns,
+        ytd-watch-flexy:has(.__babYtGrid) #primary,
+        ytd-watch-flexy:has(.__babYtGrid) #primary-inner {
           overflow: visible !important;
         }
-        ytd-watch-flexy:has(.__babYtGrid).__babYtPinned #primary {
-          position: relative !important;
-          z-index: 2000 !important;
+        ytd-watch-flexy:has(.__babYtGrid) #primary,
+        ytd-watch-flexy:has(.__babYtGrid) #primary-inner {
+          display: contents !important;
+        }
+        ytd-watch-flexy:has(.__babYtGrid) ytd-player,
+        ytd-watch-flexy:has(.__babYtGrid) #player,
+        ytd-watch-flexy:has(.__babYtGrid) #player-container-outer {
+          position: sticky !important;
+          inset-block-start: 56px !important;
+          z-index: 2001 !important;
         }
     """.trimIndent()
 
@@ -288,39 +292,48 @@ object YouTubeLayout {
             try {
               var host = document.querySelector('ytd-watch-flexy');
               if (!host) { return; }
-              if (!document.querySelector('.' + MARK)) { letGo(host); return; }
-              var box = playerBox();
-              if (!box) { letGo(host); return; }
+              if (!document.querySelector('.' + MARK)) { letGo(); return; }
+              var box = document.querySelector('.' + BOX) || playerBox();
+              if (!box) { return; }
               if (!box.classList.contains(BOX)) { box.classList.add(BOX); }
-              if (!host.classList.contains(PIN)) { applied = 0; }
-              // Where the player would sit if we were not moving it: the shift
-              // we already applied is taken back off its measured top.
               var gap = barGap();
-              var shift = gap - (box.getBoundingClientRect().top - applied);
+              // Where the player would sit without us: the stylesheet is doing
+              // the holding, so this is normally at or below the top and there
+              // is nothing to do. It only goes above when the stylesheet could
+              // not hold it on this page.
+              var natural = box.getBoundingClientRect().top - applied;
+              if (natural > -2) { letGo(); return; }
               var height = box.offsetHeight || box.getBoundingClientRect().height;
-              if (!height) { letGo(host); return; }
-              // Never more than a third of the screen: the whole player if it
-              // already fits, and otherwise shrunk into place as he scrolls,
-              // so the titles underneath keep their room.
+              if (!height) { letGo(); return; }
+              var shift = gap - natural;
+              // Never more than a third of the screen.
               var most = window.innerHeight * 0.3;
               var full = height > most && most > 0 ? Math.max(0.3, most / height) : 1;
               var ease = Math.min(1, Math.max(0, shift) / Math.max(1, height));
               var scale = 1 + (full - 1) * ease;
-              if (shift > 1) {
-                applied = Math.round(shift);
-                host.style.setProperty('--babYtPin', applied + 'px');
-                host.style.setProperty('--babYtPinScale', scale.toFixed(3));
-                host.classList.add(PIN);
-              } else {
-                letGo(host);
-              }
+              applied = Math.round(shift);
+              box.style.setProperty('transform', 'translateY(' + applied + 'px) scale(' + scale.toFixed(3) + ')', 'important');
+              box.style.setProperty('transform-origin', 'top center', 'important');
+              box.style.setProperty('position', 'relative', 'important');
+              box.style.setProperty('z-index', '2001', 'important');
+              host.classList.add(PIN);
             } catch (e) {}
           }
 
-          function letGo(host) {
+          function letGo() {
             try {
+              var host = document.querySelector('ytd-watch-flexy');
+              var box = document.querySelector('.' + BOX);
+              var holding = applied !== 0 || (host && host.classList.contains(PIN));
               applied = 0;
-              host.classList.remove(PIN);
+              if (!holding) { return; }
+              if (box) {
+                box.style.removeProperty('transform');
+                box.style.removeProperty('transform-origin');
+                box.style.removeProperty('position');
+                box.style.removeProperty('z-index');
+              }
+              if (host) { host.classList.remove(PIN); }
             } catch (e) {}
           }
 

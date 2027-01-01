@@ -57,27 +57,28 @@ class YouTubeLayoutTest {
     }
 
     @Test
-    fun thePlayerFollowsHimDownThePageOnlyAfterTheListIsFound() {
+    fun thePlayerIsHeldByThePageItself() {
         val css = YouTubeLayout.css()
-        // The shift itself comes from the script, and only means anything on a
-        // page where the list was found.
-        val pinned = css.lines().filter { it.contains(YouTubeLayout.PIN) }
-        assertTrue(pinned.isNotEmpty())
-        pinned.forEach { line -> assertTrue(line, line.contains(".__babYtGrid")) }
-        assertTrue(css.contains("translateY(var(--babYtPin"))
-        val script = YouTubeLayout.SCRIPT
-        assertTrue(script.contains("addEventListener('scroll'"))
-        assertTrue(script.contains("requestAnimationFrame"))
-        assertTrue(script.contains(YouTubeLayout.PIN))
-        assertTrue(script.contains("document.querySelector('.' + MARK)"))
-        // It shifts the player; it never takes it out of the page.
+        // The holding is the stylesheet's job: sticky, inside the page's own
+        // scroll, so no scroll event can be missed and YouTube cannot undo it.
+        assertTrue(css.contains("position: sticky !important"))
+        assertTrue(css.contains("inset-block-start: 56px !important"))
+        // Sticky is only as tall as its box, so the column wrappers become
+        // contents boxes and the player gets the whole page to stay stuck over.
+        assertTrue(css.contains("display: contents !important"))
+        assertTrue(css.contains("overflow: visible !important"))
         assertTrue(!css.contains("position: fixed"))
-        // The player and the bar are found by what they are, not by the names
-        // YouTube happens to use on one page.
-        assertTrue(css.contains(".__babYtPlayerBox"))
+        // And it is still only ever on a page where the list was found.
+        css.lines().filter { it.contains("sticky") || it.contains("contents") }
+            .forEach { line -> assertTrue(line, !line.contains("{") || line.contains(".__babYtGrid")) }
+        val script = YouTubeLayout.SCRIPT
+        // The script only steps in when the stylesheet could not hold it: it
+        // takes over after the player has actually gone above the top, and
+        // gives the player back the moment the stylesheet holds it again.
+        assertTrue(script.contains("natural > -2"))
+        assertTrue(script.contains("removeProperty('transform')"))
+        assertTrue(script.contains(YouTubeLayout.MARK))
         assertTrue(script.contains("querySelector('video"))
-        assertTrue(script.contains("closest('ytd-player')"))
-        assertTrue(script.contains("getComputedStyle(c).position"))
     }
 
     @Test
