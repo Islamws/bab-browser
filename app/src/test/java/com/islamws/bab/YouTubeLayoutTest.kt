@@ -5,7 +5,7 @@ import org.junit.Test
 
 /**
  * The sheet is for YouTube's watch page and nothing else, it hides the
- * comments, and it turns the videos after the player into a grid.
+ * comments, and it only lays the videos out once the script has found the list.
  */
 class YouTubeLayoutTest {
 
@@ -29,30 +29,43 @@ class YouTubeLayoutTest {
     @Test
     fun theCommentsAreHiddenOnTheWatchPageOnly() {
         val css = YouTubeLayout.css()
-        assertTrue(css.contains("ytd-watch-flexy ytd-comments"))
-        assertTrue(css.contains("ytm-watch ytm-comments"))
-        assertTrue(css.contains("{display:none!important}"))
-        // Scoped: every hiding rule names the watch page first.
         val hideRule = css.substringBefore("{display:none")
         hideRule.split(",").forEach { selector ->
             assertTrue(selector, selector.startsWith("ytd-watch-flexy ") || selector.startsWith("ytm-watch "))
         }
+        assertTrue(css.contains("ytd-watch-flexy ytd-comments"))
+        assertTrue(css.contains("ytm-watch ytm-comments"))
     }
 
     @Test
-    fun theVideosAfterThePlayerBecomeAGrid() {
+    fun theLayoutWaitsForTheListToBeFound() {
         val css = YouTubeLayout.css()
+        // Every layout rule is keyed off the mark, so an unmarked page is YouTube's own.
+        val layoutRules = css.lines().filter { it.contains("{") && !it.contains("display:none") }
+        assertTrue(layoutRules.isNotEmpty())
+        layoutRules.forEach { line ->
+            assertTrue(line, line.contains(".__babYtGrid") || line.trim().startsWith(".__babYtGrid"))
+        }
         assertTrue(css.contains("display: grid !important"))
         assertTrue(css.contains("grid-template-columns: repeat(auto-fill"))
-        assertTrue(css.contains("section-identifier=\"related-items\""))
+        assertTrue(css.contains("display: block !important"))
+        // Logical sides only, so a right-to-left page mirrors the layout itself.
+        assertTrue(!css.contains("margin-left"))
+        assertTrue(!css.contains("padding-left"))
+        assertTrue(!css.contains("margin-right"))
+        assertTrue(!css.contains("padding-right"))
     }
 
     @Test
-    fun theScriptCarriesTheSheetAndCanPutItBack() {
-        assertTrue(YouTubeLayout.SCRIPT.contains("__babYtLayout"))
-        assertTrue(YouTubeLayout.SCRIPT.contains("display:none!important"))
-        assertTrue(YouTubeLayout.SCRIPT.contains("MutationObserver"))
-        // The sheet is written into the script as one literal, quotes escaped.
-        assertTrue(!YouTubeLayout.SCRIPT.contains("' +"))
+    fun theScriptFindsTheListByWhatItHolds() {
+        val script = YouTubeLayout.SCRIPT
+        assertTrue(script.contains("a[href*=\"/watch?v=\"]"))
+        assertTrue(script.contains("classList.add"))
+        assertTrue(script.contains(YouTubeLayout.MARK))
+        assertTrue(script.contains("ytd-watch-flexy #secondary"))
+        assertTrue(script.contains("MutationObserver"))
+        // It never touches the player or the page around it.
+        assertTrue(!script.contains("#movie_player"))
+        assertTrue(!script.contains("innerHTML"))
     }
 }
