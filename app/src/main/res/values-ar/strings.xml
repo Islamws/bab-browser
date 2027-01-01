@@ -139,4 +139,8 @@
     <string name="settings_auto_close_days">بعد %1$d يوم من غير ما يتفتح</string>
     <string name="settings_clean_links">نضّف اللينكات المنسوخة</string>
     <string name="settings_clean_links_sub">النسخ والمشاركة بيشيلوا أكواد التتبع زي utm_source و fbclid</string>
+    <string name="settings_youtube_layout">يوتيوب من غير تعليقات</string>
+    <string name="settings_youtube_layout_sub">التعليقات متخفية، والفيديوهات اللي بعد المشغّل بتظهر شبكة زي الصفحة الرئيسية</string>
+    <string name="settings_youtube_layout_on">يوتيوب: التعليقات متخفية والفيديوهات شبكة</string>
+    <string name="settings_youtube_layout_off">يوتيوب رجع لشكله الأصلي</string>
 </resources>
