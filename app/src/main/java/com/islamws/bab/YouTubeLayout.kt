@@ -130,11 +130,22 @@ object YouTubeLayout {
            player had, so nothing jumps and YouTube keeps sizing its own video.
            The two numbers come from the script; without them this does
            nothing. */
-        ytd-watch-flexy:has(.__babYtGrid).__babYtPinned #player-container-outer {
+        ytd-watch-flexy:has(.__babYtGrid).__babYtPinned .__babYtPlayerBox {
           position: relative !important;
           z-index: 2001 !important;
           transform-origin: top center !important;
           transform: translateY(var(--babYtPin, 0px)) scale(var(--babYtPinScale, 1)) !important;
+        }
+        /* Nothing around the player may crop it or hide it behind the videos
+           while it is following him. */
+        ytd-watch-flexy:has(.__babYtGrid).__babYtPinned #columns,
+        ytd-watch-flexy:has(.__babYtGrid).__babYtPinned #primary,
+        ytd-watch-flexy:has(.__babYtGrid).__babYtPinned #primary-inner {
+          overflow: visible !important;
+        }
+        ytd-watch-flexy:has(.__babYtGrid).__babYtPinned #primary {
+          position: relative !important;
+          z-index: 2000 !important;
         }
     """.trimIndent()
 
@@ -201,20 +212,93 @@ object YouTubeLayout {
           // ever done on a page where the list was found, and it moves the
           // player with a transform rather than taking it out of the page, so
           // YouTube keeps sizing its own video and nothing on the page jumps.
+          //
+          // Nothing here is looked up by the name YouTube gave it this week.
+          // The player is found from the video, the bar from what is actually
+          // fixed at the top of the page, and the scroll is read from the page
+          // itself, so the same code holds on the wide page here and on the
+          // phone layout he watches.
+          var BOX = '__babYtPlayerBox';
+          var bar = null;
+          var applied = 0;
+
+          // The player's own box. Not by a name: YouTube's player wrappers are
+          // named differently from page to page, and a name that is missing is
+          // a pin that silently never happens. So the box is the thing in the
+          // column that holds the video - found from the video, through a
+          // shadow root if that is where YouTube put it - and, if no video can
+          // be reached at all, the tallest thing at the top of the column.
+          function playerBox() {
+            var root = document.querySelector('ytd-watch-flexy');
+            if (!root) { return null; }
+            var col = root.querySelector('#primary-inner') || root.querySelector('#primary') || root;
+            function inColumn(el) {
+              while (el && el.parentElement && el.parentElement !== col) { el = el.parentElement; }
+              return el && el.parentElement === col ? el : null;
+            }
+            var video = root.querySelector('video.html5-main-video') || root.querySelector('video');
+            if (video) {
+              var host = video.closest('ytd-player') || video.closest('#player') || video.closest('[id*="player"]');
+              // The player itself is the box: the closest thing that holds the
+              // video and the controls, not a wrapper that may carry a banner.
+              if (host && (host === col || col.contains(host))) { return host; }
+              if (host) { var b = inColumn(host); if (b) { return b; } }
+            }
+            // The video may live inside a shadow root, where a page query cannot
+            // see it: ask the player's hosts themselves.
+            var hosts = root.querySelectorAll('ytd-player, ytd-player-container, #player, #player-container, .html5-video-player');
+            for (var i = 0; i < hosts.length; i++) {
+              var sr = hosts[i].shadowRoot;
+              if (!sr) { continue; }
+              if (sr.querySelector('video')) {
+                var sh = hosts[i];
+                if (col.contains(sh)) { return sh; }
+                var sb = inColumn(sh); if (sb) { return sb; }
+              }
+            }
+            var best = null;
+            for (var j = 0; j < col.children.length; j++) {
+              var c = col.children[j];
+              var h = c.getBoundingClientRect().height;
+              if (h > 120 && (!best || h > best.h)) { best = { el: c, h: h }; }
+            }
+            return best ? best.el : null;
+          }
+
+          // The bar at the top of the page, whatever YouTube calls it: the
+          // fixed thing that is actually sitting across the top right now.
+          function barGap() {
+            if (!bar || !document.contains(bar)) {
+              bar = null;
+              var names = ['#masthead-container', 'ytd-masthead', '#masthead', 'ytm-header-bar', 'header'];
+              for (var i = 0; i < names.length; i++) {
+                var c = document.querySelector(names[i]);
+                if (!c) { continue; }
+                var pos = getComputedStyle(c).position;
+                if (pos === 'fixed' || pos === 'sticky') { bar = c; break; }
+              }
+            }
+            if (!bar) { return 0; }
+            var r = bar.getBoundingClientRect();
+            if (r.bottom <= 0 || r.top > 2 || r.height > window.innerHeight * 0.4) { return 0; }
+            return Math.max(0, Math.round(r.bottom));
+          }
+
           function pin() {
             try {
               var host = document.querySelector('ytd-watch-flexy');
-              if (!host || !document.querySelector('.' + MARK)) { return; }
-              var box = document.querySelector('#player');
-              var skin = document.querySelector('#player-container-outer');
-              if (!box || !skin) { return; }
-              // The bar at the top of YouTube's page is fixed, so the player
-              // stops just under it, and follows it down if it slides away.
-              var head = document.querySelector('#masthead-container');
-              var gap = head ? Math.max(0, Math.round(head.getBoundingClientRect().bottom)) : 0;
-              var shift = gap - box.getBoundingClientRect().top;
-              var height = box.getBoundingClientRect().height;
-              if (!height) { height = skin.getBoundingClientRect().height; }
+              if (!host) { return; }
+              if (!document.querySelector('.' + MARK)) { letGo(host); return; }
+              var box = playerBox();
+              if (!box) { letGo(host); return; }
+              if (!box.classList.contains(BOX)) { box.classList.add(BOX); }
+              if (!host.classList.contains(PIN)) { applied = 0; }
+              // Where the player would sit if we were not moving it: the shift
+              // we already applied is taken back off its measured top.
+              var gap = barGap();
+              var shift = gap - (box.getBoundingClientRect().top - applied);
+              var height = box.offsetHeight || box.getBoundingClientRect().height;
+              if (!height) { letGo(host); return; }
               // Never more than a third of the screen: the whole player if it
               // already fits, and otherwise shrunk into place as he scrolls,
               // so the titles underneath keep their room.
@@ -223,12 +307,20 @@ object YouTubeLayout {
               var ease = Math.min(1, Math.max(0, shift) / Math.max(1, height));
               var scale = 1 + (full - 1) * ease;
               if (shift > 1) {
-                host.style.setProperty('--babYtPin', Math.round(shift) + 'px');
+                applied = Math.round(shift);
+                host.style.setProperty('--babYtPin', applied + 'px');
                 host.style.setProperty('--babYtPinScale', scale.toFixed(3));
                 host.classList.add(PIN);
               } else {
-                host.classList.remove(PIN);
+                letGo(host);
               }
+            } catch (e) {}
+          }
+
+          function letGo(host) {
+            try {
+              applied = 0;
+              host.classList.remove(PIN);
             } catch (e) {}
           }
 
@@ -237,10 +329,44 @@ object YouTubeLayout {
             if (frame) { return; }
             frame = requestAnimationFrame(function () { frame = null; pin(); });
           }
-          // Capture, because the phone layout scrolls a box of its own rather
-          // than the page.
+          // Capture, so a page that scrolls a box of its own is followed too,
+          // and the document as well, for the same reason.
           window.addEventListener('scroll', onScroll, true);
+          document.addEventListener('scroll', onScroll, true);
           window.addEventListener('resize', onScroll);
+          window.addEventListener('orientationchange', onScroll);
+          // And the finger itself, with a short watch after it, for a browser
+          // that moves the page without ever delivering a scroll event.
+          var watching = null;
+          function touching() {
+            pin();
+            if (watching) { clearTimeout(watching); }
+            watching = setTimeout(function () {
+              var tick = setInterval(pin, 120);
+              setTimeout(function () { clearInterval(tick); }, 1500);
+            }, 250);
+          }
+          var moves = ['touchstart', 'touchmove', 'touchend', 'wheel', 'mousedown', 'keydown'];
+          for (var mi = 0; mi < moves.length; mi++) {
+            window.addEventListener(moves[mi], touching, { passive: true, capture: true });
+          }
+          // And a slow heartbeat, so a page that moves without telling anyone
+          // still keeps the player with him. It reads one number and does
+          // nothing unless the page actually moved.
+          var lastTop = null;
+          setInterval(function () {
+            try {
+              if (document.hidden) { return; }
+              var host = document.querySelector('ytd-watch-flexy');
+              if (!host || !document.querySelector('.' + MARK)) { return; }
+              var box = document.querySelector('.' + BOX) || playerBox();
+              if (!box) { return; }
+              var where = Math.round(box.getBoundingClientRect().top - applied);
+              if (lastTop !== null && Math.abs(where - lastTop) < 2) { return; }
+              lastTop = where;
+              pin();
+            } catch (e) {}
+          }, 400);
 
           function mark() {
             try {

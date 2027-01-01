@@ -71,7 +71,13 @@ class YouTubeLayoutTest {
         assertTrue(script.contains(YouTubeLayout.PIN))
         assertTrue(script.contains("document.querySelector('.' + MARK)"))
         // It shifts the player; it never takes it out of the page.
-        assertTrue(!script.contains("'fixed'"))
+        assertTrue(!css.contains("position: fixed"))
+        // The player and the bar are found by what they are, not by the names
+        // YouTube happens to use on one page.
+        assertTrue(css.contains(".__babYtPlayerBox"))
+        assertTrue(script.contains("querySelector('video"))
+        assertTrue(script.contains("closest('ytd-player')"))
+        assertTrue(script.contains("getComputedStyle(c).position"))
     }
 
     @Test
