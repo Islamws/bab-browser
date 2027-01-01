@@ -157,7 +157,12 @@ object YouTubeLayout {
            player sits in its own full-width box straight inside the watch
            page, which runs the whole height of the page, so that box alone is
            made sticky under the top bar and the videos pass under it. */
-        ytd-watch-flexy:not([is-two-columns_]) #full-bleed-container {
+        /* Theater mode does the same on the two-column page: the player
+           leaves the column for that full-width box, so the column's rules
+           above hold an empty place and the player itself scrolls away. Not in
+           full screen, where the box is the whole screen. */
+        ytd-watch-flexy:not([is-two-columns_]):not([fullscreen]) #full-bleed-container,
+        ytd-watch-flexy[theater]:not([fullscreen]) #full-bleed-container {
           position: sticky !important;
           inset-block-start: var(--ytd-masthead-height, 56px) !important;
           z-index: 2001 !important;
@@ -258,6 +263,12 @@ object YouTubeLayout {
               // video and the controls, not a wrapper that may carry a banner.
               if (host && (host === col || col.contains(host))) { return host; }
               if (host) { var b = inColumn(host); if (b) { return b; } }
+              // Theater mode and the one-column page move the player out of
+              // the column into a full-width box of its own: that box is the
+              // player then, never the tallest thing left in the column (which
+              // is the title and the buttons under it).
+              var full = video.closest('#full-bleed-container');
+              if (full) { return full; }
             }
             // The video may live inside a shadow root, where a page query cannot
             // see it: ask the player's hosts themselves.
@@ -271,6 +282,8 @@ object YouTubeLayout {
                 var sb = inColumn(sh); if (sb) { return sb; }
               }
             }
+            var wide = root.querySelector('#full-bleed-container');
+            if (wide && wide.getBoundingClientRect().height > 120) { return wide; }
             var best = null;
             for (var j = 0; j < col.children.length; j++) {
               var c = col.children[j];

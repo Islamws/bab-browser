@@ -44,7 +44,7 @@ class YouTubeLayoutTest {
         // all but the one that keeps the player at the top of the one-column page,
         // which has no list to mark and only makes the player's own box sticky.
         val layoutRules = css.lines().filter {
-            it.contains("{") && !it.contains("display:none") && !it.contains(":not([is-two-columns_]) #full-bleed-container")
+            it.contains("{") && !it.contains("display:none") && !it.contains("#full-bleed-container")
         }
         assertTrue(layoutRules.isNotEmpty())
         layoutRules.forEach { line ->
@@ -101,11 +101,19 @@ class YouTubeLayoutTest {
     @Test
     fun theOneColumnPageKeepsThePlayerAtTheTopToo() {
         val css = YouTubeLayout.css()
-        val rule = css.substringAfter("ytd-watch-flexy:not([is-two-columns_]) #full-bleed-container {")
+        val rule = css.substringAfter("ytd-watch-flexy[theater]:not([fullscreen]) #full-bleed-container {")
             .substringBefore("}")
         assertTrue(rule.contains("position: sticky"))
         assertTrue(rule.contains("inset-block-start"))
         // Only the one-column page: the two-column one has its own rules.
         assertTrue(css.contains(":not([is-two-columns_])"))
+    }
+
+    @Test
+    fun theaterModeKeepsThePlayerAtTheTop() {
+        val css = YouTubeLayout.css()
+        assertTrue(css.contains("ytd-watch-flexy[theater]:not([fullscreen]) #full-bleed-container"))
+        // The script takes the full-width box as the player, not the title under it.
+        assertTrue(YouTubeLayout.SCRIPT.contains("video.closest('#full-bleed-container')"))
     }
 }
