@@ -16,7 +16,15 @@ object JobText {
         else String.format(Locale.US, "%.1f MB", kb / 1024.0)
     }
 
-    fun state(job: Job, connections: Int, ahead: Int = 0): String {
+    /** Why a download stays on one connection, said on its card after "1 connection". */
+    object OneWhy {
+        const val NO_PIECES = "the server won't send it in pieces"
+        const val REFUSED = "the server refused more"
+        const val REMEMBERED = "this server refused more before"
+        const val SETTING = "as set in Settings"
+    }
+
+    fun state(job: Job, connections: Int, ahead: Int = 0, whyOne: String? = null): String {
         val parts = ArrayList<String>()
         when (job.status) {
             Jobs.RUNNING -> {
@@ -31,6 +39,7 @@ object JobText {
                         // Nothing yet: it is still asking, not downloading.
                         job.done <= 0L -> "connecting"
                         connections <= 0 -> "downloading"
+                        connections == 1 && whyOne != null -> "1 connection: $whyOne"
                         connections == 1 -> "1 connection"
                         else -> "$connections connections"
                     }

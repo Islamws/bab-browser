@@ -142,6 +142,9 @@ class DownloadService : Service() {
 
         fun connectionsFor(id: Long): Int = running?.connections?.get(id) ?: 0
 
+        /** Why a download is on one connection, when the server or his setting decided it. */
+        fun whyOne(id: Long): String? = running?.onlyOne?.get(id)
+
         /** Called when Bab is opened or the phone starts: pick up where we left off. */
         fun resumeAnythingPending(ctx: Context) {
             try {
@@ -169,6 +172,9 @@ class DownloadService : Service() {
 
     private lateinit var db: Db
     private val connections = java.util.concurrent.ConcurrentHashMap<Long, Int>()
+
+    /** Why a job stays on one connection ([JobText.OneWhy]); none while it may still grow. */
+    private val onlyOne = java.util.concurrent.ConcurrentHashMap<Long, String>()
 
     /** How many connections each job really opened, so the row cannot claim one. */
     private val opened = java.util.concurrent.ConcurrentHashMap<Long, AtomicInteger>()
@@ -469,6 +475,7 @@ class DownloadService : Service() {
                             } finally {
                                 runningJob = -1L
                                 connections.remove(job.id)
+                                onlyOne.remove(job.id)
                                 opened.remove(job.id)
                                 // Whatever this job did, the queue moves on: a
                                 // slot held by a job that has ended is a queue
@@ -771,6 +778,7 @@ class DownloadService : Service() {
                 db.setJobProgress(job.id, 0L, sized.total)
                 return downloadFile(job.copy(total = sized.total), temp, allowSingle, relinks)
             }
+            if (!sized.pieces) onlyOne[job.id] = JobText.OneWhy.NO_PIECES
             return downloadWhole(job.copy(total = sized.total), temp)
         }
 
@@ -779,6 +787,13 @@ class DownloadService : Service() {
         // refused one. More connections join only after a range has arrived.
         val wanted = connectionsFor(job, total)
         connections[job.id] = 1
+        val couldHave = Pieces.connectionsFor(Prefs.connections, total)
+        when {
+            wanted > 1 -> if (allowSingle) onlyOne.remove(job.id)
+            Prefs.connections == 1 -> onlyOne[job.id] = JobText.OneWhy.SETTING
+            couldHave > 1 -> onlyOne[job.id] = JobText.OneWhy.REMEMBERED
+            else -> onlyOne.remove(job.id) // a small file: one is all it needs
+        }
         val stored = db.parts(job.id).map { Piece(it.idx, it.start, it.end, it.done) }
         val pieces = ArrayList<Piece>()
         if (stored.isNotEmpty()) {
@@ -1022,6 +1037,7 @@ class DownloadService : Service() {
                                                         queue.put(it)
                                                     }
                                                     connections[job.id] = count
+                                                    onlyOne.remove(job.id)
                                                     // This connection has done its
                                                     // share: the rest is queued.
                                                     break
@@ -1197,6 +1213,7 @@ class DownloadService : Service() {
         if (noRanges) {
             // This server will not serve pieces: one connection, from the top.
             connections[job.id] = 1
+            onlyOne[job.id] = JobText.OneWhy.NO_PIECES
             db.saveParts(job.id, emptyList())
             temp.delete()
             return downloadWhole(job, temp, retry = !allowSingle)
@@ -1211,6 +1228,7 @@ class DownloadService : Service() {
             // The server may refuse many ranges at once. One stream, from the
             // top, is what a browser asks for, and it is worth one try.
             connections[job.id] = 1
+            onlyOne[job.id] = JobText.OneWhy.REFUSED
             db.saveParts(job.id, emptyList())
             try {
                 temp.delete()
