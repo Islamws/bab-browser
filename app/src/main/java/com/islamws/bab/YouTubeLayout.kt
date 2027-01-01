@@ -151,6 +151,17 @@ object YouTubeLayout {
           inset-block-start: 56px !important;
           z-index: 2001 !important;
         }
+        /* The one-column page - what YouTube serves when the window is not
+           wide enough for two - already puts the videos under the player, so
+           there is no list to mark and the rules above never start. There the
+           player sits in its own full-width box straight inside the watch
+           page, which runs the whole height of the page, so that box alone is
+           made sticky under the top bar and the videos pass under it. */
+        ytd-watch-flexy:not([is-two-columns_]) #full-bleed-container {
+          position: sticky !important;
+          inset-block-start: var(--ytd-masthead-height, 56px) !important;
+          z-index: 2001 !important;
+        }
     """.trimIndent()
 
     /** Whether the sheet belongs on this site at all. */

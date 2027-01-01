@@ -40,8 +40,12 @@ class YouTubeLayoutTest {
     @Test
     fun theLayoutWaitsForTheListToBeFound() {
         val css = YouTubeLayout.css()
-        // Every layout rule is keyed off the mark, so an unmarked page is YouTube's own.
-        val layoutRules = css.lines().filter { it.contains("{") && !it.contains("display:none") }
+        // Every layout rule is keyed off the mark, so an unmarked page is YouTube's own -
+        // all but the one that keeps the player at the top of the one-column page,
+        // which has no list to mark and only makes the player's own box sticky.
+        val layoutRules = css.lines().filter {
+            it.contains("{") && !it.contains("display:none") && !it.contains(":not([is-two-columns_]) #full-bleed-container")
+        }
         assertTrue(layoutRules.isNotEmpty())
         layoutRules.forEach { line ->
             assertTrue(line, line.contains(".__babYtGrid") || line.trim().startsWith(".__babYtGrid"))
@@ -92,5 +96,16 @@ class YouTubeLayoutTest {
         // It never touches the player or the page around it.
         assertTrue(!script.contains("#movie_player"))
         assertTrue(!script.contains("innerHTML"))
+    }
+
+    @Test
+    fun theOneColumnPageKeepsThePlayerAtTheTopToo() {
+        val css = YouTubeLayout.css()
+        val rule = css.substringAfter("ytd-watch-flexy:not([is-two-columns_]) #full-bleed-container {")
+            .substringBefore("}")
+        assertTrue(rule.contains("position: sticky"))
+        assertTrue(rule.contains("inset-block-start"))
+        // Only the one-column page: the two-column one has its own rules.
+        assertTrue(css.contains(":not([is-two-columns_])"))
     }
 }
