@@ -57,6 +57,24 @@ class YouTubeLayoutTest {
     }
 
     @Test
+    fun thePlayerFollowsHimDownThePageOnlyAfterTheListIsFound() {
+        val css = YouTubeLayout.css()
+        // The shift itself comes from the script, and only means anything on a
+        // page where the list was found.
+        val pinned = css.lines().filter { it.contains(YouTubeLayout.PIN) }
+        assertTrue(pinned.isNotEmpty())
+        pinned.forEach { line -> assertTrue(line, line.contains(".__babYtGrid")) }
+        assertTrue(css.contains("translateY(var(--babYtPin"))
+        val script = YouTubeLayout.SCRIPT
+        assertTrue(script.contains("addEventListener('scroll'"))
+        assertTrue(script.contains("requestAnimationFrame"))
+        assertTrue(script.contains(YouTubeLayout.PIN))
+        assertTrue(script.contains("document.querySelector('.' + MARK)"))
+        // It shifts the player; it never takes it out of the page.
+        assertTrue(!script.contains("'fixed'"))
+    }
+
+    @Test
     fun theScriptFindsTheListByWhatItHolds() {
         val script = YouTubeLayout.SCRIPT
         assertTrue(script.contains("a[href*=\"/watch?v=\"]"))
