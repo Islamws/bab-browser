@@ -58,6 +58,13 @@ class DownloadsActivity : AppCompatActivity() {
 
     /** The downloads he has picked; picking starts with a long press. */
     private val selection = Selection()
+    private var hero: DownloadHero? = null
+    private var cards: LinearLayout? = null
+    /** Each running download's last reading: bytes, when, and its softened speed. */
+    private val readings = HashMap<Long, LongArray>()
+    /** The copied link the card offers, by its clipboard time; gone once he answers. */
+    private var clipCard: Long = 0L
+    private var clipAnswered: Long = -1L
     private var broken = false
     private val handler = Handler(Looper.getMainLooper())
     private val tick = object : Runnable {
@@ -85,6 +92,9 @@ class DownloadsActivity : AppCompatActivity() {
             findViewById<ImageView>(R.id.back)?.setOnClickListener { finish() }
             findViewById<TextView>(R.id.folder)?.setOnClickListener { openFolderApp() }
             filters = findViewById(R.id.filters)
+            hero = findViewById(R.id.hero)
+            hero?.onBeam = { id -> allJobs.firstOrNull { it.id == id }?.let { showRowMenu(it) } }
+            cards = findViewById(R.id.cards)
             findViewById<TextView>(R.id.pauseAll)?.setOnClickListener { toggleAll() }
             findViewById<TextView>(R.id.search)?.setOnClickListener { askForSearch() }
             findViewById<TextView>(R.id.later)?.setOnClickListener { scheduleSheet(null) }
@@ -169,6 +179,8 @@ class DownloadsActivity : AppCompatActivity() {
         showSpeedChip()
         val rows = db?.jobs() ?: emptyList()
         allJobs = rows
+        drawHero(rows)
+        drawCards()
         selection.keepOnly(rows.map { it.id })
         val shown = rows.filter { matches(it) }
         adapter?.setRows(shown)
@@ -179,6 +191,159 @@ class DownloadsActivity : AppCompatActivity() {
             "Nothing downloaded yet. Files Bab saves go to " + PublicStorage.whereNow(this) + " on the phone."
         } else {
             "Nothing in this filter."
+        }
+    }
+
+    // ------------------------------------------------------------ the prism
+
+    /** The speed, and a beam for each running download. */
+    private fun drawHero(rows: List<Job>) {
+        val view = hero ?: return
+        try {
+            val now = System.currentTimeMillis()
+            val running = rows.filter { it.status == Jobs.RUNNING }
+            readings.keys.retainAll(running.map { it.id }.toSet())
+            var total = 0L
+            val beams = running.take(6).map { job ->
+                val last = readings[job.id]
+                val speed = if (last == null) 0L else Beams.smooth(last[2], last[0], job.done, now - last[1])
+                if (last == null || now - last[1] >= 700) readings[job.id] = longArrayOf(job.done, now, speed)
+                total += speed
+                val fraction = if (job.total > 0) job.done.toFloat() / job.total else -1f
+                val parts = ArrayList<String>()
+                if (job.total > 0) parts.add(((job.done * 100) / job.total).toString() + "%")
+                if (speed > 0) parts.add(Beams.speed(speed))
+                DownloadHero.Beam(
+                    job.id, Urls.displayName(job.name, Urls.host(job.url)), fraction,
+                    parts.joinToString(" · "), Beams.color(job.id)
+                )
+            }
+            if (beams.isEmpty() || selection.active) {
+                view.visibility = View.GONE
+                return
+            }
+            view.visibility = View.VISIBLE
+            view.show(beams, Beams.speed(total), Beams.line(running.size, network()) { Lang.t(it) })
+        } catch (e: Throwable) {
+            view.visibility = View.GONE
+        }
+    }
+
+    private fun network(): String? = try {
+        val cm = getSystemService(android.net.ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        when {
+            caps == null -> null
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI) -> "Wi-Fi"
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_CELLULAR) -> Lang.t("Mobile data")
+            caps.hasTransport(android.net.NetworkCapabilities.TRANSPORT_ETHERNET) -> "Ethernet"
+            else -> null
+        }
+    } catch (e: Throwable) {
+        null
+    }
+
+    // ------------------------------------------------------------ cards
+
+    /** One card at a time: the phone's stop first, then a copied link. */
+    private fun drawCards() {
+        val box = cards ?: return
+        val want = when {
+            selection.active -> null
+            MakerStop.pending(this) -> "maker"
+            clipCard != 0L && clipCard != clipAnswered -> "clip"
+            else -> null
+        }
+        if (box.tag == want) return
+        box.tag = want
+        box.removeAllViews()
+        when (want) {
+            "maker" -> box.addView(card(
+                R.drawable.ic_bolt, "Downloads were stopped", MakerStop.advice(),
+                "Got it", { MakerStop.close(this); drawCards() },
+                "Open settings", { MakerStop.open(this); MakerStop.close(this); drawCards() }
+            ))
+            "clip" -> box.addView(card(
+                R.drawable.ic_link, "A link is copied", "Add it to the downloads?",
+                "Not now", { clipAnswered = clipCard; drawCards() },
+                "Add it", { clipAnswered = clipCard; drawCards(); addLinkSheet() }
+            ))
+        }
+    }
+
+    private fun card(
+        icon: Int, title: String, text: String,
+        no: String, onNo: () -> Unit,
+        yes: String, onYes: () -> Unit
+    ): View {
+        val dp = resources.displayMetrics.density
+        fun px(v: Int) = (v * dp).toInt()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundResource(R.drawable.bg_row_card)
+            setPadding(px(16), px(14), px(16), px(8))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { setMargins(px(12), px(4), px(12), px(8)) }
+        }
+        val head = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.CENTER_VERTICAL }
+        head.addView(ImageView(this).apply {
+            setImageResource(icon)
+            imageTintList = android.content.res.ColorStateList.valueOf(getColor(R.color.accent))
+            layoutParams = LinearLayout.LayoutParams(px(20), px(20)).apply { marginEnd = px(10) }
+        })
+        head.addView(TextView(this).apply {
+            this.text = Lang.t(title)
+            setTextColor(getColor(R.color.text_primary))
+            textSize = 15f
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        })
+        card.addView(head)
+        card.addView(TextView(this).apply {
+            this.text = Lang.t(text)
+            setTextColor(getColor(R.color.text_secondary))
+            textSize = 13f
+            setPadding(0, px(6), 0, px(4))
+        })
+        val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = android.view.Gravity.END }
+        fun button(label: String, strong: Boolean, act: () -> Unit) = TextView(this).apply {
+            this.text = Lang.t(label)
+            setTextColor(getColor(if (strong) R.color.accent else R.color.text_secondary))
+            textSize = 14f
+            if (strong) setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(px(12), px(10), px(12), px(10))
+            setOnClickListener { act() }
+        }
+        buttons.addView(button(no, false, onNo))
+        buttons.addView(button(yes, true, onYes))
+        card.addView(buttons)
+        return card
+    }
+
+    /**
+     * A copied link, seen without reading the clipboard where the phone can
+     * tell from its description: reading it shows the system's note, so it is
+     * read only when he says "Add it".
+     */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        try {
+            val clipboard = getSystemService(android.content.ClipboardManager::class.java) ?: return
+            val description = clipboard.primaryClipDescription ?: return
+            val stamp = if (android.os.Build.VERSION.SDK_INT >= 26) description.timestamp else 1L
+            val link = if (android.os.Build.VERSION.SDK_INT >= 31) {
+                description.classificationStatus == android.content.ClipDescription.CLASSIFICATION_COMPLETE &&
+                    description.getConfidenceScore(android.view.textclassifier.TextClassifier.TYPE_URL) >= 0.5f
+            } else {
+                // Before Android 12 reading it shows nothing.
+                clipboard.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()?.trim()
+                    ?.let { it.startsWith("http://") || it.startsWith("https://") } == true
+            }
+            clipCard = if (link) stamp else 0L
+            drawCards()
+        } catch (e: Throwable) {
+            // No card, nothing else.
         }
     }
 
@@ -1953,6 +2118,10 @@ class DownloadsActivity : AppCompatActivity() {
                 }
                 val bar = row.findViewById<ProgressBar>(R.id.rowProgress)
                 if (bar != null) {
+                    // The download's own colour, as beside the prism and in the shade.
+                    bar.progressTintList = android.content.res.ColorStateList.valueOf(
+                        if (job.status == Jobs.RUNNING) Beams.color(job.id) else getColor(R.color.accent)
+                    )
                     if (job.status == Jobs.RUNNING && job.total > 0) {
                         bar.visibility = View.VISIBLE
                         bar.isIndeterminate = false

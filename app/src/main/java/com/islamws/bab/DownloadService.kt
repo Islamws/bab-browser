@@ -146,7 +146,9 @@ class DownloadService : Service() {
         fun resumeAnythingPending(ctx: Context) {
             try {
                 val db = Db.get(ctx)
-                db.recoverRunning()
+                val left = db.recoverRunning()
+                // Nothing of Bab was running: the phone ended it mid-download.
+                if (running == null) MakerStop.noticed(ctx, left)
                 if (db.hasQueued()) start(ctx, Intent(ctx, DownloadService::class.java).setAction(ACTION_START))
             } catch (e: Throwable) {
                 // Nothing queued, or the system would not let us start.
@@ -313,7 +315,7 @@ class DownloadService : Service() {
         db = Db.get(this)
         running = this
         // A job still marked running here belongs to a process that died.
-        db.recoverRunning()
+        MakerStop.noticed(this, db.recoverRunning())
         createChannel()
     }
 
@@ -2345,6 +2347,12 @@ class DownloadService : Service() {
             bars.forEach { share ->
                 val bar = android.widget.RemoteViews(packageName, R.layout.notif_segment)
                 bar.setProgressBar(R.id.seg, 1000, share, false)
+                if (Build.VERSION.SDK_INT >= 31) {
+                    bar.setColorStateList(
+                        R.id.seg, "setProgressTintList",
+                        android.content.res.ColorStateList.valueOf(Beams.color(job.id))
+                    )
+                }
                 big.addView(R.id.segments, bar)
             }
             big.setViewVisibility(R.id.segments, if (bars.isEmpty()) android.view.View.GONE else android.view.View.VISIBLE)
@@ -2354,6 +2362,12 @@ class DownloadService : Service() {
             small.setTextViewText(R.id.percent, if (total > 0) (permille / 10).toString() else "…")
             small.setTextViewText(R.id.name, job.name)
             small.setTextViewText(R.id.line, speedLine(done, total, speed))
+            // The download's own colour, as in the list and beside the prism.
+            if (Build.VERSION.SDK_INT >= 31) {
+                val tint = android.content.res.ColorStateList.valueOf(Beams.color(job.id))
+                big.setColorStateList(R.id.ring, "setProgressTintList", tint)
+                small.setColorStateList(R.id.ring, "setProgressTintList", tint)
+            }
 
             val open = PendingIntent.getActivity(
                 this, 0, Intent(this, DownloadsActivity::class.java),

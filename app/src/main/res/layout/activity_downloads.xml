@@ -98,6 +98,20 @@
             android:textSize="14sp" />
     </LinearLayout>
 
+        <!-- While something moves: the speed, and a beam a download. -->
+        <com.islamws.bab.DownloadHero
+            android:id="@+id/hero"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:visibility="gone" />
+
+        <!-- A card at a time: the phone stopped the downloads, or a link was copied. -->
+        <LinearLayout
+            android:id="@+id/cards"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical" />
+
         <HorizontalScrollView
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
