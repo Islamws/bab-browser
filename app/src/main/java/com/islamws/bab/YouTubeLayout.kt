@@ -1,18 +1,24 @@
 package com.islamws.bab
 
 /**
- * YouTube's watch page, laid out the way he asked for it: no comments at all,
- * and the videos that come after the one playing shown as a grid of cards, the
- * way the home page shows them, instead of one narrow column down the side.
+ * YouTube's watch page the way he asked for it: no comments at all, and the
+ * videos that follow the one playing laid out as a grid across the full width,
+ * the way the home page shows them, instead of a narrow column down one side
+ * with a hole where the comments were.
  *
- * This is a stylesheet and nothing else. It moves nothing, removes nothing and
- * reads nothing, and every rule is scoped to the watch page, so the home page,
- * search and the player itself are left exactly as YouTube made them. If
- * YouTube renames a part, that rule simply stops matching and the page goes
- * back to looking like YouTube: a stylesheet cannot leave a half-built page
- * behind the way a script that moves elements around can.
+ * The two halves are deliberately different. Hiding the comments is a plain
+ * rule, because the comments are one named part of the page. The grid cannot be
+ * a plain rule: YouTube's desktop watch page puts the videos in a column that
+ * is a flex item of a two-column row, and the list itself sits two elements
+ * deeper than the part it is named after. So a small script finds the list by
+ * what it holds - a run of children that each lead to a video - and marks it,
+ * and the stylesheet only lays out what has been marked.
  *
- * It runs only on YouTube's own pages, and only while he has it switched on.
+ * Everything is keyed off that mark, so if YouTube changes its page and the
+ * list cannot be found, nothing is marked and nothing is restyled: the page is
+ * YouTube's own, not half of ours. The rules use logical sides only, so a
+ * right-to-left page mirrors them by itself, and nothing here touches the
+ * player, the home page or search.
  */
 object YouTubeLayout {
 
@@ -21,6 +27,9 @@ object YouTubeLayout {
 
     /** The host the setting knows YouTube by. */
     const val HOST = YouTubeAds.HOST
+
+    /** The mark the script puts on the list, and the only thing the grid rules use. */
+    const val MARK = "__babYtGrid"
 
     /**
      * What is hidden: the comments and the doorway to them, on the watch page
@@ -37,39 +46,41 @@ object YouTubeLayout {
     )
 
     /**
-     * The grid: the videos after the player, as cards rather than rows. The
-     * columns are counted by the browser from a minimum card width, so the
-     * same rules work on a phone and on a wide screen.
+     * The layout, and only ever on a page where the list was actually found:
+     * the two columns become one, the player keeps the width, the videos come
+     * under it, and the list itself becomes the grid.
      */
     val GRID: String = """
-        ytd-watch-flexy ytd-watch-next-secondary-results-renderer #items {
+        ytd-watch-flexy:has(.__babYtGrid) #columns {
+          display: block !important;
+        }
+        ytd-watch-flexy:has(.__babYtGrid) #primary {
+          width: 100% !important;
+          max-width: none !important;
+          padding-inline: 0 !important;
+        }
+        ytd-watch-flexy:has(.__babYtGrid) #secondary {
+          width: 100% !important;
+          max-width: none !important;
+          padding-inline: 0 !important;
+          margin-block-start: 20px !important;
+        }
+        ytd-watch-flexy:has(.__babYtGrid) #secondary #items,
+        ytd-watch-flexy:has(.__babYtGrid) #secondary #contents {
+          width: 100% !important;
+          max-width: none !important;
+        }
+        .__babYtGrid {
           display: grid !important;
-          grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)) !important;
-          gap: 14px !important;
+          grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)) !important;
+          gap: 18px 14px !important;
           align-items: start !important;
         }
-        ytd-watch-flexy ytd-watch-next-secondary-results-renderer ytd-compact-video-renderer {
-          display: block !important;
+        .__babYtGrid > * {
           width: auto !important;
           min-width: 0 !important;
+          max-width: none !important;
           margin: 0 !important;
-        }
-        ytd-watch-flexy ytd-watch-next-secondary-results-renderer ytd-compact-video-renderer #dismissible {
-          display: block !important;
-        }
-        ytd-watch-flexy ytd-watch-next-secondary-results-renderer ytd-thumbnail {
-          width: 100% !important;
-          min-width: 0 !important;
-        }
-        ytd-watch-flexy ytd-watch-next-secondary-results-renderer .details {
-          margin: 8px 0 0 0 !important;
-          padding: 0 !important;
-        }
-        ytm-watch ytm-item-section-renderer[section-identifier="related-items"] #contents {
-          display: grid !important;
-          grid-template-columns: 1fr 1fr !important;
-          gap: 10px !important;
-          align-items: start !important;
         }
     """.trimIndent()
 
@@ -81,7 +92,7 @@ object YouTubeLayout {
         return clean == HOST || clean.endsWith("." + HOST)
     }
 
-    /** The whole stylesheet, comments first and the grid after it. */
+    /** The whole stylesheet, comments first and the layout after it. */
     fun css(): String = HIDE.joinToString(",") + "{display:none!important}\n" + GRID
 
     private fun jsString(text: String): String =
@@ -91,8 +102,10 @@ object YouTubeLayout {
         (function () {
           if (window.__babYtLayout) { return; }
           window.__babYtLayout = 1;
+          var MARK = '$MARK';
           var css = ${jsString(css())};
-          function put() {
+
+          function putStyle() {
             if (document.getElementById('__babYtLayout')) { return true; }
             var root = document.head || document.documentElement;
             if (!root) { return false; }
@@ -102,13 +115,55 @@ object YouTubeLayout {
             root.appendChild(s);
             return true;
           }
-          if (!put()) { document.addEventListener('DOMContentLoaded', put); }
-          // YouTube rebuilds parts of its page as it goes, and a rebuild can
-          // take the sheet with it. It is put back, and nothing else is done.
+
+          // The list: the deepest box inside the column beside the player whose
+          // children are several videos in a row. Found by what it holds, not by
+          // what YouTube calls it, because the names move.
+          function findList() {
+            var root = document.querySelector('ytd-watch-flexy #secondary') ||
+                       document.querySelector('ytm-watch');
+            if (!root) { return null; }
+            var best = null;
+            var boxes = root.querySelectorAll('div, ul, ytd-item-section-renderer, ytm-item-section-renderer');
+            for (var i = 0; i < boxes.length; i++) {
+              var el = boxes[i];
+              var kids = 0;
+              for (var j = 0; j < el.children.length; j++) {
+                var child = el.children[j];
+                if (child.querySelector && child.querySelector('a[href*="/watch?v="]')) { kids++; }
+              }
+              if (kids < 3) { continue; }
+              if (!best || kids > best.kids || (kids === best.kids && best.el.contains(el))) {
+                best = { el: el, kids: kids };
+              }
+            }
+            return best ? best.el : null;
+          }
+
+          function mark() {
+            try {
+              putStyle();
+              if (document.querySelector('.' + MARK)) { return; }
+              if (!/^\/watch/.test(location.pathname)) { return; }
+              var list = findList();
+              if (list) { list.classList.add(MARK); }
+            } catch (e) {}
+          }
+
+          // YouTube rebuilds its page as it goes and on every navigation, so the
+          // mark is put back, at most twice a second, and never in a loop.
+          var pending = null;
+          function later() {
+            if (pending) { return; }
+            pending = setTimeout(function () { pending = null; mark(); }, 500);
+          }
           try {
-            var watch = new MutationObserver(function () { put(); });
-            watch.observe(document.documentElement, { childList: true });
+            new MutationObserver(later).observe(document.documentElement, { childList: true, subtree: true });
           } catch (e) {}
+          if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', mark);
+          }
+          mark();
         })();
     """.trimIndent()
 }
