@@ -349,6 +349,11 @@ object Prefs {
         set(value) = sp.edit().putBoolean("sleep_tabs", value).apply()
 
     /** http:// links are tried over https first. */
+    /** YouTube without comments, and the videos after the player as a grid. */
+    var youtubeLayout: Boolean
+        get() = sp.getBoolean("youtube_layout", true)
+        set(value) = sp.edit().putBoolean("youtube_layout", value).apply()
+
     var httpsFirst: Boolean
         get() = sp.getBoolean("https_first", true)
         set(value) = sp.edit().putBoolean("https_first", value).apply()

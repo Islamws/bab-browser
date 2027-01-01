@@ -139,4 +139,8 @@
     <string name="settings_auto_close_days">After %1$d days without opening</string>
     <string name="settings_clean_links">Clean copied links</string>
     <string name="settings_clean_links_sub">Copy and Share leave out tracking tags like utm_source and fbclid</string>
+    <string name="settings_youtube_layout">YouTube without comments</string>
+    <string name="settings_youtube_layout_sub">The comments are hidden, and the videos after the player show as a grid like the home page</string>
+    <string name="settings_youtube_layout_on">YouTube: comments hidden, videos in a grid</string>
+    <string name="settings_youtube_layout_off">YouTube back to its own layout</string>
 </resources>

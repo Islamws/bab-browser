@@ -290,6 +290,10 @@ class MainActivity : AppCompatActivity() {
         var shieldScript: ScriptHandler? = null
         /** YouTube's own ads, taken out of its pages from their first line. */
         var youTubeAdsScript: ScriptHandler? = null
+
+        /** YouTube's watch page without comments, and its videos as a grid. */
+        var youTubeLayoutScript: ScriptHandler? = null
+        var youTubeLayoutOn: Boolean? = null
         var shieldKey: String? = null
         /** Dark pages, put on before the page draws anything, so nothing flashes white. */
         var darkScript: ScriptHandler? = null
@@ -1428,6 +1432,7 @@ class MainActivity : AppCompatActivity() {
         refreshStartScript(tab)
         refreshShield(tab)
         refreshDark(tab)
+        refreshYouTubeLayout(tab)
         refreshCookies(tab)
         // A tap on the page is what makes a download his. The page can start one
         // by itself on every load, and that must not put a card in front of him.
@@ -1539,12 +1544,13 @@ class MainActivity : AppCompatActivity() {
             if (tab.title.isEmpty()) tab.title = old.title ?: ""
             old.saveState(state)
             tab.sleepState = state
-            listOf(tab.startScript, tab.shieldScript, tab.youTubeAdsScript, tab.darkScript,
-                tab.desktopScript, tab.cookieScript).forEach { it?.remove() }
+            listOf(tab.startScript, tab.shieldScript, tab.youTubeAdsScript, tab.youTubeLayoutScript,
+                tab.darkScript, tab.desktopScript, tab.cookieScript).forEach { it?.remove() }
             tab.startScript = null
             tab.extensionsRevision = -1
             tab.shieldScript = null
             tab.youTubeAdsScript = null
+            tab.youTubeLayoutScript = null
             tab.shieldKey = null
             tab.darkScript = null
             tab.darkOn = null
@@ -4674,6 +4680,28 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * YouTube's watch page with no comments and its videos in a grid, added at
+     * the start of the page so nothing of it is ever drawn and then moved. Off
+     * the moment he switches it off, and only ever on YouTube's own pages.
+     */
+    private fun refreshYouTubeLayout(tab: Tab) {
+        val on = Prefs.youtubeLayout
+        if (tab.youTubeLayoutOn == on) return
+        tab.youTubeLayoutOn = on
+        try {
+            tab.youTubeLayoutScript?.remove()
+            tab.youTubeLayoutScript = null
+            if (!on) return
+            if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) return
+            tab.youTubeLayoutScript = WebViewCompat.addDocumentStartJavaScript(
+                tab.web, YouTubeLayout.SCRIPT, YouTubeLayout.ORIGINS
+            )
+        } catch (e: Throwable) {
+            CrashLog.record(this, "putting YouTube's layout on", e)
+        }
+    }
+
     private fun refreshDark(tab: Tab) {
         val on = Prefs.nightMode
         if (tab.darkOn == on) return
@@ -6508,6 +6536,7 @@ class MainActivity : AppCompatActivity() {
             refreshStartScript(tab)
             refreshShield(tab)
             refreshDark(tab)
+            refreshYouTubeLayout(tab)
             refreshCookies(tab)
         }
         if (currentTab() != null) updateChrome()
