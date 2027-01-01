@@ -33,6 +33,18 @@ All notable changes to Bab are recorded here. The format follows
 
 ### Added
 
+- **Downloads in Prism's look (ideas from Prism's phone app, MIT):**
+  - While something downloads, the top of the list shows the whole speed as a
+    big number, "3 downloads · Wi-Fi" under it, and a prism whose light leaves
+    as one coloured beam for each download, ending as its progress bar. A tap
+    on a beam opens that download.
+  - Each download keeps its own colour in its row, beside the prism and in
+    the notification (Android 12 and later).
+  - On Xiaomi, Oppo, Realme, OnePlus, Huawei, Honor and Vivo, a card says
+    once, after the phone stopped the downloads, where to let Bab run.
+  - A copied link shows a card in the downloads list; the clipboard is read
+    only when "Add it" is tapped.
+
 - **Three download fixes from Prism 1.4.6 (MIT), written anew:**
   - A server's message sent in place of part of the file ("too many
     connections") never ends up in the finished file: the start of each
