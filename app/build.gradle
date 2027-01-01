@@ -52,6 +52,9 @@ android {
     }
     packagingOptions {
         resources.excludes += ['META-INF/*.kotlin_module', 'META-INF/LICENSE*', 'META-INF/NOTICE*']
+        // The adblock-rust library (tools/build-rust-ads.sh) is packed
+        // compressed: about 2 MB on the APK instead of 4.5 stored.
+        jniLibs.useLegacyPackaging = true
     }
     buildFeatures {
         buildConfig true

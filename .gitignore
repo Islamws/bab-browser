@@ -15,3 +15,7 @@ key.properties
 **/keystore.properties
 **/key.properties
 local.properties
+
+# Built by tools/build-rust-ads.sh, never committed.
+app/src/main/jniLibs/
+native/babads/target/
