@@ -75,7 +75,7 @@ object Net {
                     // The bytes exactly as the server keeps them: a range and a
                     // length only mean anything when nothing is decompressed on
                     // the way. This is what Chrome asks with for media and files.
-                    connection.setRequestProperty("Accept-Encoding", "identity")
+                    connection.setRequestProperty("Accept-Encoding", ShortAnswer.ENCODING)
                     return connection
                 } catch (e: Throwable) {
                     app?.let { CrashLog.record(it, "opening a Chromium connection", e) }

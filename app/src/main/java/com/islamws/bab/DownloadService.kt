@@ -853,6 +853,12 @@ class DownloadService : Service() {
 
         repeat(workers) { _ ->
             Thread {
+                // Where this connection's last short answer began, and its bytes.
+                var brokeOff: Pair<Long, ByteArray>? = null
+                // Whether this connection has had bytes, and how often in a row
+                // it has been told to slow down since.
+                var worked = false
+                var throttledInRow = 0
                 try {
                     while (!paused(job.id) && !cancelled(job.id) && !stopAll.get()) {
                         var piece = queue.poll(200, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -892,9 +898,16 @@ class DownloadService : Service() {
                                 connection.connect()
                                 val code = connection.responseCode
                                 if (code == 429 || code == 503) {
-                                    rememberThrottle(job, connections[job.id] ?: wanted)
-                                    val wait = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull() ?: 3L
-                                    throw ThrottledException(wait.coerceIn(1L, 30L))
+                                    throttledInRow++
+                                    val named = connection.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
+                                    if (ShortAnswer.countsAsLimit(worked, throttledInRow)) {
+                                        rememberThrottle(job, connections[job.id] ?: wanted)
+                                        throw ThrottledException((named ?: 3L).coerceIn(1L, 30L))
+                                    }
+                                    // It worked a moment ago: the server may still
+                                    // count the connection just lost. Ask again soon,
+                                    // and do not learn a lower limit from it.
+                                    throw ThrottledException((named ?: throttledInRow.toLong()).coerceIn(1L, 5L))
                                 }
                                 if (code == 200 && from > 0) {
                                     // The server ignored the range and started
@@ -928,6 +941,40 @@ class DownloadService : Service() {
                                     )
                                     throw RefusedException(code)
                                 }
+                                // A thief may have shortened this piece
+                                // while a read was in flight: never write
+                                // past its new end, or the tail would be
+                                // counted twice.
+                                fun put(bytes: ByteArray, count: Int): Int {
+                                    val written = synchronized(lock) {
+                                        val room = piece.remaining
+                                        val fits = minOf(count.toLong(), room).toInt()
+                                        if (fits > 0) {
+                                            try {
+                                                file.seek(piece.from)
+                                                file.write(bytes, 0, fits)
+                                            } catch (e: java.io.IOException) {
+                                                throw StorageGuard.StorageException(e)
+                                            }
+                                        }
+                                        fits
+                                    }
+                                    piece.done += written
+                                    done.addAndGet(written.toLong())
+                                    if (written > 0) {
+                                        worked = true
+                                        throttledInRow = 0
+                                    }
+                                    return written
+                                }
+                                // The start of the answer is held until more of
+                                // it has come: a server's message under the file's
+                                // headers must never end up in the file.
+                                val headFrom = piece.from
+                                val headWanted = minOf(ShortAnswer.HOLD.toLong(), piece.remaining).toInt()
+                                val head = java.io.ByteArrayOutputStream()
+                                var proven = headWanted <= 0
+                                try {
                                 connection.inputStream.use { input ->
                                     val buffer = ByteArray(CHUNK)
                                     while (Transfer.continues(
@@ -937,27 +984,19 @@ class DownloadService : Service() {
                                         val read = input.read(buffer)
                                         if (read <= 0) break
                                         SpeedLimit.account(read, job.id)
-                                        // A thief may have shortened this piece
-                                        // while the read was in flight: never
-                                        // write past its new end, or the tail
-                                        // would be counted twice.
-                                        val written = synchronized(lock) {
-                                            val room = piece.remaining
-                                            val count = minOf(read.toLong(), room).toInt()
-                                            if (count > 0) {
-                                                try {
-                                                    file.seek(piece.from)
-                                                    file.write(buffer, 0, count)
-                                                } catch (e: java.io.IOException) {
-                                                    throw StorageGuard.StorageException(e)
-                                                }
-                                            }
-                                            count
-                                        }
-                                        piece.done += written
-                                        done.addAndGet(written.toLong())
-                                        if (written < read) break
                                         activity.set(System.currentTimeMillis())
+                                        if (!proven) {
+                                            head.write(buffer, 0, read)
+                                            if (head.size() < headWanted) continue
+                                            proven = true
+                                            brokeOff = null
+                                            val held = head.toByteArray()
+                                            head.reset()
+                                            if (put(held, held.size) < held.size) break
+                                        } else {
+                                            val written = put(buffer, read)
+                                            if (written < read) break
+                                        }
                                         if (!expanded.get() && wanted > 1 &&
                                             piece.done >= minOf(Pieces.firstSlice(total), piece.length)
                                         ) {
@@ -986,6 +1025,23 @@ class DownloadService : Service() {
                                                     break
                                                 }
                                             }
+                                        }
+                                    }
+                                }
+                                } finally {
+                                    // An answer that broke off before it proved
+                                    // itself: held back the first time, a message
+                                    // if it came again differently or as the same
+                                    // short text, and the file otherwise.
+                                    if (!proven && head.size() > 0) {
+                                        val now = head.toByteArray()
+                                        val before = brokeOff?.takeIf { it.first == headFrom }?.second
+                                        when (ShortAnswer.judge(before, now)) {
+                                            ShortAnswer.Verdict.FILE -> {
+                                                brokeOff = null
+                                                if (piece.from == headFrom) put(now, now.size)
+                                            }
+                                            else -> brokeOff = headFrom to now
                                         }
                                     }
                                 }
@@ -2406,6 +2462,9 @@ class DownloadService : Service() {
         // Basic or Digest, whichever the server asks for.
         SiteLogins.authorization(this, target, agent)?.let { connection.setRequestProperty("Authorization", it) }
         connection.setRequestProperty("Accept", "*/*")
+        // The bytes as the server keeps them, asked the way Chrome asks for
+        // media: some servers refuse a bare "identity" (Prism #575).
+        connection.setRequestProperty("Accept-Encoding", ShortAnswer.ENCODING)
         return connection
     }
 
