@@ -206,7 +206,13 @@ object YouTubeLayout {
           // children are several videos in a row. Found by what it holds, not by
           // what YouTube calls it, because the names move.
           function findList() {
-            var root = document.querySelector('ytd-watch-flexy #secondary') ||
+            // The side column on the two-column page. On the one-column page -
+            // what YouTube serves when the window is a little too narrow -
+            // the same videos are moved under the video instead, into the
+            // related box there, and the side column is left empty.
+            var side = document.querySelector('ytd-watch-flexy #secondary');
+            if (side && !side.querySelector('a[href*="/watch?v="]')) { side = null; }
+            var root = side || document.querySelector('ytd-watch-flexy #related') ||
                        document.querySelector('ytm-watch');
             if (!root) { return null; }
             var best = null;
