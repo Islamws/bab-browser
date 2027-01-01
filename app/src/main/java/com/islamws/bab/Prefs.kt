@@ -112,6 +112,16 @@ object Prefs {
         get() = sp.getInt("ads_update_days", 7)
         set(value) = sp.edit().putInt("ads_update_days", value).apply()
 
+    /** adblock-rust decides what to block instead of Bab's own engine. Off at first. */
+    var adsRustEngine: Boolean
+        get() = sp.getBoolean("ads_rust_engine", false)
+        set(value) = sp.edit().putBoolean("ads_rust_engine", value).apply()
+
+    /** On YouTube, a video with an Arabic audio track plays in Arabic. Off at first. */
+    var youtubeArabicAudio: Boolean
+        get() = sp.getBoolean("youtube_arabic_audio", false)
+        set(value) = sp.edit().putBoolean("youtube_arabic_audio", value).apply()
+
     /** Fetch the lists by themselves on Wi-Fi only. Off: any network, as before. */
     var adsUpdateWifiOnly: Boolean
         get() = sp.getBoolean("ads_update_wifi", false)

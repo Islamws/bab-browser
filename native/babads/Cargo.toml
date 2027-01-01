@@ -1,0 +1,22 @@
+[package]
+name = "babads"
+version = "0.1.0"
+edition = "2021"
+publish = false
+description = "Bab's bridge to adblock-rust (Brave, MPL-2.0), the engine that decides which requests to block."
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+# Without "single-thread": WebView asks from several threads at once, so the
+# engine has to be shareable between them.
+adblock = { version = "0.14.0", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+jni = { version = "0.21", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"

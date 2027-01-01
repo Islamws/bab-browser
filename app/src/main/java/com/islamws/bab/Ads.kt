@@ -91,6 +91,13 @@ object Ads {
         return out
     }
 
+    /**
+     * The engine that decides in place of [Engine.blocks]' own rules:
+     * adblock-rust, set by [RustAds] while he has it on. Null: Bab's own.
+     */
+    @Volatile
+    var native: ((url: String, page: String, kind: String) -> Boolean)? = null
+
     class Engine {
         private val hostRules = HashMap<String, MutableList<Rule>>()
         private val tokenRules = HashMap<String, MutableList<Rule>>()
@@ -156,6 +163,15 @@ object Ads {
             if (url.startsWith("data:") || url.startsWith("blob:")) return false
             val host = Urls.host(url)
             if (host.isNotEmpty() && host == pageHost) return false
+            // adblock-rust, when he turned it on and it is built: it decides
+            // instead, after the same guards above.
+            native?.let { engine ->
+                try {
+                    return engine(url, "https://$pageHost/", type)
+                } catch (e: Throwable) {
+                    // Fall through to Bab's own engine.
+                }
+            }
             val thirdParty = host.isNotEmpty() && host != pageHost
             var blocked = false
             var allowed = false
@@ -456,6 +472,19 @@ object Ads {
 
     fun cosmeticFile(ctx: android.content.Context): File = File(folder(ctx), "cosmetic.txt")
 
+    /**
+     * Every blocking line of the lists, as fetched - the ones Bab's own
+     * parser leaves out too - for adblock-rust ([RustAds]) to read.
+     */
+    fun networkFile(ctx: android.content.Context): File = File(folder(ctx), "network.txt")
+
+    /** A line adblock-rust's blocking part would read: not a comment, not a hiding rule. */
+    fun isNetworkLine(raw: String): Boolean {
+        val line = raw.trim()
+        if (line.isEmpty() || line.startsWith("!") || line.startsWith("[")) return false
+        return !(line.contains("##") || line.contains("#@#") || line.contains("#?#") || line.contains("#$#") || line.contains("#%#"))
+    }
+
     /** Goes up every time the lists are fetched again, so open tabs pick them up. */
     @Volatile
     var revision: Int = 0
@@ -534,6 +563,7 @@ object Ads {
         val engine = Engine()
         val cosmetic = Cosmetic()
         val notes = ArrayList<String>()
+        val network = StringBuilder()
         val failures = ArrayList<String>()
         sources.forEach { source ->
             val text = fetch(source.url)
@@ -551,6 +581,7 @@ object Ads {
             lines.forEach { line ->
                 engine.addLine(line)
                 cosmetic.addLine(line)
+                if (isNetworkLine(line)) network.append(line.trim()).append('\n')
             }
         }
         // A fetch where every list failed keeps what was there before.
@@ -559,6 +590,7 @@ object Ads {
         rules.bufferedWriter().use { writer ->
             engine.dump().forEach { writer.write(it + "\n") }
         }
+        networkFile(ctx).writeText(network.toString())
         cosmeticFile(ctx).bufferedWriter().use { writer ->
             cosmetic.raw.forEach { writer.write(it + "\n") }
         }
@@ -571,6 +603,7 @@ object Ads {
             revision++
         }
         Prefs.adsUpdatedAt = System.currentTimeMillis()
+        if (Prefs.adsRustEngine) RustAds.refresh(ctx)
         val message = if (failures.isEmpty()) "Lists updated" else "Could not fetch: " + failures.joinToString(", ")
         return (engine.size + cosmetic.size) to message
     }

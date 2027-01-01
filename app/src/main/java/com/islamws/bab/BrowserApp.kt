@@ -36,6 +36,7 @@ class BrowserApp : Application() {
             override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) = Unit
             override fun onActivityDestroyed(a: android.app.Activity) = Unit
         })
+        if (Prefs.adsRustEngine && !isPrivateProcess()) RustAds.refresh(this)
         Spaces.init(this)
         SiteText.init(this)
         SitePerms.init(this)

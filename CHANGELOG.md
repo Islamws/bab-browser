@@ -32,6 +32,14 @@ All notable changes to Bab are recorded here. The format follows
   it plays on; a paused video or a page with no video is left as before.
 
 ### Added
+- Ad blocking: a faster engine to choose in Settings, adblock-rust (Brave's
+  engine, MPL-2.0), built into Bab. About twelve times quicker per request,
+  and it reads the rules Bab's own engine leaves out, so it stops more ads
+  (Google's ad servers among them). Off at first; Bab's own engine stays as
+  it was and takes over whenever the new one is not available.
+- YouTube: Arabic audio by itself. A video that has an Arabic audio track,
+  the owner's or YouTube's automatic dubbing, plays in Arabic when it starts.
+  Off at first, in Settings.
 - YouTube: the four-across grid of videos comes back on the one-column
   watch page (the one YouTube serves when the window is a little narrow),
   where the videos sit under the video instead of in the side column and

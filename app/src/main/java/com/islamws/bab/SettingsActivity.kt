@@ -149,6 +149,12 @@ class SettingsActivity : AppCompatActivity() {
             Prefs.youtubeLayout = on
             toast(getString(if (on) R.string.settings_youtube_layout_on else R.string.settings_youtube_layout_off))
         }
+        switchRow(
+            R.drawable.ic_video,
+            "Arabic audio on YouTube",
+            "A video with an Arabic audio track plays in Arabic by itself",
+            Prefs.youtubeArabicAudio
+        ) { on -> Prefs.youtubeArabicAudio = on }
         switchRow(R.drawable.ic_shield, getString(R.string.settings_https_first), getString(R.string.settings_https_first_sub), Prefs.httpsFirst) { on ->
             Prefs.httpsFirst = on
             if (!on) Prefs.clearHttpOnly()
@@ -237,6 +243,19 @@ class SettingsActivity : AppCompatActivity() {
             getString(R.string.settings_popup_guard_sub),
             Prefs.popupGuard
         ) { on -> Prefs.popupGuard = on }
+        switchRow(
+            R.drawable.ic_shield,
+            "Faster engine (adblock-rust)",
+            "Brave's engine (MPL-2.0): quicker, and it reads the rules Bab's own leaves out. Off: Bab's own",
+            Prefs.adsRustEngine
+        ) { on ->
+            Prefs.adsRustEngine = on
+            when {
+                on && !RustAds.available() -> toast("This phone can not run it; Bab's own engine stays")
+                on && !Ads.networkFile(this).exists() -> updateLists()
+                else -> RustAds.refresh(this)
+            }
+        }
         row(R.drawable.ic_refresh, getString(R.string.settings_update_lists), listsUpdatedLine()) { updateLists() }
         row(R.drawable.ic_refresh, "Fetch the lists by themselves", updateEveryLabel(Prefs.adsUpdateDays)) { chooseUpdateEvery() }
         switchRow(

@@ -62,6 +62,19 @@ jobs:
           } > app/keystore.properties
           echo "Release APK will be signed with the saved key."
 
+      - name: Cache the Rust build
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            native/babads/target
+          key: babads-${{ hashFiles('native/babads/Cargo.lock', 'native/babads/src/**') }}
+          restore-keys: babads-
+
+      - name: Build the adblock-rust library
+        run: ./tools/build-rust-ads.sh
+
       - name: Unit tests
         run: ./gradlew test --no-daemon --stacktrace
 
