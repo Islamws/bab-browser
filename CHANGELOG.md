@@ -32,6 +32,9 @@ All notable changes to Bab are recorded here. The format follows
   it plays on; a paused video or a page with no video is left as before.
 
 ### Added
+- YouTube: the player now stays at the top while you scroll the page on
+  the one-column watch page too (the one YouTube serves when the window is
+  not wide enough for two columns), with the videos passing under it.
 
 - **Downloads in Prism's look (ideas from Prism's phone app, MIT):**
   - While something downloads, the top of the list shows the whole speed as a
