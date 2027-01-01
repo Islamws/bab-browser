@@ -32,6 +32,10 @@ All notable changes to Bab are recorded here. The format follows
   it plays on; a paused video or a page with no video is left as before.
 
 ### Added
+- Downloads: a download on one connection says why on its card when the
+  server or the setting decided it - the server won't send the file in
+  pieces, it refused more, it refused more before, or one is what Settings
+  asks for.
 - Ad blocking: a faster engine to choose in Settings, adblock-rust (Brave's
   engine, MPL-2.0), built into Bab. About twelve times quicker per request,
   and it reads the rules Bab's own engine leaves out, so it stops more ads

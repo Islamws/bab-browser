@@ -134,4 +134,17 @@ class JobTextTest {
         assertEquals("Documents", JobText.category(job("notes.pdf", null)))
         assertEquals("Other", JobText.category(job("mystery", null)))
     }
+
+    @Test
+    fun oneConnectionSaysWhyWhenTheServerOrTheSettingDecided() {
+        val running = job(Jobs.RUNNING, done = 4_718_592, total = 10_485_760)
+        assertTrue(JobText.state(running, 1, 0, JobText.OneWhy.NO_PIECES)
+            .contains("1 connection: the server won't send it in pieces"))
+        assertTrue(JobText.state(running, 1, 0, JobText.OneWhy.REFUSED).contains("1 connection: the server refused more"))
+        // No reason known: the card reads as before.
+        assertTrue(JobText.state(running, 1).contains("1 connection"))
+        assertTrue(!JobText.state(running, 1).contains("1 connection:"))
+        // Once it grows, the reason is gone from the card.
+        assertTrue(!JobText.state(running, 6, 0, JobText.OneWhy.REFUSED).contains("refused"))
+    }
 }

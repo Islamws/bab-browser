@@ -2078,7 +2078,7 @@ class DownloadsActivity : AppCompatActivity() {
                     textAlignment = View.TEXT_ALIGNMENT_VIEW_START
                 }
                 row.findViewById<TextView>(R.id.rowSubtitle)?.text =
-                    JobText.state(job, DownloadService.connectionsFor(job.id), aheadOf(job))
+                    JobText.state(job, DownloadService.connectionsFor(job.id), aheadOf(job), DownloadService.whyOne(job.id))
                 row.findViewById<ImageView>(R.id.rowMore)?.setOnClickListener { showRowMenu(job) }
                 val chosen = selection.contains(job.id)
                 row.setBackgroundResource(if (chosen) R.drawable.bg_row_card_selected else R.drawable.bg_row_card)
