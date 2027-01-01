@@ -32,6 +32,10 @@ All notable changes to Bab are recorded here. The format follows
   it plays on; a paused video or a page with no video is left as before.
 
 ### Added
+- YouTube: the four-across grid of videos comes back on the one-column
+  watch page (the one YouTube serves when the window is a little narrow),
+  where the videos sit under the video instead of in the side column and
+  were left as YouTube's own list.
 - YouTube: in Theater mode the player now stays at the top while you
   scroll too; before, it scrolled away and the title under it was moved
   instead.

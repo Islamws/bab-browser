@@ -116,4 +116,12 @@ class YouTubeLayoutTest {
         // The script takes the full-width box as the player, not the title under it.
         assertTrue(YouTubeLayout.SCRIPT.contains("video.closest('#full-bleed-container')"))
     }
+
+    @Test
+    fun theOneColumnPageGetsTheGridToo() {
+        val script = YouTubeLayout.SCRIPT
+        // There the videos live under the video, in the related box, and the side column is empty.
+        assertTrue(script.contains("ytd-watch-flexy #related"))
+        assertTrue(script.contains("!side.querySelector('a[href*=\"/watch?v=\"]')"))
+    }
 }
